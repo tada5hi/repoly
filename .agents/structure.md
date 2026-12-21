@@ -1,90 +1,55 @@
 # Project Structure
 
-Single npm package — no workspaces, no monorepo tooling.
+npm workspace, one published package per folder under `packages/`. The private root (`@repoly/root`) holds only tooling.
 
-## Directory Layout
+## Packages
+
+| Package | Folder | Responsibility |
+|---|---|---|
+| `@repoly/core` | `packages/core` | The contract: the repository interface, result types, errors and the attribute value codec. No database dependency. |
+| `@repoly/typeorm` | `packages/typeorm` | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
+| `@repoly/memory` | `packages/memory` | An in-memory implementation of the contract, used as the fake in consumers' service tests. |
+
+A `@repoly/provisioning` package (declarative seeding over the contract) may follow once its generic part is clear; it would depend on `@repoly/core` only.
+
+## Dependency Layers
 
 ```
-repoly/
-├── src/
-│   └── index.ts                     # Public entry point; everything exported here is public API
-├── test/
-│   ├── unit/
-│   │   └── index.spec.ts            # Unit specs (only files matched by the vitest include glob)
-│   └── vitest.config.ts             # Vitest config — note: NOT in the project root
-├── dist/                            # Build output (git-ignored, produced by tsdown)
-├── .github/
-│   ├── assets/
-│   │   └── logo.svg             # README header logo (referenced by relative path)
-│   ├── actions/
-│   │   ├── install/action.yml       # Composite action: setup-node + cache + npm ci
-│   │   └── build/action.yml         # Composite action: cache dist/ by SHA + npm run build
-│   ├── workflows/
-│   │   ├── main.yml                 # CI: install -> build -> (lint, test)
-│   │   └── release.yml              # release-please -> build -> publish via tada5hi/monoship
-│   ├── ISSUE_TEMPLATE/              # Bug report / feature request forms
-│   └── dependabot.yml               # Daily npm + github-actions updates, grouped by major/minor
-├── .husky/                          # Git hooks dir (core.hooksPath); no hooks are committed
-├── .agents/                         # Agent guides (this directory)
-├── AGENTS.md                        # Agent entry point
-├── CLAUDE.md                        # Manifest that loads AGENTS.md + .agents/*.md
-├── tsconfig.json                    # extends @tada5hi/tsconfig; noEmit
-├── tsdown.config.ts                 # Bundler config (esm, dts, sourcemap)
-├── eslint.config.js                 # Flat config wrapping @tada5hi/eslint-config
-├── commitlint.config.mjs            # extends @tada5hi/commitlint-config
-├── release-please-config.json       # Release automation config
-└── .release-please-manifest.json    # Current released version (source of truth for bumps)
+Layer 0:  core
+Layer 1:  typeorm → core
+          memory  → core
 ```
 
-## Module Responsibilities
+- **`core` imports no database library and no driver.** Anything that needs TypeORM belongs in `typeorm`; `memory` and future implementations must build on `core` alone.
+- **No package imports from `@authup/*` or another consumer.** A consumer-specific concept enters as an option or a subclass hook.
+- Internal dependencies are declared in each package's `package.json`; nx orders builds from those declarations, so an undeclared `@repoly/*` import builds in the wrong order.
 
-| Module                   | Purpose                                                                                          |
-|--------------------------|--------------------------------------------------------------------------------------------------|
-| `src/index.ts`           | Sole entry point and barrel. Placeholder `add(a, b)` — replace with real code when using the template. |
-| `test/vitest.config.ts`  | Test include glob and v8 coverage thresholds. Referenced explicitly by the npm scripts.            |
-| `tsdown.config.ts`       | Bundles `src/index.ts` to ESM with declarations and sourcemaps.                                    |
+## Package Layout
 
-## Key Dependencies
+Every package has the same shape:
 
-There are **no runtime dependencies** — the published package must stay dependency-free unless a downstream project deliberately adds one.
-
-| Dev dependency                | Role                                                                 |
-|-------------------------------|----------------------------------------------------------------------|
-| `tsdown`                      | Bundler; emits `dist/index.mjs`, `dist/index.d.mts`, and sourcemaps  |
-| `vitest`                      | Test runner                                                          |
-| `@vitest/coverage-v8`         | Coverage provider; required by `npm run test:coverage`               |
-| `typescript`                  | Type checking (`noEmit`) and declaration generation input            |
-| `eslint` + `typescript-eslint`| Linting                                                              |
-| `@tada5hi/eslint-config`      | Shared flat ESLint config                                            |
-| `@tada5hi/tsconfig`           | Shared base `tsconfig`                                               |
-| `@tada5hi/commitlint-config`  | Shared Conventional Commits rules                                    |
-| `husky`                       | Installs the git hooks path via the `prepare` script                 |
-
-## Package Exports
-
-```json
-{
-    "main": "dist/index.mjs",
-    "types": "dist/index.d.mts",
-    "exports": {
-        "./package.json": "./package.json",
-        ".": {
-            "types": "./dist/index.d.mts",
-            "import": "./dist/index.mjs"
-        }
-    },
-    "files": ["dist"]
-}
+```
+packages/<name>/
+├── src/index.ts           # the package entry; everything public is re-exported here
+├── test/unit/             # specs (*.spec.ts)
+├── test/vitest.config.ts  # passed with --config by the npm scripts
+├── tsconfig.json          # editor and lint (extends the root, which maps @repoly/* to source)
+├── tsconfig.build.json    # build:types (tsc --noEmit)
+├── tsdown.config.ts       # build:js: ESM + .d.mts + sourcemaps into dist/
+├── README.md, LICENSE
+└── package.json
 ```
 
-- **ESM-only.** There is no `require` condition and no CJS output; `"type": "module"` is set. Do not add a CJS build unless a consumer explicitly needs one.
-- Only `dist/` is published (`files`), so anything not reachable from `src/index.ts` never ships.
-- `src/index.ts` is the single public surface: if a symbol is not exported there, it is internal. Add new modules under `src/` and re-export them from `index.ts`.
+- **ESM only.** `exports` has `types` and `import` conditions for `.` and nothing else; only `dist/` is published.
+- `build` is `build:types` (type check) followed by `build:js` (tsdown, which emits the declarations).
+- The root `tsconfig.json` maps every `@repoly/*` name to its `src/index.ts`, so the editor and type check see source; a new package needs its entry there.
 
-## Separation of Concerns
+## Root Files
 
-- **Library code** → `src/`
-- **Tests** → `test/unit/` (mirrors the `src/` file it covers; the spec `describe` block names the source file, e.g. `describe('src/index.ts', ...)`)
-- **Build / bundling** → `tsdown.config.ts`
-- **Lint / style / commit rules** → shared `@tada5hi/*` configs, thinly wrapped by the local config files
-- **CI, release, dependency updates** → `.github/`
+| File | Purpose |
+|---|---|
+| `nx.json` | Task graph and cache (`build`, `test` depend on `^build`) |
+| `tsconfig.build.json` | Shared compiler options (decorators on, for TypeORM entities) |
+| `eslint.config.js` | `@tada5hi/eslint-config`, ignores `dist` and `.d.ts` |
+| `release-please-config.json`, `.release-please-manifest.json` | One release component per package |
+| `.github/workflows/` | `main.yml` (CI), `release.yml` (release-please + publish) |
