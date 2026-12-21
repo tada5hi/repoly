@@ -9,3 +9,5 @@ npm-debug.log*
 .env
 cache
 .claude/settings.local.json
+.nx
+.agents/plans

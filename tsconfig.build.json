@@ -1,0 +1,12 @@
+{
+    "extends": "@tada5hi/tsconfig",
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "experimentalDecorators": true,
+        "emitDecoratorMetadata": true,
+        "noEmit": true,
+        "allowImportingTsExtensions": true
+    }
+}

@@ -1,5 +1,6 @@
 {
-    "name": "repoly",
+    "name": "@repoly/root",
+    "private": true,
     "version": "0.0.0",
     "type": "module",
     "description": "Entity repositories for TypeScript: one repository contract, a TypeORM implementation with attribute stores, and an in-memory implementation for tests.",
@@ -8,29 +9,19 @@
         "email": "contact@tada5hi.net",
         "url": "https://github.com/tada5hi"
     },
+    "workspaces": [
+        "packages/*"
+    ],
     "repository": {
         "type": "git",
         "url": "https://github.com/tada5hi/repoly.git"
     },
-    "main": "dist/index.mjs",
-    "types": "dist/index.d.mts",
-    "exports": {
-        "./package.json": "./package.json",
-        ".": {
-            "types": "./dist/index.d.mts",
-            "import": "./dist/index.mjs"
-        }
-    },
-    "files": [
-        "dist"
-    ],
     "engines": {
-        "node": ">=22.0.0"
+        "node": ">=24.0.0"
     },
     "scripts": {
-        "build": "tsdown",
-        "test": "vitest --config test/vitest.config.ts --run",
-        "test:coverage": "vitest --config test/vitest.config.ts --run --coverage",
+        "build": "npx nx run-many -t build",
+        "test": "npx nx run-many -t test",
         "lint": "eslint",
         "lint:fix": "npm run lint -- --fix",
         "prepare": "husky"
@@ -43,9 +34,6 @@
         "eav",
         "rapiq"
     ],
-    "publishConfig": {
-        "access": "public"
-    },
     "license": "MIT",
     "devEngines": {
         "runtime": {
@@ -60,6 +48,7 @@
         "@vitest/coverage-v8": "^5.1.0",
         "eslint": "^10.12.0",
         "husky": "^9.1.7",
+        "nx": "^24.1.1",
         "tsdown": "^0.23.7",
         "typescript": "^6.0.3",
         "typescript-eslint": "^8.71.2",
