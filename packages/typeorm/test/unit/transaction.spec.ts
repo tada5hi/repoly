@@ -98,7 +98,7 @@ describe('repository/module: transaction', () => {
                 const order: string[] = [];
                 let second: Promise<void> | undefined;
 
-                await records.transaction(async (tx) => {
+                const first = records.transaction(async (tx) => {
                     const entity = await tx.findOneBy({ id });
 
                     second = records.transaction(async (other) => {
@@ -112,7 +112,12 @@ describe('repository/module: transaction', () => {
                     order.push('first');
                 }, { lock: 'update' });
 
-                await second;
+                try {
+                    await first;
+                } finally {
+                    // the waiting one ends before the data source is destroyed
+                    await second;
+                }
 
                 expect(order).toEqual(['first', 'second']);
                 expect((await records.findOneById(id))?.value).toBe('2');
@@ -180,7 +185,7 @@ describe('repository/module: transaction', () => {
                 let isInserted = false;
                 let insert: Promise<void> | undefined;
 
-                await users.transaction(async (tx) => {
+                const transaction = users.transaction(async (tx) => {
                     await tx.findOneBy({ id });
 
                     insert = insertToken(id).then(() => {
@@ -191,7 +196,12 @@ describe('repository/module: transaction', () => {
                     expect(isInserted).toBe(false);
                 }, { lock: 'update' });
 
-                await insert;
+                try {
+                    await transaction;
+                } finally {
+                    await insert;
+                }
+
                 expect(isInserted).toBe(true);
             });
         });
@@ -275,6 +285,66 @@ describe('repository/module: transaction', () => {
                 });
 
                 expect(await names()).toEqual(['bar', 'foo']);
+            });
+        });
+
+        describe('failed statement', () => {
+            it.skipIf(databaseType !== 'postgres')('should reject when the callback swallows an error that aborted the transaction', async () => {
+                const transaction = records.transaction(async (tx) => {
+                    await tx.insert(tx.create({ name: 'foo' }));
+                    await tx.manager.query('SELECT * FROM missing').catch(() => undefined);
+                });
+
+                await expect(transaction).rejects.toThrow(/not committed/);
+                await expect(transaction).rejects.toMatchObject({ cause: { code: '25P02' } });
+                expect(await names()).toEqual([]);
+            });
+
+            it('should keep the transaction usable after a conflict of a joined callback', async () => {
+                await store();
+
+                await records.transaction(async (tx) => {
+                    await expect(tx.transaction((nested) => nested.insert(nested.create({ name: 'foo', scopeId: 'a' }))))
+                        .rejects.toBeInstanceOf(EntityConflictError);
+
+                    await tx.insert(tx.create({ name: 'bar' }));
+                });
+
+                expect(await names()).toEqual(['bar', 'foo']);
+            });
+
+            it('should store parallel writes and undo only the conflicting one', async () => {
+                await store();
+
+                const results = await records.transaction((tx) => Promise.allSettled([
+                    tx.insert(tx.create({ name: 'a' })),
+                    tx.insert(tx.create({ name: 'foo', scopeId: 'a' })),
+                    tx.save(tx.create({ name: 'b' })),
+                    tx.insert(tx.create({ name: 'c' })),
+                ]));
+
+                expect(results.map((result) => result.status)).toEqual([
+                    'fulfilled',
+                    'rejected',
+                    'fulfilled',
+                    'fulfilled',
+                ]);
+                expect(await names()).toEqual(['a', 'b', 'c', 'foo']);
+            });
+
+            it('should run a write inside of another write', async () => {
+                await store();
+
+                await records.transaction(async (tx) => {
+                    await tx.write(async () => {
+                        await tx.insert(tx.create({ name: 'a' }));
+                        await expect(tx.insert(tx.create({ name: 'foo', scopeId: 'a' })))
+                            .rejects.toBeInstanceOf(EntityConflictError);
+                        await tx.insert(tx.create({ name: 'b' }));
+                    });
+                });
+
+                expect(await names()).toEqual(['a', 'b', 'foo']);
             });
         });
 

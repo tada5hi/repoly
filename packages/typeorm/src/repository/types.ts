@@ -44,8 +44,10 @@ export type TypeormEntityRepositoryOptions = {
      */
     isId?: (value: string) => boolean,
     /**
-     * Lock taken by single-row reads. Set on the instance a transaction hands
-     * its callback, see `TypeormEntityRepository.withManager`. default: 'none'
+     * Lock taken by single-row reads. `transaction` sets it on the instance it
+     * hands its callback (see `TypeormEntityRepository.withManager`); do not
+     * pass it yourself, a locking read outside of a transaction throws.
+     * default: 'none'
      */
     lock?: EntityRepositoryLockMode,
 };

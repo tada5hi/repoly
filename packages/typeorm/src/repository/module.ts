@@ -30,7 +30,7 @@ import {
 } from 'typeorm-extension';
 import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
-import { runInTransaction } from '../transaction';
+import { runInTransaction, runWrite } from '../transaction';
 import {
     countConstructorParameters,
     hasUnmatchableId,
@@ -186,10 +186,12 @@ export abstract class TypeormEntityRepository<
      * mysql (REPEATABLE READ) a plain read before it fixes the snapshot later
      * plain reads answer from.
      *
-     * On postgres a failed statement aborts the transaction, a conflict
-     * included. A callback that catches one and returns commits nothing,
-     * without an error: run the write that may fail with `join: false`, a
-     * savepoint.
+     * A callback may catch the error of `save` or `insert` (a conflict) and go
+     * on. On postgres any other failed statement (a bespoke query, `remove`)
+     * aborts the transaction: when the callback catches that one and returns,
+     * nothing is stored and `transaction` rejects, with the database error as
+     * `cause`. Run such a statement with `join: false`, a savepoint. A
+     * transaction opened with typeorm itself and joined here has no such check.
      *
      * On a driver without row locks (better-sqlite3) `fn` runs on this
      * instance without a transaction, and a throw undoes nothing: the driver
@@ -309,10 +311,15 @@ export abstract class TypeormEntityRepository<
      * Run a write. A unique index refusing the row is answered with a
      * conflict: the losing side of a race `checkUniqueness` can not close.
      * Every write a subclass adds has to go through here.
+     *
+     * In a transaction on postgres, which a failed statement aborts, the write
+     * runs in a savepoint, so a caught conflict undoes that write only. It
+     * costs two more round trips per write, and parallel writes of one
+     * transaction run one after another.
      */
     protected async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
-            return await write();
+            return await runWrite(this.repository.manager, write);
         } catch (e) {
             throw isDatabaseUniqueViolationError(e) ? this.createConflictError() : e;
         }

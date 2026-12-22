@@ -35,6 +35,8 @@ describe('repository/helpers', () => {
         expect(resolveLockMode('update', 'postgres')).toBe('pessimistic_write');
         expect(resolveLockMode('update', 'mysql')).toBe('pessimistic_write');
         expect(resolveLockMode('no-key-update', 'postgres')).toBe('for_no_key_update');
+        expect(resolveLockMode('no-key-update', 'aurora-postgres')).toBe('for_no_key_update');
+        expect(resolveLockMode('no-key-update', 'cockroachdb')).toBe('for_no_key_update');
         expect(resolveLockMode('no-key-update', 'mysql')).toBe('pessimistic_write');
     });
 });

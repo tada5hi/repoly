@@ -27,10 +27,6 @@ class LockingRepository extends RecordRepository {
     bind(manager: EntityManager, lock: EntityRepositoryLockMode): this {
         return this.withManager(manager, lock);
     }
-
-    get manager(): EntityManager {
-        return this.repository.manager;
-    }
 }
 
 class WithDependency extends LockingRepository {

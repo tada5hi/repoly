@@ -8,6 +8,7 @@
 import type { EntityRepositoryLockMode } from '@repoly/core';
 import type { DataSourceOptions } from 'typeorm';
 import { In, IsNull } from 'typeorm';
+import { isPostgresFamily } from '../transaction/helpers';
 
 /** Translate a condition of the repository contract: null is IS NULL, an array is IN. */
 export function translateWhereConditions(where: Record<string, any>): Record<string, any> {
@@ -54,7 +55,7 @@ export function resolveWhereConditions(
 
 /**
  * The typeorm lock of a lock mode. With `no-key-update` writers still wait for
- * each other on postgres, while the insert of a row referencing the locked one
+ * each other on the postgres family, while the insert of a row referencing the locked one
  * does not. Other databases have no such mode and lock the row fully.
  */
 export function resolveLockMode(
@@ -65,7 +66,7 @@ export function resolveLockMode(
         return undefined;
     }
 
-    return lock === 'no-key-update' && type === 'postgres' ? 'for_no_key_update' : 'pessimistic_write';
+    return lock === 'no-key-update' && isPostgresFamily(type) ? 'for_no_key_update' : 'pessimistic_write';
 }
 
 /**
