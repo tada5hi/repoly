@@ -54,5 +54,5 @@ packages/<name>/
 | `tsconfig.build.json` | Shared compiler options (decorators on, for TypeORM entities) |
 | `eslint.config.js` | `@tada5hi/eslint-config`, ignores `dist` and `.d.ts` |
 | `release-please-config.json`, `.release-please-manifest.json` | One release component per package |
-| `.github/assets/` | Logo (one variant per package) and README diagrams; package READMEs pin them to a commit, so change the hash there after changing an image |
+| `.github/assets/` | Logo (one variant per package) and README diagrams; the READMEs of published packages pin them to a commit, so change the hash there after changing an image |
 | `.github/workflows/` | `main.yml` (CI), `release.yml` (release-please + publish) |

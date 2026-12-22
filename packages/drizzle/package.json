@@ -3,7 +3,7 @@
     "version": "0.0.0",
     "private": true,
     "type": "module",
-    "description": "A Drizzle (postgres) implementation of the repoly repository contract. Private: it proves the contract against a second ORM.",
+    "description": "A Drizzle implementation of the repoly repository contract, on postgres.",
     "main": "dist/index.mjs",
     "types": "dist/index.d.mts",
     "exports": {
