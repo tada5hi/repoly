@@ -102,7 +102,23 @@ The methods and their semantics (`save` versus `insert`, `null` for a missing ro
 
 The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary column and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
 
-`findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
+`findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
+
+`findOneBy` and `findManyBy` take a record or a built condition, see [conditions in @repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core#conditions):
+
+```typescript
+import { and, eq, gt, or } from '@rapiq/core';
+
+await articles.findManyBy({ tenantId: 'a', name: ['intro', 'summary'] });
+await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenantId', null))));
+```
+
+- **The fields are the columns of the entity and of its relations.** Any other one throws the `EntityPropertyNotFoundError` of TypeORM. The `query` options take no part, so a key of the [attribute store](#attribute-store) is no field here: filter by it with `findMany`.
+- A condition on a relation joins it without loading it. In a transaction with a `lock`, `findOneBy` throws a `TypeError` for one: a locking read must not join.
+- Text is compared by the collation of the column. The filters of `findMany` ignore the case.
+- A malformed uuid on a uuid column throws the `AdapterError` of rapiq (`keyValueInvalid`) before the query, on every database. The primary key required to equal one matches nothing instead.
+- A date is written as the driver writes one of an entity. `findMany` compares with its UTC digits: in a column without a time zone these are the stored ones only when the connection runs in UTC.
+- A binary value needs `eq('hash', buffer)`: in a record it reads as an object of fields.
 
 ## Options
 
@@ -140,6 +156,7 @@ Protected methods to override or call in a subclass:
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
 | `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `applyScope`. |
+| `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `applyScope`. |
 | `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredColumns` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
 | `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `applyScope`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
@@ -176,7 +193,7 @@ class PublicArticleRepository extends ArticleRepository {
 ```
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
-- **`applyScope` is no tenancy guard by itself.** It narrows the reads that run a query builder: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
+- **`applyScope` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
 - **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
@@ -535,8 +552,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
-| `resolveWhereConditions` | function | A condition of the contract as a TypeORM one, for a read of your own: `null` is IS NULL, an array is IN, `undefined` throws. It drops the ids no row can have, and answers `undefined` when none is left. Call it in a subclass as `resolveWhereConditions(where, this.isId, this.primaryColumn)`: a composite key is not checked. |
-| `translateWhereConditions`, `hasUnmatchableId` | functions | Its two parts. |
+| `applyFilters`, `ApplyFiltersOptions` | function, type | Apply the filters of `findOneBy` and `findManyBy` to a query builder of your own. Check a `where` with `defineEntityFilters` of `@repoly/core` first. `singleTable` refuses a condition on a relation. |
 | `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |
 | `insertEntity`, `saveEntity` | functions | The writes behind `insert` and `save`, for a write of your own: `Repository.insert` that sets null for a missing nullable column, and `Repository.save` that does not. Call them through `persist`. |
 | `runInTransaction` | function | Run several statements in a transaction, see [Transactions](#transactions). |

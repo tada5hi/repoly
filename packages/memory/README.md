@@ -128,7 +128,8 @@ An unset (`null` or `undefined`) column of a unique key is read in two ways, as 
 
 ## Limits
 
-- **`findMany` applies the pagination only.** Filters, sorts, fields and relations of the query are ignored: rows come back whole, in insertion order, and `total` counts every row. Test query behaviour on a database.
+- **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. Null sorts and text collates as rapiq orders it in memory, which differs per database.
+- **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.
 - **It knows the columns you name only.** A column that is neither in the row nor in `defaults` is absent, where a database answers `null`. A generated key is always a random UUID in a single primary column, assigned by the write and not by `create`. An unset natural key (a `code` the caller has to choose) gets one too, where a database refuses the row.
 - **There is no attribute store.** Properties and an `attributes` map are plain keys of the row: a save replaces the whole map and keeps a `null` value, where `@repoly/typeorm` merges the keys and deletes an attribute that is `null`.
 

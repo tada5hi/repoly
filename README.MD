@@ -32,6 +32,7 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | **Unique violations** | A driver error, different per database | `EntityConflictError` with a stable code |
 | **Read, check, write** | Open a transaction, pass the manager around, choose a lock per database | `transaction(fn, { lock: 'update' })` hands you the same repository class, bound to the transaction |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
+| **Conditions** | An object per ORM, checked when the statement runs | `findOneBy({ name })` or `findManyBy(or(...))`, checked against the entity type, for the database and the fake |
 | **Free-form attributes** | A JSON column, or a side table joined and written by hand | An attribute store: rows of a side table, read and written as properties of the entity |
 | **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
 

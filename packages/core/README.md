@@ -66,11 +66,11 @@ class ArticleService {
 
 | Method | Behaviour |
 |---|---|
-| `findMany(query)` | The page a decoded [rapiq](https://github.com/tada5hi/rapiq) query (`IQuery` of `@rapiq/core`) asks for: `{ data, meta: { total, limit?, offset? } }`. `total` ignores the pagination. |
+| `findMany(query?)` | The page a [rapiq](https://github.com/tada5hi/rapiq) query asks for: `{ data, meta: { total, limit?, offset? } }`. `total` ignores the pagination. Takes a decoded query (`IQuery` of `@rapiq/core`) or the input `defineQuery` builds one from. |
 | `findOneById(id)` | The entity of that primary key, or `null`. Throws a `TypeError` for an entity without a single primary column. |
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
 | `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary column by name only. `scope` narrows the lookup by name only. |
-| `findOneBy(where)`, `findManyBy(where)` | By column values: `null` matches IS NULL, an array matches any of its values, `undefined` throws a `TypeError`. |
+| `findOneBy(where)`, `findManyBy(where)` | By a record of column values or a built condition, see [Conditions](#conditions). |
 | `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a column that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. |
@@ -99,6 +99,32 @@ await articles.findOneByName('intro', { scope: { tenantId: null } });
 ```
 
 A scope value of `undefined` (an owner that could not be resolved) matches nothing. A column the repository is not configured to scope by throws a `TypeError`.
+
+### Conditions
+
+`findOneBy` and `findManyBy` take a record, whose fields and values are checked against the entity type, or a condition built with the helpers of [@rapiq/core](https://github.com/tada5hi/rapiq):
+
+```typescript
+import { and, eq, gte, or } from '@rapiq/core';
+
+declare const articles: IEntityRepository<Article>;
+
+await articles.findOneBy({ name: 'intro', tenantId: null }); // null matches IS NULL
+await articles.findManyBy({ name: ['intro', 'summary'] }); // any of the values
+await articles.findManyBy({ views: { $gte: 10 } }); // an operator
+await articles.findManyBy(and(gte('views', 10), or(eq('tenantId', 'a'), eq('tenantId', null))));
+
+// checks the field name of a built condition, not its value
+eq<Article>('tenantId', 'a');
+```
+
+- **Every condition is applied or refused, none is dropped.** An `undefined` value, an empty object (`{ name: {} }`) and an empty group (`or()`) throw a `TypeError` before anything is read. `{}` matches every row.
+- A negated condition (`ne`, `not`) matches an unset column too.
+- A condition that requires the primary key to equal a value no row can have matches nothing. Below an `or` or a `not`, a database may refuse such a value.
+- Text equality is the one of the column. `findMany` folds the case instead, as rapiq does by default.
+- With the lock of a transaction, `findOneBy` may refuse a condition on a relation.
+
+`findMany` takes the same record or condition as `filters`, and refuses an `undefined` value of it as well. A query that is already decoded is taken as it is.
 
 ### Writes
 
@@ -213,6 +239,7 @@ decodeAttributeRow({ valueType: 'json', value: '["a"]' });
 |---|---|---|
 | `IEntityRepository` | interface | The contract. |
 | `EntityRepositoryFindManyResult`, `EntityRepositoryPaginationMeta` | types | The answer of `findMany`. |
+| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, and the filters without the ids no row can have. |
 | `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
