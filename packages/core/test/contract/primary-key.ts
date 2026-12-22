@@ -1,0 +1,307 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { Pagination, Query } from '@rapiq/core';
+import type { IEntityRepository } from '@repoly/core';
+import { EntityConflictError, isUUID } from '@repoly/core';
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
+import type {
+    ContractAssignmentEntity,
+    ContractCodeEntity,
+    EntityRepositoryPrimaryKeyContractContext,
+    EntityRepositoryPrimaryKeyContractSuiteOptions,
+} from './types';
+
+/**
+ * Specify that `IEntityRepository` takes the primary key from the entity: a
+ * single column of another name than `id`, and a composite key.
+ */
+export function defineEntityRepositoryPrimaryKeyContractSuite(
+    options: EntityRepositoryPrimaryKeyContractSuiteOptions,
+): void {
+    describe(`entity repository contract, primary key: ${options.name}`, () => {
+        let context: EntityRepositoryPrimaryKeyContractContext | undefined;
+
+        beforeEach(async () => {
+            context = await options.setup();
+        });
+
+        afterEach(async () => {
+            await context?.teardown?.();
+            context = undefined;
+        });
+
+        describe('single column', () => {
+            let codes: IEntityRepository<ContractCodeEntity>;
+
+            const store = async (data: Partial<ContractCodeEntity> = {}): Promise<ContractCodeEntity> => {
+                const entity = {
+                    code: randomUUID(),
+                    name: 'foo',
+                    value: null,
+                    ...data,
+                };
+
+                await codes.insert(codes.create(entity));
+
+                return entity;
+            };
+
+            beforeEach(() => {
+                codes = context!.codes;
+            });
+
+            it('should insert, then update by it on save', async () => {
+                const code = randomUUID();
+                const other = await store({ name: 'other' });
+
+                await codes.save(codes.create({
+                    code, 
+                    name: 'foo', 
+                    value: 'old', 
+                }));
+
+                const saved = await codes.save(codes.create({ code, value: 'new' }));
+
+                expect(saved).toEqual({ code, value: 'new' });
+                expect(await codes.findOneById(code)).toEqual({
+                    code, 
+                    name: 'foo', 
+                    value: 'new', 
+                });
+                expect(await codes.findOneById(other.code)).toEqual(other);
+                expect(await codes.findManyBy({})).toHaveLength(2);
+            });
+
+            it('should generate a missing one on a write', async () => {
+                for (const method of ['save', 'insert'] as const) {
+                    const entity = await codes[method](codes.create({ name: method }));
+
+                    expect(isUUID(entity.code)).toBe(true);
+                    expect(entity).toEqual({
+                        code: entity.code, 
+                        name: method, 
+                        value: null, 
+                    });
+                    expect(await codes.findOneById(entity.code)).toEqual(entity);
+                }
+            });
+
+            it('should throw on an insert of a stored one and leave the row unchanged', async () => {
+                const data = await store();
+
+                await expect(codes.insert(codes.create({ code: data.code, name: 'bar' })))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                expect(await codes.findManyBy({})).toEqual([data]);
+            });
+
+            it('should remove by it and keep it on the entity passed', async () => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+                const entity = await codes.findOneById(data.code);
+
+                await codes.remove(entity!);
+
+                expect(entity).toEqual(data);
+                expect(await codes.findManyBy({})).toEqual([other]);
+            });
+
+            it('should ignore the removal of an entity without it', async () => {
+                const data = await store();
+
+                await codes.remove(codes.create({ name: data.name }));
+
+                expect(await codes.findManyBy({})).toEqual([data]);
+            });
+
+            it('should find by it or the name', async () => {
+                const data = await store();
+
+                await store({ name: data.code });
+
+                expect(await codes.findOneById(randomUUID())).toBeNull();
+                expect(await codes.findOneByIdOrName(data.code)).toEqual(data);
+                expect(await codes.findOneByIdOrName('foo')).toEqual(data);
+            });
+
+            it('should match nothing with a value it can not have', async () => {
+                const data = await store();
+
+                expect(await codes.findOneById('foo')).toBeNull();
+                expect(await codes.findOneBy({ code: 'foo' })).toBeNull();
+                expect(await codes.findManyBy({ code: ['foo', data.code] })).toEqual([data]);
+                await expect(codes.remove(codes.create({ ...data, code: 'foo' }))).resolves.toBeUndefined();
+                expect(await codes.findManyBy({})).toEqual([data]);
+            });
+
+            it('should count every row in findMany', async () => {
+                await store({ name: 'a' });
+                await store({ name: 'b' });
+                await store({ name: 'c' });
+
+                const { data, meta } = await codes.findMany(new Query({ pagination: new Pagination(2, 0) }));
+
+                expect(data).toHaveLength(2);
+                expect(meta.total).toBe(3);
+            });
+        });
+
+        describe('composite', () => {
+            let assignments: IEntityRepository<ContractAssignmentEntity>;
+
+            const store = async (
+                accountId: string,
+                roleId: string,
+                value: string | null = null,
+            ): Promise<ContractAssignmentEntity> => {
+                const entity = {
+                    accountId, 
+                    roleId, 
+                    value, 
+                };
+
+                await assignments.insert(assignments.create(entity));
+
+                return entity;
+            };
+
+            const pairs = (entities: ContractAssignmentEntity[]) => entities
+                .map((entity) => `${entity.accountId}:${entity.roleId}`)
+                .sort();
+
+            beforeEach(() => {
+                assignments = context!.assignments;
+            });
+
+            it('should insert, then update by every column on save', async () => {
+                const sameAccount = await store('a', 'y');
+                const sameRole = await store('b', 'x');
+
+                await assignments.save(assignments.create({
+                    accountId: 'a', 
+                    roleId: 'x', 
+                    value: 'old', 
+                }));
+
+                const saved = await assignments.save(assignments.create({
+                    accountId: 'a', 
+                    roleId: 'x', 
+                    value: 'new', 
+                }));
+
+                expect(saved).toEqual({
+                    accountId: 'a', 
+                    roleId: 'x', 
+                    value: 'new', 
+                });
+                expect(await assignments.findOneBy({ accountId: 'a', roleId: 'x' })).toEqual(saved);
+                expect(await assignments.findOneBy({ accountId: 'a', roleId: 'y' })).toEqual(sameAccount);
+                expect(await assignments.findOneBy({ accountId: 'b', roleId: 'x' })).toEqual(sameRole);
+                expect(await assignments.findManyBy({})).toHaveLength(3);
+            });
+
+            it('should keep the columns an update does not carry', async () => {
+                const data = await store('a', 'x', 'old');
+
+                const saved = await assignments.save(assignments.create({ accountId: 'a', roleId: 'x' }));
+
+                expect(saved).toEqual({ accountId: 'a', roleId: 'x' });
+                expect(await assignments.findManyBy({})).toEqual([data]);
+            });
+
+            it('should throw on an insert of a stored pair and leave the row unchanged', async () => {
+                const data = await store('a', 'x', 'old');
+
+                await expect(assignments.insert(assignments.create({
+                    accountId: 'a', 
+                    roleId: 'x', 
+                    value: 'new', 
+                })))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                expect(await assignments.findManyBy({})).toEqual([data]);
+            });
+
+            it('should refuse a new row that misses a column of the key', async () => {
+                for (const method of ['save', 'insert'] as const) {
+                    const error = await assignments[method](assignments.create({ accountId: 'a' })).catch((e) => e);
+
+                    expect(error).toBeInstanceOf(Error);
+                    expect(error).not.toBeInstanceOf(EntityConflictError);
+                }
+
+                expect(await assignments.findManyBy({})).toEqual([]);
+            });
+
+            it('should remove by every column and keep them on the entity passed', async () => {
+                const data = await store('a', 'x');
+
+                await store('a', 'y');
+                await store('b', 'x');
+
+                const entity = await assignments.findOneBy({ accountId: 'a', roleId: 'x' });
+
+                await assignments.remove(entity!);
+
+                expect(entity).toEqual(data);
+                expect(pairs(await assignments.findManyBy({}))).toEqual(['a:y', 'b:x']);
+            });
+
+            it('should ignore the removal of an entity that misses a column or is not stored', async () => {
+                const data = await store('a', 'x');
+
+                await assignments.remove(assignments.create({ accountId: 'a' }));
+                await assignments.remove(assignments.create({ accountId: 'a', roleId: 'y' }));
+
+                expect(await assignments.findManyBy({})).toEqual([data]);
+            });
+
+            it('should find by a part of the key, whatever its shape', async () => {
+                await store('a', 'x');
+                await store('a', 'y');
+                await store('b', 'x');
+
+                expect(pairs(await assignments.findManyBy({ accountId: 'a' }))).toEqual(['a:x', 'a:y']);
+                expect(pairs(await assignments.findManyBy({ roleId: ['x'] }))).toEqual(['a:x', 'b:x']);
+            });
+
+            it('should count every row in findMany', async () => {
+                await store('a', 'x');
+                await store('a', 'y');
+                await store('b', 'x');
+
+                const all = await assignments.findMany(new Query());
+                const page = await assignments.findMany(new Query({ pagination: new Pagination(2, 0) }));
+
+                expect(pairs(all.data)).toEqual(['a:x', 'a:y', 'b:x']);
+                expect(all.meta.total).toBe(3);
+                expect(page.data).toHaveLength(2);
+                expect(page.meta.total).toBe(3);
+            });
+
+            it('should refuse a lookup by id', async () => {
+                await store('a', 'x');
+
+                await expect(assignments.findOneById('a')).rejects.toThrow(TypeError);
+                await expect(assignments.findOneById('a'))
+                    .rejects.toThrow('A lookup by id requires a single primary column, the assignment has 2.');
+            });
+
+            it('should look up an id or name by the name only', async () => {
+                await store('a', 'x');
+
+                expect(await assignments.findOneByIdOrName('a')).toBeNull();
+            });
+        });
+    });
+}

@@ -41,3 +41,32 @@ export type EntityRepositoryContractSuiteOptions = {
     setup: () => Promise<EntityRepositoryContractContext>,
     capabilities?: EntityRepositoryContractCapabilities,
 };
+
+/** An entity whose single primary column is not named `id`. A row without a code gets a UUID. */
+export type ContractCodeEntity = {
+    code: string,
+    name: string,
+    value: string | null,
+};
+
+/** An entity with a composite primary key of text columns, and no name. */
+export type ContractAssignmentEntity = {
+    accountId: string,
+    roleId: string,
+    value: string | null,
+};
+
+export type EntityRepositoryPrimaryKeyContractContext = {
+    /** A repository without rows. */
+    codes: IEntityRepository<ContractCodeEntity>,
+    /** A repository without rows, whose word for the entity is `assignment`. */
+    assignments: IEntityRepository<ContractAssignmentEntity>,
+    teardown?: () => Promise<void>,
+};
+
+export type EntityRepositoryPrimaryKeyContractSuiteOptions = {
+    /** The implementation, as named in the test output. */
+    name: string,
+    /** Called before each test. */
+    setup: () => Promise<EntityRepositoryPrimaryKeyContractContext>,
+};

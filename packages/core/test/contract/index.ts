@@ -6,4 +6,5 @@
  */
 
 export * from './module';
+export * from './primary-key';
 export * from './types';
