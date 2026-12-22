@@ -2,7 +2,7 @@
     "name": "@repoly/memory",
     "version": "0.0.0",
     "type": "module",
-    "description": "An in-memory implementation of the repoly repository contract, for tests.",
+    "description": "An in-memory implementation of the repoly repository contract.",
     "author": {
         "name": "Peter Placzek",
         "email": "contact@tada5hi.net",

@@ -7,10 +7,10 @@
 [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory)
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 
-**An in-memory implementation of the repoly repository contract, for tests.**
+**An in-memory implementation of the repoly repository contract.**
 
-Test a service against a working repository instead of a mock per method. It passes the same<br>
-contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm).
+Run a service without a database: in tests, in a prototype, or for data that may end with<br>
+the process. It passes the same contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm).
 
 [Why](#why-repolymemory) · [Installation](#installation) · [Usage](#usage) · [Options](#options) · [Transactions](#transactions) · [Limits](#limits) · [API](#api)
 
@@ -20,7 +20,9 @@ contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/maste
 
 ## Why @repoly/memory?
 
-A mocked repository answers what the test told it to. It accepts a duplicate, forgets what was saved, and stays green when the service calls it in a way the real one would refuse.
+A service written against the contract runs on it unchanged, with the conflicts, lookups, list queries and rollback the contract promises, and no database to set up. Start a prototype on it and move to `@repoly/typeorm` later, keep data in it that need not be stored, or test against it.
+
+In tests it takes the place of mocks. A mocked repository answers what the test told it to. It accepts a duplicate, forgets what was saved, and stays green when the service calls it in a way the real one would refuse.
 
 | Concern | A mock per method | @repoly/memory |
 |---|---|---|
@@ -31,17 +33,44 @@ A mocked repository answers what the test told it to. It accepts a duplicate, fo
 | **Refactoring the service** | Breaks when it calls another method | Keeps passing while the outcome is the same |
 | **Drift from the database** | Goes unnoticed | The same contract suite runs against `@repoly/typeorm` |
 
-It does not replace a test on your database: row locks, collations and projections behave differently there, see [Limits](#limits).
+Rows live in the process: they are gone when it ends, and other processes do not see them. It does not replace a test on your database either, where row locks, collations and projections behave differently, see [Limits](#limits).
 
 ## Installation
 
 ```bash
-npm install @repoly/memory --save-dev
+npm install @repoly/core @repoly/memory --save
 ```
+
+Use `--save-dev` when only your tests need it.
 
 ESM only, Node.js 24 or later. The contract itself is documented in [@repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core).
 
 ## Usage
+
+In an application, hand it to the service in place of the database repository:
+
+```typescript
+import type { IEntityRepository } from '@repoly/core';
+import { MemoryEntityRepository } from '@repoly/memory';
+
+type Note = {
+    id: string,
+    name: string,
+    text: string | null,
+};
+
+const notes: IEntityRepository<Note> = new MemoryEntityRepository<Note>({
+    entity: 'note',
+    defaults: { text: null },
+    uniqueKeys: [['name']],
+});
+
+const note = await notes.insert(notes.create({ name: 'todo' }));
+
+await notes.save(notes.merge(note, { text: 'write a readme' }));
+```
+
+In a test, seed the rows and assert what is stored afterwards:
 
 ```typescript
 import type { IEntityRepository } from '@repoly/core';
@@ -95,7 +124,9 @@ describe('UserService', () => {
 
 Rows are copied on every write and read, as a database does: changing an object you hold changes no stored row until you save it.
 
-### Test helpers
+### Beyond the contract
+
+These methods are its own, `@repoly/typeorm` does not have them:
 
 | Method | Description |
 |---|---|
@@ -148,6 +179,8 @@ An unset (`null` or `undefined`) property of a unique key is read in two ways, a
 
 ## Limits
 
+- **Nothing is persisted, and nothing is evicted.** The rows are held until you remove them or the process ends.
+- **Every read scans the rows**, there is no index. A write scans them too, to check the keys.
 - **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. A query with groups or aggregates throws an `AdapterError`, as with `@repoly/typeorm`. Null sorts and text collates as rapiq orders it in memory, which differs per database.
 - **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid in a column other than the primary one misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.
 - **An id `isId` refuses throws where it is not required**, e.g. `or(eq('id', 'foo'), eq('name', 'a'))` or `ne('id', 'foo')`: the `AdapterError` of `@rapiq/core` with the code `keyValueInvalid`. `@repoly/typeorm` throws the same one for a malformed uuid in a uuid column; with ids of another type it runs the query, and the value misses.
@@ -158,7 +191,7 @@ An unset (`null` or `undefined`) property of a unique key is read in two ways, a
 
 | Export | Kind | Purpose |
 |---|---|---|
-| `MemoryEntityRepository` | class | The repository, also as a base class for a fake with methods of its own. |
+| `MemoryEntityRepository` | class | The repository, also as a base class for one with methods of its own. |
 | `MemoryEntityRepositoryOptions` | type | See [Options](#options). |
 | `MemoryEntityRepositoryRelationsHandler` | type | The handler of `onValidateRelations`, sync or async. |
 

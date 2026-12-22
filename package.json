@@ -3,7 +3,7 @@
     "private": true,
     "version": "0.0.0",
     "type": "module",
-    "description": "Entity repositories for TypeScript: one repository contract, a TypeORM implementation with attribute stores, and an in-memory implementation for tests.",
+    "description": "Entity repositories for TypeScript: one repository contract, a TypeORM implementation with attribute stores, and an in-memory implementation.",
     "author": {
         "name": "Peter Placzek",
         "email": "contact@tada5hi.net",
