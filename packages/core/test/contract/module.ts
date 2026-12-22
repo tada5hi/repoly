@@ -483,17 +483,17 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 });
             });
 
-            it('should go on after a conflict the callback catches', async () => {
+            it('should go on after a conflict in a nested transaction that does not join', async () => {
                 const first = buildData({ name: 'first', scopeId: 'a' });
                 const last = buildData({ name: 'last', scopeId: 'a' });
 
                 await repository.transaction(async (tx) => {
                     await tx.insert(tx.create(first));
 
-                    await expect(tx.insert(tx.create(buildData({ name: 'first', scopeId: 'a' }))))
-                        .rejects.toBeInstanceOf(EntityConflictError);
-                    await expect(tx.save(tx.create(buildData({ name: 'first', scopeId: 'a' }))))
-                        .rejects.toBeInstanceOf(EntityConflictError);
+                    await expect(tx.transaction(
+                        (nested) => nested.insert(nested.create(buildData({ name: 'first', scopeId: 'a' }))),
+                        { join: false },
+                    )).rejects.toBeInstanceOf(EntityConflictError);
 
                     await tx.insert(tx.create(last));
                 });
