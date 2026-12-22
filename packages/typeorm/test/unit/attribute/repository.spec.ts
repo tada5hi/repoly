@@ -31,7 +31,7 @@ import { readAttributeRows } from '../../attribute';
 import { AccountEntity } from '../../data/account';
 import { AccountAttributeEntity } from '../../data/account-attribute';
 import { AccountAttributeRepository } from '../../data/account-attribute-repository';
-import { ACCOUNT_CUSTOM_KEYS_MAX, AccountRepository } from '../../data/account-repository';
+import { ACCOUNT_ATTRIBUTE_STORE, ACCOUNT_CUSTOM_KEYS_MAX, AccountRepository } from '../../data/account-repository';
 import { createTestDataSource, databaseType } from '../../data-source';
 import { isRowLocked, waitForBlockedStatement } from '../../lock';
 
@@ -399,6 +399,42 @@ describe('attribute/repository', () => {
             await expect(add(name, 1)).rejects.toThrow(`An attribute can not be named ${name}.`);
 
             expect(await count()).toBe(0);
+        });
+
+        it('should refuse a row whose key is invalid, and one whose value is too long', async () => {
+            await expect(add('a b', 1)).rejects.toSatisfy(isEntityValidationError);
+            await expect(add('a', 'x'.repeat(4097))).rejects.toSatisfy(isEntityValidationError);
+            await expect(attributes.insert(attributes.create({
+                accountId, 
+                name: 'a..b', 
+                value: 1, 
+            }))).rejects.toSatisfy(isEntityValidationError);
+
+            expect(await count()).toBe(0);
+
+            const { id } = await add('a', 'x'.repeat(4096));
+
+            await expect(attributes.save(attributes.create({ id, name: 'a b' }))).rejects.toSatisfy(isEntityValidationError);
+            await expect(attributes.save(attributes.create({ id, value: 'x'.repeat(4097) }))).rejects.toSatisfy(isEntityValidationError);
+
+            expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{ name: 'a', value: 'x'.repeat(4096) }]);
+        });
+
+        it('should hold a value to the bound of the store', async () => {
+            const store = { ...ACCOUNT_ATTRIBUTE_STORE, customValueLengthMax: 3 };
+            const bounded = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity), { store });
+
+            await expect(bounded.save(bounded.create({
+                accountId, 
+                name: 'a', 
+                value: 'abcd', 
+            }))).rejects.toSatisfy(isEntityValidationError);
+
+            expect(await bounded.save(bounded.create({
+                accountId, 
+                name: 'a', 
+                value: 'abc', 
+            }))).toMatchObject({ value: 'abc' });
         });
     });
 

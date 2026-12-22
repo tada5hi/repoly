@@ -10,9 +10,9 @@ import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';
 import type { AttributeStoreRow } from '../entity/types';
 import {
+    getAttributeCustomProperty,
     getAttributeParentColumn,
     getAttributeParentMetadata,
-    getAttributeCustomProperty,
     isAttributeNameReserved,
     isAttributePropertyKey,
 } from '../store/helpers';

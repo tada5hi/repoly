@@ -5,10 +5,18 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from 'repoly';
+import {
+    ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT,
+    ATTRIBUTE_NAMES_RESERVED,
+    ATTRIBUTE_NAME_LENGTH_MAX,
+    ATTRIBUTE_VALUE_LENGTH_MAX,
+    EntityValidationError,
+    isAttributeKeyValid,
+    isAttributeValueValid,
+} from 'repoly';
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
-import { ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
+import { ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT } from '../constants';
 import type {
     AttributeParentId,
     AttributeStore,
@@ -174,10 +182,32 @@ export function assertAttributeNames(names: string[]): void {
     }
 }
 
+/** Refuse a name no custom attribute can have, also one no filter could reach. */
+export function assertAttributeCustomKey(key: string): void {
+    assertAttributeNames([key]);
+
+    if (!isAttributeKeyValid(key)) {
+        throw new EntityValidationError(
+            'The key of a custom attribute consists of dot-separated segments of letters, digits and _, with - and : inside a segment.',
+        );
+    }
+}
+
+/** Refuse a value without an encoded text (a function), and one whose text is longer than the store allows. */
+export function assertAttributeCustomValue(store: Pick<AttributeStore, 'customValueLengthMax'>, value: unknown): void {
+    const max = store.customValueLengthMax ?? ATTRIBUTE_VALUE_LENGTH_MAX;
+
+    if (!isAttributeValueValid(value, max)) {
+        throw new EntityValidationError(`The value of a custom attribute has to be stored as a text of at most ${max} characters.`);
+    }
+}
+
 /**
  * The keys of a write the store owns, by the kind of row they are stored as.
- * Refuses what no row can hold: a name out of bounds, and a map of custom
- * attributes that is no object.
+ * Refuses what no row can hold: a name out of bounds, a map of custom
+ * attributes that is no object, and a key or value in it that is invalid. A
+ * custom key that is deleted (null) may have any form: a stored row with an
+ * invalid one can be removed.
  */
 export function splitAttributeStoreInput(
     manager: EntityManager,
@@ -204,7 +234,12 @@ export function splitAttributeStoreInput(
             throw new EntityValidationError(`The ${customProperty} have to be an object of names and values.`);
         }
 
-        assertAttributeNames(Object.keys(custom));
+        for (const [key, value] of Object.entries(custom)) {
+            if (value !== null && typeof value !== 'undefined') {
+                assertAttributeCustomKey(key);
+                assertAttributeCustomValue(store, value);
+            }
+        }
 
         output.custom = custom;
     }

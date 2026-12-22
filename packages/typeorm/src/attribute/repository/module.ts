@@ -29,7 +29,12 @@ import { createAttributeCapacityError, readAttributeParent } from '../capacity/m
 import { encodeAttributeColumns } from '../columns/helpers';
 import type { AttributeColumns } from '../columns/types';
 import type { AttributeRow } from '../entity/types';
-import { assertAttributeNames, buildAttributeScope, getAttributeCustomKeysMax } from '../store/helpers';
+import {
+    assertAttributeCustomKey,
+    assertAttributeCustomValue,
+    buildAttributeScope,
+    getAttributeCustomKeysMax,
+} from '../store/helpers';
 import type { TypeormAttributeRepositoryOptions } from './types';
 
 /**
@@ -152,7 +157,12 @@ export abstract class TypeormAttributeRepository<
         const hasParent = typeof record[foreignKey] !== 'undefined' && record[foreignKey] !== null;
 
         if (typeof entity.name !== 'undefined') {
-            assertAttributeNames([entity.name]);
+            assertAttributeCustomKey(entity.name);
+        }
+
+        // a row can hold null, unlike a key of the map, where it deletes
+        if (typeof entity.value !== 'undefined' && entity.value !== null) {
+            assertAttributeCustomValue(store, entity.value);
         }
 
         if (!isUpdate && !hasParent) {

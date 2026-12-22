@@ -55,6 +55,11 @@ export type AttributeStore = {
      * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `repoly`
      */
     customKeysMax?: number,
+    /**
+     * The encoded text of a custom value is at most this long.
+     * default: `ATTRIBUTE_VALUE_LENGTH_MAX` of `repoly`
+     */
+    customValueLengthMax?: number,
 };
 
 /** The value of the single primary property of a parent. */

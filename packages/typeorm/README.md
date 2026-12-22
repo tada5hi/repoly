@@ -450,6 +450,7 @@ class AccountRepository extends TypeormEntityRepository<Account> {
 | `unhashed` | `string[]` | none | Names stored without a hash. List every secret: filters compare an unsalted hash, which would let an attacker with the table guess the value offline. |
 | `scopeProperties` | `string[] \| Record<string, string>` | none | Properties copied from the parent onto the rows, by name or as a map of parent property to row property. |
 | `customKeysMax` | `number` | `100` | A parent holds at most this many custom rows. |
+| `customValueLengthMax` | `number` | `4096` | The encoded text of a custom value is at most this long. |
 
 ### Write
 
@@ -480,6 +481,7 @@ await accounts.save(accounts.merge(stored!, {
 - **Nothing is deleted by leaving it out**, unless you call `saveWithAttributeStore` with `replace`: `true` deletes every property the write does not carry, a predicate `(name) => boolean` the ones it names. It never deletes custom attributes. Call it through `persist`.
 - **Scope properties are copied onto the rows a write names only.** When a scope property of a parent changes, its other rows keep the old value: rewrite them yourself.
 - `EntityValidationError` is thrown for more custom attributes than `customKeysMax`, a map that is no object, a name that is empty or longer than 255 characters, and the names `__proto__`, `constructor` and `prototype`.
+- **Custom keys and values are checked on every write**, with `isAttributeKeyValid` and `isAttributeValueValid` of [`repoly`](https://github.com/tada5hi/repoly/tree/master/packages/core#custom-attribute-checks): a key no filter could reach, or a value longer than `customValueLengthMax`, throws `EntityValidationError`. `null` deletes a key of any form. A stored key that is invalid (written past the store), or a stored value over the bound (after lowering it), makes a save that carries it fail until it is deleted or replaced. Properties are not checked this way.
 - A write that changes attribute rows only sets the update date of the parent, by the clock of the database. One that changes nothing does not. A `beforeUpdate` subscriber finds a function there, the SQL expression, and `afterUpdate` the stored date. A `transformer` of the update date column receives that function in `to` as well, so `to` has to pass through a value that is not a date (a strict `to: (d) => d.toISOString()` throws).
 - **Store a new entity with an id of its own through `insert`.** `save` treats it as an update and locks a row that does not exist, on which concurrent writers can deadlock on mysql.
 - Inside your own transaction, a write of custom attributes should come before any plain read: it locks the parent before it counts, and an older snapshot on mysql would miss rows.
@@ -542,6 +544,7 @@ await accountAttributes.save(accountAttributes.create({
 ```
 
 - Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save` and `remove` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it.
+- `save` and `insert` check the key and the value a row carries like a write of the store does; what an update leaves out is not checked again. A `null` value is stored here, while it deletes a key of the map.
 - A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.
 - A lookup by name answers `null` unless you set `nameProperty`: a name is unique per parent only, so it answers any one of the custom rows of that name.
@@ -611,7 +614,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `AttributeEntity`, `TypeormAttributeRepository` | abstract classes |
 | `AttributeStore`, `AttributeStoreParent`, `AttributeParentId`, `AttributeStoreInput`, `AttributeStoreWriteOptions`, `AttributeStoreSaveOptions`, `AttributeKeyResolverInput`, `TypeormAttributeRepositoryOptions` | types |
 | `AttributeRow` (decoded), `AttributeStoreRow` (stored), `AttributeColumns` | types |
-| `ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT`, `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants |
+| `ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT` | constant |
 
 ## License
 

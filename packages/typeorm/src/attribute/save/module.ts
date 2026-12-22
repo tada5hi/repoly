@@ -18,9 +18,9 @@ import { runInTransaction } from '../../transaction/module';
 import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
 import {
+    getAttributeCustomProperty,
     getAttributeParentColumn,
     getAttributeScopeProperties,
-    getAttributeCustomProperty,
     splitAttributeStoreInput,
 } from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
