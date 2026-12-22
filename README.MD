@@ -1,43 +1,152 @@
-<p align="center">
-    <img src=".github/assets/logo.svg" alt="" width="96" height="96">
-</p>
+<div align="center">
 
-<h1 align="center">repoly</h1>
+<img src="./.github/assets/logo.svg" alt="" width="96" height="96" />
 
-<p align="center">
-    <a href="https://npmjs.com/package/@repoly/core"><img src="https://badge.fury.io/js/@repoly%2Fcore.svg" alt="npm version"></a>
-    <a href="https://codecov.io/gh/Tada5hi/repoly"><img src="https://codecov.io/gh/Tada5hi/repoly/branch/master/graph/badge.svg" alt="Coverage"></a>
-    <a href="https://github.com/Tada5hi/repoly"><img src="https://github.com/Tada5hi/repoly/workflows/CI/badge.svg" alt="Master Workflow"></a>
-    <a href="https://snyk.io/test/github/Tada5hi/repoly?targetFile=package.json"><img src="https://snyk.io/test/github/Tada5hi/repoly/badge.svg?targetFile=package.json" alt="Known Vulnerabilities"></a>
-    <a href="https://conventionalcommits.org"><img src="https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&amp;logoColor=white" alt="Conventional Commits"></a>
-</p>
+<h1>repoly</h1>
 
-Entity repositories for TypeScript: one repository contract, a TypeORM implementation with attribute stores, and an in-memory implementation for tests.
+[![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core)
+[![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
 
-**Table of Contents**
-- [Packages](#packages)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Contributing](#contributing)
-- [License](#license)
+**Entity repositories for TypeScript: one contract, a TypeORM implementation and an in-memory fake.**
+
+Services depend on an interface. Production runs it on TypeORM, with row locks and key-value attributes.<br>
+Tests run it in memory, without a database and without mocks.
+
+[Why](#why-repoly) · [Packages](#packages) · [Installation](#installation) · [Quick start](#quick-start) · [Development](#development)
+
+</div>
+
+---
+
+> [!NOTE]
+> If you find repoly useful, please consider giving it [a star on GitHub](https://github.com/tada5hi/repoly). Thanks! ⭐
+
+## Why repoly?
+
+A service that talks to an ORM directly is hard to test and repeats the same decisions per entity: what a missing row answers, how a unique violation is reported, which read takes a lock, where free-form attributes go. repoly makes these decisions once. The code was extracted from authup, where it grew.
+
+| Concern | TypeORM repository in each service | repoly |
+|---|---|---|
+| **Create versus update** | `save` overwrites a row whose id is already taken | `insert` never overwrites, `save` inserts or updates by id |
+| **Unique violations** | A driver error, different per database | `EntityConflictError` with a stable code |
+| **Read, check, write** | Open a transaction, pass the manager around, choose a lock per database | `transaction(fn, { lock: 'update' })` hands you the same repository class, bound to the transaction |
+| **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
+| **Free-form attributes** | A JSON column, or a side table joined and written by hand | An attribute store: rows of a side table, read and written as properties of the entity |
+| **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
 
 ## Packages
 
-| Package | Description |
-|---|---|
-| [@repoly/core](./packages/core) | The repository contract, result types, errors and the attribute value codec. |
-| [@repoly/typeorm](./packages/typeorm) | A TypeORM implementation, with transactions and attribute stores. |
-| [@repoly/memory](./packages/memory) | An in-memory implementation, for tests. |
+| Package | Version | Description |
+|---|---|---|
+| [@repoly/core](./packages/core) | [![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core) | The contract: the repository interface, errors and the attribute value codec. No database dependency. |
+| [@repoly/typeorm](./packages/typeorm) | [![npm version](https://img.shields.io/npm/v/@repoly/typeorm)](https://www.npmjs.com/package/@repoly/typeorm) | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
+| [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation, the fake for service tests. |
+
+`@repoly/typeorm` and `@repoly/memory` both depend on `@repoly/core` and not on each other:
+
+```
+@repoly/typeorm ──▶ @repoly/core ◀── @repoly/memory
+```
+
+One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository and against TypeORM on better-sqlite3, postgres and mysql, so that the fake does not drift from the real thing.
 
 ## Installation
 
 ```bash
-npm install @repoly/core @repoly/typeorm --save
+npm install @repoly/core @repoly/typeorm typeorm --save
+npm install @repoly/memory --save-dev
 ```
 
-## Usage
+The packages are ESM only and need Node.js 24 or later. `typeorm` (`^1.1.4`) is a peer dependency of `@repoly/typeorm`; add the driver of your database.
 
-...
+## Quick start
+
+Write the service against the contract:
+
+```typescript
+import type { IEntityRepository } from '@repoly/core';
+
+type User = { id: string, name: string };
+
+class UserService {
+    constructor(private readonly users: IEntityRepository<User>) {}
+
+    async register(name: string): Promise<User> {
+        const user = this.users.create({ name });
+
+        // throws EntityConflictError when the name is taken
+        await this.users.checkUniqueness(user);
+
+        return this.users.insert(user);
+    }
+}
+```
+
+Back it with TypeORM in the application:
+
+```typescript
+import { TypeormEntityRepository } from '@repoly/typeorm';
+import type { Repository } from 'typeorm';
+import { Column, DataSource, Entity, PrimaryGeneratedColumn } from 'typeorm';
+
+@Entity({ name: 'users' })
+class UserEntity {
+    @PrimaryGeneratedColumn('uuid')
+    id!: string;
+
+    @Column({ type: 'varchar', length: 128, unique: true })
+    name!: string;
+}
+
+class UserRepository extends TypeormEntityRepository<UserEntity> {
+    constructor(repository: Repository<UserEntity>) {
+        super(repository, {
+            alias: 'user',
+            target: UserEntity,
+            entity: 'user',
+            requiredColumns: ['id'],
+        });
+    }
+}
+
+const dataSource = new DataSource({
+    type: 'postgres',
+    url: process.env.DATABASE_URL,
+    entities: [UserEntity],
+});
+await dataSource.initialize();
+
+const service = new UserService(new UserRepository(dataSource.getRepository(UserEntity)));
+```
+
+And with memory in its tests:
+
+```typescript
+import { isEntityConflictError } from '@repoly/core';
+import { MemoryEntityRepository } from '@repoly/memory';
+import { expect, it } from 'vitest';
+
+it('should refuse a taken name', async () => {
+    const users = new MemoryEntityRepository<User>({ uniqueKeys: [['name']] });
+    users.seed({ name: 'peter' });
+
+    await expect(new UserService(users).register('peter')).rejects.toSatisfy(isEntityConflictError);
+});
+```
+
+The package READMEs hold the full reference: [the contract](./packages/core/README.md), [the TypeORM repository and the attribute store](./packages/typeorm/README.md), [the in-memory repository](./packages/memory/README.md).
+
+## Development
+
+```bash
+npm ci
+npm run build
+npm run test
+npm run lint
+```
+
+The [README of `@repoly/typeorm`](./packages/typeorm/README.md#running-the-specs-on-postgres-and-mysql) describes how to run its specs on postgres and mysql.
 
 ## Contributing
 

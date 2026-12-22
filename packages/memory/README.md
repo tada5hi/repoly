@@ -1,13 +1,144 @@
-# @repoly/memory
+<div align="center">
 
-An in-memory implementation of the repoly repository contract, for tests.
+<h1>@repoly/memory</h1>
+
+[![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory)
+[![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
+
+**An in-memory implementation of the repoly repository contract, for tests.**
+
+Test a service against a working repository instead of a mock per method. It passes the same<br>
+contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm).
+
+[Installation](#installation) · [Usage](#usage) · [Options](#options) · [Transactions](#transactions) · [Limits](#limits) · [API](#api)
+
+</div>
+
+---
+
+## Installation
 
 ```bash
-npm install @repoly/memory --save
+npm install @repoly/memory --save-dev
 ```
+
+ESM only, Node.js 24 or later. The contract itself is documented in [@repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core).
+
+## Usage
+
+```typescript
+import type { IEntityRepository } from '@repoly/core';
+import { isEntityConflictError } from '@repoly/core';
+import { MemoryEntityRepository } from '@repoly/memory';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+type User = {
+    id: string,
+    name: string,
+    tenantId: string | null,
+    active: boolean,
+};
+
+class UserService {
+    constructor(private readonly users: IEntityRepository<User>) {}
+
+    async deactivate(id: string): Promise<void> {
+        const user = await this.users.findOneBy({ id });
+        if (user) {
+            await this.users.save(this.users.merge(user, { active: false }));
+        }
+    }
+}
+
+describe('UserService', () => {
+    const users = new MemoryEntityRepository<User>({
+        entity: 'user',
+        defaults: { tenantId: null, active: true },
+        uniqueKeys: [['name', 'tenantId']],
+    });
+
+    beforeEach(() => users.clear());
+
+    it('should deactivate a user', async () => {
+        const user = users.seed({ name: 'peter' });
+
+        await new UserService(users).deactivate(user.id);
+
+        expect(users.getAll()).toEqual([{ ...user, active: false }]);
+    });
+
+    it('should refuse a taken name', async () => {
+        users.seed({ name: 'peter', tenantId: 'a' });
+
+        await expect(users.insert(users.create({ name: 'peter', tenantId: 'a' })))
+            .rejects.toSatisfy(isEntityConflictError);
+    });
+});
+```
+
+Rows are copied on every write and read, as a database does: changing an object you hold changes no stored row until you save it.
+
+### Test helpers
+
+| Method | Description |
+|---|---|
+| `seed(data)`, `seed([...])` | Store one or many rows synchronously, completed by `defaults`, and answer them. Throws `EntityConflictError` when the id or a unique key is taken. |
+| `getAll()` | Copies of every stored row, in insertion order. |
+| `clear()` | Remove every row. |
+| `onValidateJoinColumns(handler)` | Set what `validateJoinColumns` runs. It accepts everything by default. |
+
+`validateJoinColumns` can not know your other entities, so tell it what to refuse:
+
+```typescript
+const members = new MemoryEntityRepository<{ id: string, userId: string }>();
+
+members.onValidateJoinColumns((data) => {
+    if (data.userId !== 'known') {
+        throw new Error('The user does not exist.');
+    }
+});
+```
+
+## Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `defaults` | `Partial<T>` | none | Column values a seeded row carries unless the seed names them. Set a nullable column to `null` here, as a row loaded from a database carries it. Applies to `seed` only, not to `create`. |
+| `uniqueKeys` | `(keyof T)[][]` | none | The columns of each unique key. Without it only the id is unique. |
+| `nameColumn` | `keyof T` | `'name'` | The column a lookup by name matches. |
+| `entity` | `string` | `'entity'` | The word for the entity in the message of a conflict. |
+
+An unset (`null` or `undefined`) column of a unique key is read in two ways, as with `@repoly/typeorm`:
+
+- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset column never conflicts.
+- `checkUniqueness` compares unset columns as equal, and skips a key only when all of its columns are unset.
+
+## Transactions
+
+- A callback that throws restores the rows of this repository to what they were before it, and the error is rethrown.
+- Transactions of one repository run one after the other. They are not isolated from writes outside of them: a rollback undoes those as well.
+- A nested call joins the open transaction. With `join: false` it undoes its own writes when it throws.
+- The callback gets the repository itself, and `lock` has no effect.
+- **Never open transactions on two repositories in opposite order from concurrent flows**: each waits in the queue of the other one forever.
+
+## Limits
+
+- **`findMany` applies the pagination only.** Filters, sorts, fields and relations of the query are ignored: rows come back whole, in insertion order, and `total` counts every row. Test query behaviour on a database.
+- **`create` assigns an id**, a random UUID, when the data has none. TypeORM assigns a generated id on the write.
+- **`findOneByIdOrName` looks an id up only when it is a UUID**; any other value is a name. `findOneById` takes any string.
+- **The columns of a `scope` are not checked.** `@repoly/typeorm` throws for one that is not listed in `scopeColumns` and answers `null` for an `undefined` value; here a misspelled column finds nothing, and `undefined` matches a row without the column.
+- **There is no attribute store.** Properties and an `attributes` map are plain keys of the row: a save replaces the whole map instead of merging its keys, and `null` is stored instead of deleting an attribute.
+
+## API
+
+| Export | Kind | Purpose |
+|---|---|---|
+| `MemoryEntityRepository` | class | The repository, also as a base class for a fake with methods of its own. |
+| `MemoryEntityRepositoryOptions` | type | See [Options](#options). |
+| `MemoryEntityRepositoryJoinColumnsHandler` | type | The handler of `onValidateJoinColumns`, sync or async. |
 
 ## License
 
 Made with 💚
 
-Published under [MIT License](./LICENSE).
+Published under [MIT License](https://github.com/tada5hi/repoly/blob/master/LICENSE).

@@ -1,13 +1,225 @@
-# @repoly/core
+<div align="center">
 
-The repository contract of repoly: the IEntityRepository interface, result types, errors and the attribute value codec.
+<h1>@repoly/core</h1>
+
+[![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core)
+[![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
+
+**The repository contract of repoly: the interface, its result types, errors and the attribute value codec.**
+
+Write services against `IEntityRepository` and choose the implementation outside of them:<br>
+[@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) for the database, [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) for tests.
+
+[Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
+
+</div>
+
+---
+
+## Installation
 
 ```bash
 npm install @repoly/core --save
 ```
 
+ESM only, Node.js 24 or later. The package has no database dependency.
+
+## Usage
+
+```typescript
+import type { IEntityRepository } from '@repoly/core';
+import { EntityNotFoundError } from '@repoly/core';
+
+type Article = {
+    id: string,
+    name: string,
+    tenantId: string | null,
+    views: number,
+};
+
+class ArticleService {
+    constructor(private readonly articles: IEntityRepository<Article>) {}
+
+    async rename(id: string, name: string): Promise<Article> {
+        const article = await this.articles.findOneBy({ id });
+        if (!article) {
+            throw new EntityNotFoundError({ entity: 'article' });
+        }
+
+        await this.articles.checkUniqueness({ name }, article);
+
+        return this.articles.save(this.articles.merge(article, { name }));
+    }
+
+    async view(id: string): Promise<void> {
+        await this.articles.transaction(async (articles) => {
+            const article = await articles.findOneBy({ id });
+            if (article) {
+                await articles.save(articles.merge(article, { views: article.views + 1 }));
+            }
+        }, { lock: 'update' });
+    }
+}
+```
+
+## The contract
+
+| Method | Behaviour |
+|---|---|
+| `findMany(query)` | The page a decoded [rapiq](https://github.com/tada5hi/rapiq) query (`IQuery` of `@rapiq/core`) asks for: `{ data, meta: { total, limit?, offset? } }`. `total` ignores the pagination. |
+| `findOneById(id)` | The entity, or `null`. |
+| `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
+| `findOneByIdOrName(idOrName, { scope }?)` | By id first, then by name. `scope` narrows the lookup by name only. |
+| `findOneBy(where)`, `findManyBy(where)` | By column values: `null` matches IS NULL, an array matches any of its values. |
+| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `merge` skips a column that is `undefined` in `data`. |
+| `save(entity)` | Insert, or update by id. |
+| `insert(entity)` | Insert, never overwrite. |
+| `remove(entity)` | Delete the row. |
+| `validateJoinColumns(data)` | Check that the entities the join columns of `data` point to exist. |
+| `checkUniqueness(data, existing?)` | Check the unique keys before a write. |
+| `transaction(fn, options?)` | Run `fn` with a repository of the same class, bound to a transaction. |
+
+### Reads
+
+A read that finds nothing answers `null` (or an empty list), it never throws. Decide in the service whether a missing row is an error, and throw `EntityNotFoundError` there.
+
+`scope` maps column names to values the entity has to match besides its name, for names that are unique per tenant, project or similar. Without it the lookup is open:
+
+```typescript
+declare const articles: IEntityRepository<Article>;
+
+await articles.findOneByName('intro', { scope: { tenantId: 'a' } });
+
+// the article without a tenant
+await articles.findOneByName('intro', { scope: { tenantId: null } });
+```
+
+### Writes
+
+- **`save` merges onto the stored row.** An update leaves a column alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
+- **`insert` never overwrites.** It throws `EntityConflictError` when the id or a unique key is already stored. Use it for new entities, above all for ones with an id of their own.
+- **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its id.
+
+### Uniqueness
+
+`checkUniqueness(data, existing)` leaves out the row of `existing`, and takes a column `data` does not define from it (without `existing`, it counts as null). It throws `EntityConflictError` when another entity holds one of the unique keys.
+
+It is stricter than a SQL unique index about null: two null columns are equal here, unless the whole key is null. With a unique key over `name` and `tenantId`, `checkUniqueness` refuses a second `intro` without a tenant, while `save` and `insert` let it through, as the index does. Call it before the write when that matters; the write itself still reports a conflict that appears in between.
+
+### Transactions
+
+When `fn` throws, its writes are discarded and `transaction` rejects with the same error.
+
+| Option | Default | Description |
+|---|---|---|
+| `lock` | `'none'` | The lock single-row reads (`findOneBy`, `findOneById`) take inside the callback: `'none'`, `'update'` or `'no-key-update'`. |
+| `join` | `true` | Run in the transaction already open on this repository. `false` nests another one, which can fail alone. |
+
+A joined callback shares the outer transaction: when it throws and the outer callback catches the error, its writes stay.
+
+After a failed write the transaction may be unusable, also when the callback catches the error (it is on postgres). A failure you want to survive belongs in a nested transaction with `join: false`:
+
+```typescript
+import { isEntityConflictError } from '@repoly/core';
+
+declare const article: Article;
+declare const draft: Article;
+
+await articles.transaction(async (outer) => {
+    await outer.save(article);
+
+    try {
+        await outer.transaction((inner) => inner.insert(draft), { join: false });
+    } catch (e) {
+        if (!isEntityConflictError(e)) {
+            throw e;
+        }
+    }
+});
+```
+
+Never run nested transactions of one transaction in parallel: they nest, they do not interleave.
+
+How far an implementation keeps these guarantees depends on its database: see [transactions in @repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm#transactions) and [in @repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory#transactions).
+
+## Errors
+
+| Class | `code` | Guard | Default message |
+|---|---|---|---|
+| `EntityConflictError` | `ENTITY_CONFLICT` | `isEntityConflictError` | `The entity already exists.` |
+| `EntityNotFoundError` | `ENTITY_NOT_FOUND` | `isEntityNotFoundError` | `The entity could not be found.` |
+| `EntityValidationError` | `ENTITY_VALIDATION` | `isEntityValidationError` | `The entity is not valid.` |
+
+All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). The constructors of these three take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed.
+
+Use the guards, not `instanceof`: they compare the code, so an error of a second copy of the package matches too. `isEntityError` matches every subclass of `EntityError`, your own included. That makes it the place to map repoly's errors to yours:
+
+```typescript
+import { EntityErrorCode, isEntityError } from '@repoly/core';
+
+function toStatusCode(error: unknown): number {
+    if (!isEntityError(error)) {
+        return 500;
+    }
+
+    switch (error.code) {
+        case EntityErrorCode.CONFLICT:
+            return 409;
+        case EntityErrorCode.NOT_FOUND:
+            return 404;
+        case EntityErrorCode.VALIDATION:
+            return 400;
+        default:
+            return 500;
+    }
+}
+```
+
+## Attribute value codec
+
+A key-value table holds values of any type in one text column. The codec turns a value into its canonical text and a type, and back. The attribute store of `@repoly/typeorm` calls it for you; use it directly when you read or write such rows yourself.
+
+```typescript
+import { decodeAttributeRow, decodeAttributeValue, encodeAttributeValue } from '@repoly/core';
+
+encodeAttributeValue('007'); // { valueType: 'string', value: '007' }
+encodeAttributeValue(7); // { valueType: 'number', value: '7' }
+encodeAttributeValue(true); // { valueType: 'boolean', value: 'true' }
+encodeAttributeValue(['a']); // { valueType: 'json', value: '["a"]' }
+
+decodeAttributeValue('number', '7'); // 7
+
+// decodes the value of a row in place
+decodeAttributeRow({ valueType: 'json', value: '["a"]' });
+```
+
+- `null`, `undefined`, arrays and objects are stored as JSON, `undefined` as `null`.
+- A bigint, a RegExp, `NaN` and `Infinity` are stored as their string form and read back as a string.
+- A string with a NUL character or an unpaired surrogate is stored as JSON, since a database text column can not hold it as it is.
+- An unknown type and unreadable JSON decode to the stored text. A value that is not a string is returned as it is.
+- The type `legacy` marks a row stored without a type: decoding infers it from the text. Encoding never produces it.
+- **Decode a row once.** A decoded text read as its stored form again can change: a `json` row holding `"5"` decodes to the string `5`, and a second time to the number.
+
+## API
+
+| Export | Kind | Purpose |
+|---|---|---|
+| `IEntityRepository` | interface | The contract. |
+| `EntityRepositoryFindManyResult`, `EntityRepositoryPaginationMeta` | types | The answer of `findMany`. |
+| `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
+| `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
+| `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
+| `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError` | classes | See [Errors](#errors). |
+| `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError` | functions | The guards. |
+| `EntityErrorCode`, `EntityErrorOptions`, `ENTITY_ERROR_INSTANCE` | enum, type, symbol | The codes, the constructor options, and the marker `isEntityError` reads. |
+| `encodeAttributeValue`, `decodeAttributeValue`, `decodeAttributeRow` | functions | See [Attribute value codec](#attribute-value-codec). |
+| `AttributeValue`, `AttributeStoredValue`, `AttributeValueType` | types, enum | A value, its stored form, and the types it is stored as. |
+| `AttributeKind` | enum | `internal` (a property the application defines) or `custom` (free-form data). |
+| `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` | constant | `100`, the default bound of custom attributes per entity. |
+| `isUUID` | function | Whether a value is a UUID of any version and variant. |
+
 ## License
 
 Made with 💚
 
-Published under [MIT License](./LICENSE).
+Published under [MIT License](https://github.com/tada5hi/repoly/blob/master/LICENSE).
