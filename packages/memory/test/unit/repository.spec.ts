@@ -6,7 +6,7 @@
  */
 
 import { EntityConflictError, isUUID } from '@repoly/core';
-import { defineQuery } from '@rapiq/core';
+import { defineQuery, ne } from '@rapiq/core';
 import { describe, expect, it } from 'vitest';
 import type { MemoryEntityRepositoryOptions } from '../../src';
 import { MemoryEntityRepository } from '../../src';
@@ -288,20 +288,66 @@ describe('src/repository', () => {
             expect(await repository.findMany(defineQuery())).toEqual({ data: rows, meta: { total: 2 } });
         });
 
-        it('should apply the pagination only', async () => {
+        it('should apply the filters, the sorts and the pagination', async () => {
             const repository = build();
-            const rows = repository.seed([{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
+            const rows = repository.seed([
+                { name: 'b', scopeId: 'x' },
+                { name: 'a', scopeId: 'x' },
+                { name: 'c', scopeId: 'X' },
+                { name: 'd' },
+            ]);
 
-            expect(await repository.findMany(defineQuery({ pagination: { limit: 1, offset: 1 } }))).toEqual({
-                data: [rows[1]],
+            // the filters of a query fold text by default
+            expect(await repository.findMany(defineQuery({
+                filters: { scopeId: 'x' },
+                sorts: '-name',
+                pagination: { limit: 1, offset: 1 },
+            }))).toEqual({
+                data: [rows[0]],
                 meta: {
                     total: 3,
                     limit: 1,
                     offset: 1,
                 },
             });
-            expect((await repository.findMany(defineQuery({ pagination: { offset: 1 } }))).data)
-                .toEqual([rows[1], rows[2]]);
+            expect((await repository.findMany(defineQuery({ pagination: { offset: 2 } }))).data)
+                .toEqual([rows[2], rows[3]]);
+            expect(repository.getAll()).toEqual(rows);
+        });
+
+        it('should answer copies of whole rows, whatever the fields name', async () => {
+            const repository = new MemoryEntityRepository<User>();
+            const user = repository.seed(Object.assign(new User(), { name: 'a' }));
+
+            const { data } = await repository.findMany({ fields: ['name'] });
+
+            data[0]!.name = 'changed';
+
+            expect(repository.getAll()[0]!.id).toEqual(user.id);
+            expect(repository.getAll()[0]!.name).toEqual('a');
+            expect(data[0]!.id).toEqual(user.id);
+        });
+    });
+
+    describe('findOneBy & findManyBy', () => {
+        it('should match null with a row that lacks the key', async () => {
+            const repository = build();
+            const row = repository.seed({ name: 'a' });
+
+            repository.seed({ name: 'b', scopeId: 'x' });
+
+            expect(await repository.findManyBy({ scopeId: null })).toEqual([row]);
+            expect(await repository.findManyBy(ne('scopeId', 'x'))).toEqual([row]);
+        });
+
+        it('should compare text exactly', async () => {
+            const repository = build();
+            const row = repository.seed({ name: 'Foo' });
+
+            expect(await repository.findOneBy({ name: 'foo' })).toBeNull();
+            expect(await repository.findOneBy({ name: ['foo'] })).toBeNull();
+            expect(await repository.findOneBy({ name: { $startsWith: 'fo' } })).toBeNull();
+            expect(await repository.findOneBy({ name: 'Foo' })).toEqual(row);
         });
     });
 

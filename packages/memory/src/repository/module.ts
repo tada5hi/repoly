@@ -7,7 +7,14 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import type { IQuery } from '@rapiq/core';
+import { applyQuery, compileFilters } from '@rapiq/adapter-memory';
+import type {
+    FiltersBuildInput,
+    ICondition,
+    IQuery,
+    QueryBuildInput,
+} from '@rapiq/core';
+import { Query, eq } from '@rapiq/core';
 import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
@@ -15,7 +22,13 @@ import type {
     IEntityRepository,
     ObjectLiteral,
 } from '@repoly/core';
-import { EntityConflictError, isUUID } from '@repoly/core';
+import {
+    EntityConflictError,
+    defineEntityFilters,
+    defineEntityQuery,
+    dropUnmatchableIds,
+    isUUID,
+} from '@repoly/core';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryJoinColumnsHandler, MemoryEntityRepositoryOptions } from './types';
 
@@ -55,21 +68,24 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /**
-     * Applies the pagination of the query only. Its filters, sorts, fields and
-     * relations are ignored: rows come back whole, in insertion order.
+     * Applies the filters, the sorts and the pagination of the query. Its
+     * fields and relations are ignored: rows come back whole.
      */
-    async findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>> {
-        const { limit, offset } = query.pagination;
-        const start = offset ?? 0;
-        const end = typeof limit === 'undefined' ? undefined : start + limit;
+    async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
+        const {
+            filters,
+            sorts,
+            pagination,
+        } = defineEntityQuery<T>(query);
+        const output = applyQuery<T>(new Query({
+            filters,
+            sorts,
+            pagination,
+        }), this.store);
 
         return {
-            data: this.store.slice(start, end).map(cloneRow),
-            meta: {
-                total: this.store.length,
-                limit,
-                offset,
-            },
+            data: output.data.map(cloneRow),
+            meta: { total: output.total, ...output.pagination },
         };
     }
 
@@ -82,7 +98,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             );
         }
 
-        return this.findOneBy({ [primaryColumn]: id });
+        return this.findOneBy(eq(primaryColumn, id));
     }
 
     async findOneByName(name: string, options: EntityRepositoryLookupOptions = {}): Promise<T | null> {
@@ -96,7 +112,9 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
         const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
 
-        return isUnresolved ? null : this.findOneBy({ ...scope, [nameColumn]: name });
+        return isUnresolved ?
+            null :
+            this.findOneBy(defineEntityFilters({ ...scope, [nameColumn]: name }));
     }
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
@@ -106,18 +124,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: Record<string, any>): Promise<T[]> {
-        this.assertWhere(where);
-
+    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
         return this.store
-            .filter((row) => this.matchesWhere(row, where))
+            .filter(this.compileWhere(where))
             .map(cloneRow);
     }
 
-    async findOneBy(where: Record<string, any>): Promise<T | null> {
-        this.assertWhere(where);
-
-        const row = this.store.find((el) => this.matchesWhere(el, where));
+    async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
+        const row = this.store.find(this.compileWhere(where));
 
         return row ? cloneRow(row) : null;
     }
@@ -328,12 +342,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return new EntityConflictError({ entity: this.options.entity });
     }
 
-    private assertWhere(where: Record<string, any>): void {
-        const key = Object.keys(where).find((column) => typeof where[column] === 'undefined');
+    /** Text is compared exactly, as a column without a case-insensitive collation is. */
+    private compileWhere(where: FiltersBuildInput<T> | ICondition): (row: T) => boolean {
+        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryColumn, this.isId);
 
-        if (typeof key !== 'undefined') {
-            throw new TypeError(`The condition on ${key} is undefined.`);
-        }
+        return filters ? compileFilters(filters, { caseSensitive: true }) : () => false;
     }
 
     /** Whether every column of the primary key is set: without one the entity is a new row. */
@@ -346,29 +359,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             this.primaryColumns.every((column) => isEqual(row[column], entity[column]));
     }
 
-    /** Whether the single primary column holds a value `isId` accepts. */
-    private isMatchable(row: ObjectLiteral): boolean {
-        const { isId = isUUID } = this.options;
-        const id = this.primaryColumn && row[this.primaryColumn];
-
-        return typeof id !== 'string' || isId(id);
+    private get isId(): (value: string) => boolean {
+        return this.options.isId ?? isUUID;
     }
 
-    private matchesWhere(row: T, where: Record<string, any>): boolean {
-        if (this.primaryColumn && this.primaryColumn in where && !this.isMatchable(row)) {
-            return false;
-        }
+    /** Whether the single primary column holds a value `isId` accepts. */
+    private isMatchable(row: ObjectLiteral): boolean {
+        const id = this.primaryColumn && row[this.primaryColumn];
 
-        return Object.entries(where).every(([column, value]) => {
-            if (value === null) {
-                return isUnset(row[column]);
-            }
-
-            if (Array.isArray(value)) {
-                return value.some((el) => isEqual(row[column], el));
-            }
-
-            return isEqual(row[column], value);
-        });
+        return typeof id !== 'string' || this.isId(id);
     }
 }
