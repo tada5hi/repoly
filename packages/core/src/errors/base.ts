@@ -7,8 +7,7 @@
 
 import type { ErrorOptions } from '@ebec/core';
 import { BaseError, markInstanceof } from '@ebec/core';
-
-export const ENTITY_ERROR_INSTANCE = Symbol.for('@repoly/core/EntityError');
+import { ENTITY_ERROR_INSTANCE } from './constants';
 
 export class EntityError extends BaseError {
     constructor(input?: string | ErrorOptions) {

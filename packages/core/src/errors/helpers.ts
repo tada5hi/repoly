@@ -7,9 +7,8 @@
 
 import { isObject, matchesInstanceof } from '@ebec/core';
 import type { EntityError } from './base';
-import { ENTITY_ERROR_INSTANCE } from './base';
 import type { EntityConflictError } from './conflict';
-import { EntityErrorCode } from './constants';
+import { ENTITY_ERROR_INSTANCE, EntityErrorCode } from './constants';
 import type { EntityNotFoundError } from './not-found';
 
 // by code and not by `instanceof`: an error of a second copy of this package,
