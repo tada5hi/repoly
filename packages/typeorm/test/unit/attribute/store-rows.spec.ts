@@ -265,7 +265,8 @@ describe('attribute/store: rows', () => {
                 return entity;
             }],
             ['updates the row', async (repository, entity) => {
-                await repository.update({ id: entity.id }, { updatedAt: entity.updatedAt });
+                // the store has put the timestamp expression on the entity
+                await repository.update({ id: entity.id }, { updatedAt: entity.updatedAt as unknown as () => string });
 
                 return entity;
             }],

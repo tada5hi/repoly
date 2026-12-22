@@ -8,6 +8,8 @@
 import type {
     EntityManager,
     EntityMetadata,
+    FindOptionsSelect,
+    FindOptionsWhere,
     ObjectLiteral,
     Repository,
 } from 'typeorm';
@@ -121,8 +123,8 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     const { manager } = repository;
     const {
         write = saveEntity,
-        replace, 
-        insert = false, 
+        replace,
+        insert = false,
     } = options;
     const input: Record<string, unknown> = { ...entity };
     const relation = getAttributesRelation(store);
@@ -174,8 +176,8 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
 
         if (updateDate && unread.length > 0) {
             const stored: ObjectLiteral = await target.findOneOrFail({
-                where: { [primaryColumn.propertyName]: primaryColumn.getEntityValue(saved) },
-                select: { [primaryColumn.propertyName]: true, [updateDate]: true },
+                where: { [primaryColumn.propertyName]: primaryColumn.getEntityValue(saved) } as FindOptionsWhere<T>,
+                select: { [primaryColumn.propertyName]: true, [updateDate]: true } as FindOptionsSelect<T>,
                 loadEagerRelations: false,
                 withDeleted: true,
             });
