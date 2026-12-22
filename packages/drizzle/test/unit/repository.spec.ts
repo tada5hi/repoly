@@ -102,7 +102,7 @@ describe('repository/module', () => {
 
     describe('store generated values', () => {
         it('should hand back the update date of an update', async () => {
-            const { id, updatedAt } = await members.insert(members.create({ name: 'foo' }));
+            const { id, updatedAt } = await members.insert(members.create({ name: 'foo', updatedAt: new Date(0) }));
             const saved = await members.save(members.create({ id, name: 'bar' }));
 
             expect(saved.updatedAt.getTime()).toBeGreaterThan(updatedAt.getTime());
@@ -112,7 +112,7 @@ describe('repository/module', () => {
 
     describe('loaded entities', () => {
         it('should renew the update date and the generated columns on a save', async () => {
-            const { id } = await members.insert(members.create({ name: 'foo' }));
+            const { id } = await members.insert(members.create({ name: 'foo', updatedAt: new Date(0) }));
             const entity = await members.findOneById(id);
             const { updatedAt } = entity!;
 
