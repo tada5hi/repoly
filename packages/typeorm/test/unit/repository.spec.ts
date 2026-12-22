@@ -5,6 +5,8 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
+/* eslint-disable max-classes-per-file */
+
 import { randomUUID } from 'node:crypto';
 import type { IQuery } from '@rapiq/core';
 import {
@@ -18,6 +20,7 @@ import {
     Schema,
     eq,
 } from '@rapiq/core';
+import type { EntityRepositoryLookupOptions } from '@repoly/core';
 import { EntityConflictError } from '@repoly/core';
 import type { DataSource, SelectQueryBuilder } from 'typeorm';
 import { EntityPropertyNotFoundError } from 'typeorm';
@@ -39,6 +42,19 @@ import { UserRepository } from '../data/user-repository';
 import { createTestDataSource } from '../data-source';
 
 const select = (...names: string[]): IQuery => new Query({ fields: new Fields(names.map((name) => new Field(name))) });
+
+type TenantLookupOptions = EntityRepositoryLookupOptions & { tenantKey?: string };
+
+/** Resolves the key of a tenant into the scope of a lookup. */
+class TenantKeyRepository extends UserRepository {
+    readonly resolved: (string | undefined)[] = [];
+
+    protected override async resolveLookupOptions(options?: TenantLookupOptions): Promise<EntityRepositoryLookupOptions> {
+        this.resolved.push(options?.tenantKey);
+
+        return { scope: { tenantId: options?.tenantKey === 'key-a' ? 'a' : undefined } };
+    }
+}
 
 /** Serves the users with at least two tokens, which takes a grouped query. */
 class ManyTokensRepository extends UserRepository {
@@ -166,6 +182,27 @@ describe('repository/module', () => {
             expect(await users.findOneByIdOrName('foo')).toBeNull();
             // a read without a query builder
             expect((await users.findOneByIdOrName(id))?.id).toBe(id);
+        });
+
+        it('should resolve the lookup options once before every lookup by name', async () => {
+            const { id } = await store({ tenantId: 'a' });
+
+            await store({ tenantId: 'b' });
+
+            const repository = new TenantKeyRepository(dataSource.getRepository(UserEntity));
+
+            for (const lookup of [
+                (options: TenantLookupOptions) => repository.findOneByName('foo', options),
+                (options: TenantLookupOptions) => repository.findOneByIdOrName('foo', options),
+                (options: TenantLookupOptions) => repository.findOneByQuery('foo', undefined, options),
+            ]) {
+                expect((await lookup({ tenantKey: 'key-a' }))?.id).toBe(id);
+                expect(repository.resolved.splice(0)).toEqual(['key-a']);
+
+                // an owner that is not found
+                expect(await lookup({ tenantKey: 'missing' })).toBeNull();
+                expect(repository.resolved.splice(0)).toEqual(['missing']);
+            }
         });
 
         it('should look up by id only without a name column', async () => {

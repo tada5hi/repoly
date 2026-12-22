@@ -5,6 +5,13 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-export { hasUnmatchableId, resolveLockMode, translateWhereConditions } from './helpers';
+export {
+    hasUnmatchableId,
+    insertEntity,
+    resolveLockMode,
+    resolveWhereConditions,
+    saveEntity,
+    translateWhereConditions,
+} from './helpers';
 export * from './module';
 export * from './types';

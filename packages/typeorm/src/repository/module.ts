@@ -92,7 +92,7 @@ export abstract class TypeormEntityRepository<
     }
 
     async findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
-        const qb = this.createNameQueryBuilder(name, options);
+        const qb = this.createNameQueryBuilder(name, await this.resolveLookupOptions(options));
 
         if (!qb) {
             return null;
@@ -302,15 +302,29 @@ export abstract class TypeormEntityRepository<
             }
         }
 
-        const qb = this.createNameQueryBuilder(idOrName, options);
+        const qb = this.createNameQueryBuilder(idOrName, await this.resolveLookupOptions(options));
 
         return qb ? this.fetchOneWithQuery(qb, query) : null;
     }
 
     /**
+     * Resolve the options of a lookup by name before its query is built, e.g.
+     * a key of the consumer into a `scope`. Called once per lookup by
+     * `findOneByName`, `findOneByIdOrName` and `findOneWithQuery`, unless the
+     * id answered it. A scope value that is not found has to stay `undefined`:
+     * the lookup then matches nothing.
+     */
+    protected async resolveLookupOptions(
+        options?: EntityRepositoryLookupOptions,
+    ): Promise<EntityRepositoryLookupOptions | undefined> {
+        return options;
+    }
+
+    /**
      * Undefined when the lookup matches nothing: the entity has no name, or a
      * scope value is `undefined` (its owner could not be resolved). The caller
-     * runs `applyScope` on the builder (`fetchOneWithQuery` does).
+     * runs `resolveLookupOptions` before and `applyScope` on the builder
+     * after it (`fetchOneWithQuery` does the latter).
      */
     protected createNameQueryBuilder(
         name: string,
@@ -430,12 +444,12 @@ export abstract class TypeormEntityRepository<
     }
 
     /** Whether a value can be an id of the entity, by `options.isId`. */
-    private get isId(): (value: string) => boolean {
+    protected get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
     }
 
     /** Load the keys of a row read by id or name that are stored elsewhere, and extend it. */
-    private async complete(entity: T | null): Promise<T | null> {
+    protected async complete(entity: T | null): Promise<T | null> {
         if (entity) {
             await this.hydrateKeys(entity);
             await this.extendOne(entity);
@@ -450,14 +464,14 @@ export abstract class TypeormEntityRepository<
      * `fetchOne` and hand them `complete`: any other fetch ships what a field
      * condition denies.
      */
-    private applyQuery(qb: SelectQueryBuilder<T>, query?: IQuery): ApplyQueryOutput {
+    protected applyQuery(qb: SelectQueryBuilder<T>, query?: IQuery): ApplyQueryOutput {
         const { query: options, requiredColumns } = this.options;
 
         return applyQuery(qb, query, { ...options, requiredColumns });
     }
 
     /** Narrow a builder by `applyScope`, apply a decoded query to it, and answer its row extended. */
-    private async fetchOneWithQuery(qb: SelectQueryBuilder<T>, query?: IQuery): Promise<T | null> {
+    protected async fetchOneWithQuery(qb: SelectQueryBuilder<T>, query?: IQuery): Promise<T | null> {
         this.applyScope(qb);
 
         const { complete } = this.applyQuery(qb, query);

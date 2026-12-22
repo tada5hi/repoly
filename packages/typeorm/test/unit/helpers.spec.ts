@@ -8,7 +8,12 @@
 import { isUUID } from '@repoly/core';
 import { In, IsNull } from 'typeorm';
 import { describe, expect, it } from 'vitest';
-import { hasUnmatchableId, resolveLockMode, translateWhereConditions } from '../../src';
+import {
+    hasUnmatchableId,
+    resolveLockMode,
+    resolveWhereConditions,
+    translateWhereConditions,
+} from '../../src';
 
 describe('repository/helpers', () => {
     it('should translate null and arrays of a condition', () => {
@@ -21,6 +26,18 @@ describe('repository/helpers', () => {
             b: In(['x', 'y']),
             c: 1,
         });
+    });
+
+    it('should refuse an undefined value of a condition', () => {
+        expect(() => translateWhereConditions({ a: 1, b: undefined })).toThrow(TypeError);
+        expect(() => resolveWhereConditions({ id: 'foo', b: undefined }, isUUID)).toThrow('The condition on b is undefined.');
+    });
+
+    it('should resolve a condition that can match, without the ids no row can have', () => {
+        const id = '019b0000-0000-7000-8000-00000000000a';
+
+        expect(resolveWhereConditions({ id: 'foo' }, isUUID)).toBeUndefined();
+        expect(resolveWhereConditions({ id: ['foo', id], a: null }, isUUID)).toEqual({ id: In([id]), a: IsNull() });
     });
 
     it('should recognise an id no row can have', () => {

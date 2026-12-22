@@ -5,7 +5,16 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { Query } from '@rapiq/core';
+/* eslint-disable max-classes-per-file */
+
+import type { IQuery } from '@rapiq/core';
+import {
+    Field,
+    Fields,
+    Filters,
+    Query,
+    eq,
+} from '@rapiq/core';
 import type { DataSource } from 'typeorm';
 import {
     afterEach,
@@ -14,6 +23,7 @@ import {
     expect,
     it,
 } from 'vitest';
+import { fetchMany } from '../../src';
 import { RecordEntity } from '../data/record';
 import { RecordRepository } from '../data/record-repository';
 import { createTestDataSource } from '../data-source';
@@ -39,6 +49,44 @@ class TracingRepository extends RecordRepository {
         return this.calls.splice(0);
     }
 }
+
+/** Reads with builders of its own, through the parts of the base class. */
+class CustomReadRepository extends RecordRepository {
+    async findNames(query: IQuery): Promise<RecordEntity[]> {
+        const qb = this.repository.createQueryBuilder('record').orderBy('record.name');
+        const { complete } = this.applyQuery(qb, query);
+
+        return fetchMany(qb, complete).then(({ data }) => data);
+    }
+
+    async findByIdOrValue(input: string, query?: IQuery): Promise<RecordEntity | null> {
+        const qb = this.repository.createQueryBuilder('record')
+            .where(this.isId(input) ? { id: input } : { value: input });
+
+        return this.complete(await this.fetchOneWithQuery(qb, query));
+    }
+}
+
+describe('repository/module: read parts', () => {
+    it('should serve a read of a subclass', async () => {
+        const dataSource = await createTestDataSource([RecordEntity]);
+
+        try {
+            const repository = new CustomReadRepository(dataSource.getRepository(RecordEntity));
+            const { id } = await repository.insert(repository.create({ name: 'a', value: 'x' }));
+
+            await repository.insert(repository.create({ name: 'b', value: 'y' }));
+
+            expect((await repository.findNames(new Query({ fields: new Fields([new Field('name')]) }))).map(({ name }) => name))
+                .toEqual(['a', 'b']);
+            expect((await repository.findByIdOrValue(id))?.name).toBe('a');
+            expect((await repository.findByIdOrValue('x'))?.id).toBe(id);
+            expect(await repository.findByIdOrValue('x', new Query({ filters: new Filters('and', [eq('name', 'b')]) }))).toBeNull();
+        } finally {
+            await dataSource.destroy();
+        }
+    });
+});
 
 describe('repository/module: key hooks', () => {
     let dataSource: DataSource;
