@@ -11,7 +11,7 @@
 ```bash
 npm run test                                   # every package, through nx
 npm run test -w packages/typeorm               # one package
-npm run test -w packages/core -- test/unit/codec.spec.ts   # one file
+npm run test -w packages/core -- test/unit/attribute.spec.ts   # one file
 npm run test:coverage -w packages/core         # v8 coverage over src/
 ```
 
