@@ -63,7 +63,9 @@ describe('attribute/repository', () => {
     });
 
     afterEach(async () => {
-        await dataSource.destroy();
+        if (dataSource.isInitialized) {
+            await dataSource.destroy();
+        }
     });
 
     describe('reads', () => {
@@ -405,6 +407,87 @@ describe('attribute/repository', () => {
             expect((await readAttributeRows(dataSource, other.id, 'custom'))[0]?.updatedAt).toEqual(row!.updatedAt);
         });
 
+        it('should answer the stored columns an update leaves out, and store them again as they are', async () => {
+            const raw = dataSource.getRepository(AccountAttributeEntity);
+            const { id } = await add('level', 3);
+
+            await raw.update({ id }, {
+                note: 'keep me', 
+                origin: 'import', 
+                contact: { email: 'a@b.c' }, 
+            });
+
+            const saved = await attributes.save(attributes.create({ id, value: 'w' }));
+
+            expect(saved).toMatchObject({
+                id,
+                accountId,
+                name: 'level',
+                value: 'w',
+                valueType: 'string',
+                note: 'keep me',
+                contact: { email: 'a@b.c' },
+            });
+            // a column no read selects is none of the answer
+            expect(saved.origin).toBeUndefined();
+
+            const [row] = await readAttributeRows(dataSource, accountId, 'custom');
+
+            await attributes.save(saved);
+
+            const stored = await raw.createQueryBuilder('attribute')
+                .addSelect('attribute.origin')
+                .where({ id })
+                .getOneOrFail();
+
+            expect(stored).toMatchObject({
+                note: 'keep me',
+                origin: 'import',
+                contact: { email: 'a@b.c' },
+                value: 'w',
+                updatedAt: row!.updatedAt,
+            });
+        });
+
+        it('should never store a hash the caller hands in', async () => {
+            const { id } = await add('level', 3);
+            const secret = await add('secret', 'a');
+            const hashes = async () => (await readAttributeRows(dataSource, accountId, 'custom')).map((row) => row.valueHash);
+
+            // the same value, another one, and an unhashed name
+            await attributes.save(attributes.create({
+                id, 
+                value: 3, 
+                valueHash: 'bogus', 
+            }));
+            await attributes.save(attributes.create({
+                id: secret.id, 
+                value: 'a', 
+                valueHash: 'bogus', 
+            }));
+
+            expect(await hashes()).toEqual([hashAttributeValue('3'), null]);
+
+            const saved = await attributes.save(attributes.create({
+                id, 
+                value: 'w', 
+                valueHash: 'bogus', 
+            }));
+
+            expect(saved.valueHash).toBeUndefined();
+            expect(await hashes()).toEqual([hashAttributeValue('w'), null]);
+
+            const inserted = await attributes.insert(attributes.create({
+                accountId,
+                name: 'other',
+                value: 1,
+                valueHash: 'bogus',
+            }));
+
+            expect(inserted.valueHash).toBeUndefined();
+            expect((await hashes())[1]).toBe(hashAttributeValue('1'));
+        });
+
         it('should answer the stored update date of an update that changes nothing', async () => {
             const { id } = await add('level', 3);
             const [row] = await readAttributeRows(dataSource, accountId, 'custom');
@@ -450,6 +533,8 @@ describe('attribute/repository', () => {
         });
 
         it.each(['save', 'insert'] as const)('should refuse a new row that names no parent before any query (%s)', async (method) => {
+            await dataSource.destroy();
+
             const error = await attributes[method](attributes.create({ name: 'level', value: 3 })).catch((e: unknown) => e);
 
             expect(isEntityValidationError(error)).toBe(true);

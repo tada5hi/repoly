@@ -80,9 +80,12 @@ describe('attribute/store', () => {
             expect(metadata.columns.map((column) => column.propertyName).sort()).toEqual([
                 'accountId',
                 'createdAt',
+                'email',
                 'id',
                 'kind',
                 'name',
+                'note',
+                'origin',
                 'tenantId',
                 'updatedAt',
                 'value',

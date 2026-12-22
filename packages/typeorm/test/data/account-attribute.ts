@@ -14,6 +14,7 @@ import {
 } from 'typeorm';
 import { AttributeEntity } from '../../src';
 import { AccountEntity } from './account';
+import { AccountContact } from './account-contact';
 
 @Entity({ name: 'account_attribute' })
 @Unique(['name', 'accountId', 'kind'])
@@ -32,4 +33,24 @@ export class AccountAttributeEntity extends AttributeEntity {
         nullable: true,
     })
     tenantId!: string | null;
+
+    /** A column of the consumer the store knows nothing of. */
+    @Column({
+        type: 'varchar',
+        length: 128,
+        nullable: true,
+    })
+    note!: string | null;
+
+    /** Not selected by a read. */
+    @Column({
+        type: 'varchar',
+        length: 128,
+        nullable: true,
+        select: false,
+    })
+    origin?: string | null;
+
+    @Column(() => AccountContact)
+    contact!: AccountContact;
 }

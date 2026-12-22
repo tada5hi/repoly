@@ -14,7 +14,6 @@ import {
 } from '@repoly/core';
 import type {
     EntityManager,
-    FindOptionsSelect,
     FindOptionsWhere,
     Repository,
     SelectQueryBuilder,
@@ -53,8 +52,9 @@ const decoded = new WeakSet<object>();
  * better-sqlite3 in none, the bound is racy there). `save` of a row with an
  * id updates it and refuses one that is not stored any more
  * (`EntityNotFoundError`); what such a row leaves out (its value, its
- * parent) stays as it is stored. A new row has to name its parent. `insert` stores a row with an id of its
- * own.
+ * parent) stays as it is stored. A new row has to name its parent. `insert`
+ * stores a row with an id of its own. The row a write answers is the stored
+ * one, read back in the transaction.
  *
  * A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to
  * call `super`. A lookup by name answers null unless `nameColumn` is set: a
@@ -125,7 +125,6 @@ export abstract class TypeormAttributeRepository<
         const hasLocks = isRowLockSupported(manager.dataSource);
         const record = entity as Record<string, any>;
         const isUpdate = !isInsert && !!entity.id;
-
         const hasParent = typeof record[foreignKey] !== 'undefined' && record[foreignKey] !== null;
 
         if (typeof entity.name !== 'undefined') {
@@ -136,21 +135,27 @@ export abstract class TypeormAttributeRepository<
             throw new EntityValidationError(`The ${this.options.entity} has to name its parent (${foreignKey}).`);
         }
 
-        const run = async (transaction: EntityManager): Promise<[stored: T, row: T, current?: T & Record<string, any>]> => {
+        // an update that leaves the parent out stays with the one of the stored
+        // row. Read before the transaction opens: a read without a lock in it
+        // would fix the snapshot on mysql
+        const givenParentId = hasParent ?
+            record[foreignKey] :
+            (await this.findStoredRow(this.repository, entity.id, false))[foreignKey];
+
+        const run = async (transaction: EntityManager): Promise<T> => {
             const repository: Repository<T> = transaction === manager ?
                 this.repository :
                 transaction.withRepository(this.repository);
 
-            // an update that leaves the parent out stays with the one of the stored row
-            let parentId = hasParent ?
-                record[foreignKey] :
-                (await this.findStoredRow(repository, entity.id, false))[foreignKey];
-
-            // the first locking read of the transaction
+            // the first read of the transaction
+            let parentId = givenParentId;
             let parent = await readAttributeParent(transaction, store, parentId);
             const current = isUpdate ? await this.findStoredRow(repository, entity.id, hasLocks) : undefined;
 
-            // the row moved between the read without a lock and its lock, under which it stays where it is
+            // the row moved between the read without a lock and its lock, under
+            // which it stays where it is. These locks are taken row first, the
+            // inverse of the usual order: a writer that holds the new parent and
+            // waits for this row deadlocks with it, and the database aborts one
             if (current && !hasParent && current[foreignKey] !== parentId) {
                 parentId = current[foreignKey];
                 parent = await readAttributeParent(transaction, store, parentId);
@@ -188,46 +193,39 @@ export abstract class TypeormAttributeRepository<
                 delete columns.valueHash;
             }
 
-            const row: T = {
-                ...entity,
+            // the hash is computed here, never taken from the caller
+            const data = { ...entity };
+
+            delete data.valueHash;
+
+            const row = {
+                ...data,
                 ...columns,
                 ...(parent ? buildAttributeScope(store, parent) : {}),
                 kind: AttributeKind.CUSTOM,
-            };
+            } as T;
+            const { id } = isInsert ? await insertEntity(repository, row) : await repository.save(row);
 
-            return [isInsert ? await insertEntity(repository, row) : await repository.save(row), row, current];
+            // the answer is the stored row: what `save` of typeorm hands back
+            // holds null for each nullable column the caller left out
+            return repository.findOneOrFail({ where: { id } as FindOptionsWhere<T>, loadEagerRelations: false });
         };
 
         // the locks, the reads and the write share one transaction
-        const [stored, row, current] = hasLocks ? await runInTransaction(manager, run) : await run(manager);
-        const value = current && typeof entity.value === 'undefined' ?
-            decodeAttributeValue(current.valueType, current.value) :
-            entity.value;
-        const updateDate = this.repository.metadata.updateDateColumn?.propertyName;
-        // typeorm answers null for a nullable column an update left out: such a
-        // column, which the write did not set either, is the one of the stored row
-        const kept = Object.entries(current ?? {}).filter(([key]) => (
-            key !== updateDate && typeof (row as Record<string, any>)[key] === 'undefined'
-        ));
-        const output = Object.assign(entity, stored, Object.fromEntries(kept), { value });
+        const stored = hasLocks ? await runInTransaction(manager, run) : await run(manager);
 
-        // an update that changed nothing has no new update date
-        if (updateDate && current) {
-            record[updateDate] ??= current[updateDate];
-        }
+        delete entity.valueHash;
+        decoded.delete(entity);
 
-        // the filter column, which no read selects
-        delete output.valueHash;
-        decoded.add(output);
-
-        return output;
+        return this.decode(Object.assign(entity, stored));
     }
 
     /**
-     * The stored row of an update. `save` of typeorm inserts a row it does
-     * not find: a stale update of a row deleted meanwhile would add a key
-     * past the count, so the row is read under the lock of the parent and a
-     * missing one refused.
+     * The stored row of an update, with the hash no read selects, which the
+     * write compares. `save` of typeorm inserts a row it does not find: a
+     * stale update of a row deleted meanwhile would add a key past the count,
+     * so the row is read under the lock of the parent and a missing one
+     * refused.
      */
     private async findStoredRow(
         repository: Repository<T>,
@@ -235,15 +233,16 @@ export abstract class TypeormAttributeRepository<
         lock: boolean,
     ): Promise<T & Record<string, any>> {
         const mode = resolveLockMode(lock ? 'no-key-update' : 'none', repository.manager.dataSource.options.type);
-        const current = await repository.findOne({
-            where: { id, kind: AttributeKind.CUSTOM } as FindOptionsWhere<T>,
-            // with the hash no read selects, which the write compares
-            select: Object.fromEntries(
-                repository.metadata.columns.map((column) => [column.propertyName, true]),
-            ) as FindOptionsSelect<T>,
-            loadEagerRelations: false,
-            ...(mode ? { lock: { mode } } : {}),
-        });
+        const qb = repository.createQueryBuilder('attribute')
+            .addSelect('attribute.valueHash')
+            .where('attribute.id = :id', { id })
+            .andWhere('attribute.kind = :kind', { kind: AttributeKind.CUSTOM });
+
+        if (mode) {
+            qb.setLock(mode);
+        }
+
+        const current = await qb.getOne();
 
         if (!current) {
             throw new EntityNotFoundError({ entity: this.options.entity });

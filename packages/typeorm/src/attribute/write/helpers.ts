@@ -17,18 +17,17 @@ export function encodeAttributeStoreColumns(store: AttributeStore, name: string,
 }
 
 /**
- * The rows matching `where`, with the `valueHash` no read selects, so that
- * `isAttributeRowCurrent` can compare it.
+ * The rows matching `where`: the columns a read selects and the `valueHash`
+ * none does, so that `isAttributeRowCurrent` can compare it.
  */
 export function findAttributeRows(
     repository: Repository<AttributeStoreRow>,
     where: Record<string, unknown>,
 ): Promise<AttributeStoreRow[]> {
-    return repository.find({
-        where,
-        select: Object.fromEntries(repository.metadata.columns.map((column) => [column.propertyName, true])),
-        loadEagerRelations: false,
-    });
+    return repository.createQueryBuilder('attribute')
+        .addSelect('attribute.valueHash')
+        .where(where)
+        .getMany();
 }
 
 /**
