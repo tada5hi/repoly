@@ -29,6 +29,7 @@ npm run lint:fix
 - **[Testing](.agents/testing.md)**: vitest per package, the in-memory repository as the test fake
 - **[Conventions](.agents/conventions.md)**: code style, file layout, commits, release-please per package, CI
 - **[TypeORM Repository](.agents/topics/typeorm-repository.md)**: invariants of the repository base class; read it before changing `packages/typeorm`
+- **[Attribute Store](.agents/topics/attribute-store.md)**: invariants of the attribute store and the attribute repository; read it before changing `packages/typeorm/src/attribute`
 
 ### Writing agent docs
 

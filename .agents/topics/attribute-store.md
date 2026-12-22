@@ -1,0 +1,13 @@
+# Attribute Store
+
+Invariants of the attribute store (`packages/typeorm/src/attribute/`): key-value rows of a side table, served as properties (`internal` rows) and as the `attributes` map (`custom` rows) of a parent entity.
+
+- **`findOneBy` / `findManyBy` never load the store; a read by id or name loads all of it; a query read loads what it requests** (key resolvers of `query.keyResolvers`, which the consumer registers with `defineAttributeKeyResolvers`). A write loads through `findOneBy`: a key hydrated there would be written back, and with `properties: 'all'` every non-column key of the entity is a row.
+- **The parent row and its attribute rows are written in one transaction** (`saveWithAttributeStore`: joined when one is open, none on better-sqlite3), one statement after another, so a refused row takes the parent back. A write of the store that bypasses it (or `persist`) stores half of an entity.
+- **`lockAttributeParent` is the first read of that transaction, before the custom rows are counted**: on mysql (REPEATABLE READ) a plain read before it fixes the snapshot the count answers from, and concurrent writers pass the bound. A locking count is no alternative, postgres refuses to lock an aggregate. The bound is racy on better-sqlite3 (no row locks).
+- **`valueHash` is computed in node only** (`hashAttributeValue`), for a write and for a filter operand alike: the `lower()` of a database disagrees with JavaScript on some non-ASCII text, and a row hashed one way is never found by an operand hashed the other. A filter compares the hash alone, so a row written without it (a plain typeorm write) is never found.
+- **A name listed in `unhashed` stores no hash**: the unsalted hash of a secret answers a guess offline. It is an option of the store, never a constant of repoly.
+- **Nothing encodes or decodes a row implicitly**: the store, the key resolvers and `TypeormAttributeRepository` call the codec of `@repoly/core`; a new reader or writer has to as well. A subscriber that encodes rows was rejected: it mutates entities around `save`.
+- **A row is decoded once** (`TypeormAttributeRepository` remembers the rows it decoded): a decoded text read as its stored form again changes its value.
+- **A write that changes attribute rows only sets the update date of the parent, one that changes no row writes nothing**: the first keeps the change visible like a column change, the second keeps a re-save silent.
+- **The scope columns of a row come from what the caller set, or the stored parent row**, never from the entity typeorm answers after an update: it holds null for a nullable column the update left out.
