@@ -319,20 +319,43 @@ describe('repository/module: transaction', () => {
                 await store();
 
                 const writes: Promise<unknown>[] = [];
+                // pg warns once about queries queued on one client, which is what this case is about
+                const warnings: Error[] = [];
+                const capture = (warning: Error) => {
+                    warnings.push(warning);
+                };
+                const listeners = process.listeners('warning');
 
-                await expect(records.transaction((tx) => {
-                    writes.push(
-                        tx.insert(tx.create({ name: 'foo', scopeId: 'a' })),
-                        tx.insert(tx.create({ name: 'b' })),
-                        tx.insert(tx.create({ name: 'c' })),
-                    );
+                process.removeAllListeners('warning');
+                process.on('warning', capture);
 
-                    return Promise.all(writes);
-                })).rejects.toBeInstanceOf(EntityConflictError);
+                try {
+                    await expect(records.transaction((tx) => {
+                        writes.push(
+                            tx.insert(tx.create({ name: 'foo', scopeId: 'a' })),
+                            tx.insert(tx.create({ name: 'b' })),
+                            tx.insert(tx.create({ name: 'c' })),
+                        );
 
-                // a write that outlived the transaction would have landed by now
-                await Promise.allSettled(writes);
+                        return Promise.all(writes);
+                    })).rejects.toBeInstanceOf(EntityConflictError);
 
+                    // a write that outlived the transaction would have landed by now
+                    await Promise.allSettled(writes);
+                    // a warning is emitted on the next tick
+                    await new Promise((resolve) => {
+                        setImmediate(resolve); 
+                    });
+                } finally {
+                    process.off('warning', capture);
+
+                    for (const listener of listeners) {
+                        process.on('warning', listener);
+                    }
+                }
+
+                expect(warnings.map((warning) => warning.name)).toEqual(['DeprecationWarning']);
+                expect(warnings[0]?.message).toMatch(/client\.query\(\) when the client is already executing a query/);
                 expect(await names()).toEqual(['foo']);
             });
         });
