@@ -17,7 +17,7 @@ Change the shared `@tada5hi/*` config rather than adding a local override, unles
 
 ## Workflow
 
-- After a change, run `npm run build` and `npm run lint`, plus the tests of every package the change reaches (a change in `core` reaches all three).
+- After a change, run `npm run build` and `npm run lint`, plus the tests of every package the change reaches (a change in `core` reaches every package).
 - Never edit `dist/`, `CHANGELOG.md`, `.release-please-manifest.json` or a package `version`; release-please owns them.
 - Before writing a generic helper (locking, unique-violation detection, deep merge, object checks), check the user's package list (`tada5hi/awesome`, read by the `package-list-query` skill). typeorm-extension, rapiq, smob and ebec cover most of what a repository needs.
 

@@ -9,7 +9,7 @@ import type { IEntityRepository } from '@repoly/core';
 
 /**
  * The entity the suite runs on: `id` is the primary key, `name` the name
- * column, `scopeId` the only property a lookup may be scoped to, (`name`,
+ * property, `scopeId` the only property a lookup may be scoped to, (`name`,
  * `scopeId`) the only unique key. `scopeId` and `value` are null in a stored
  * row that was written without them, and a row without an id gets a UUID.
  */

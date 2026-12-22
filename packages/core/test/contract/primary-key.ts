@@ -25,7 +25,7 @@ import type {
 
 /**
  * Specify that `IEntityRepository` takes the primary key from the entity: a
- * single column of another name than `id`, and a composite key.
+ * single property of another name than `id`, and a composite key.
  */
 export function defineEntityRepositoryPrimaryKeyContractSuite(
     options: EntityRepositoryPrimaryKeyContractSuiteOptions,
@@ -42,7 +42,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
             context = undefined;
         });
 
-        describe('single column', () => {
+        describe('single property', () => {
             let codes: IEntityRepository<ContractCodeEntity>;
 
             const store = async (data: Partial<ContractCodeEntity> = {}): Promise<ContractCodeEntity> => {
@@ -206,7 +206,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 assignments = context!.assignments;
             });
 
-            it('should insert, then update by every column on save', async () => {
+            it('should insert, then update by every property on save', async () => {
                 const sameAccount = await store('a', 'y');
                 const sameRole = await store('b', 'x');
 
@@ -233,7 +233,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await assignments.findManyBy({})).toHaveLength(3);
             });
 
-            it('should keep the columns an update does not carry', async () => {
+            it('should keep the properties an update does not carry', async () => {
                 const data = await store('a', 'x', 'old');
 
                 const saved = await assignments.save(assignments.create({ accountId: 'a', roleId: 'x' }));
@@ -257,7 +257,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
             it('should leave its own row out of a check of the unique keys', async () => {
                 const data = await store('a', 'x', '1');
 
-                // shares a column of the key with the first one
+                // shares a property of the key with the first one
                 await store('a', 'y', '2');
 
                 const existing = await assignments.findOneBy({ accountId: 'a', roleId: 'x' });
@@ -273,7 +273,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await assignments.findOneBy({ accountId: 'a', roleId: 'x' })).toEqual(data);
             });
 
-            it('should refuse a new row that misses a column of the key', async () => {
+            it('should refuse a new row that misses a property of the key', async () => {
                 for (const method of ['save', 'insert'] as const) {
                     const error = await assignments[method](assignments.create({ accountId: 'a' })).catch((e) => e);
 
@@ -284,7 +284,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await assignments.findManyBy({})).toEqual([]);
             });
 
-            it('should remove by every column and keep them on the entity passed', async () => {
+            it('should remove by every property and keep them on the entity passed', async () => {
                 const data = await store('a', 'x');
 
                 await store('a', 'y');
@@ -298,7 +298,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(pairs(await assignments.findManyBy({}))).toEqual(['a:y', 'b:x']);
             });
 
-            it('should ignore the removal of an entity that misses a column or is not stored', async () => {
+            it('should ignore the removal of an entity that misses a property or is not stored', async () => {
                 const data = await store('a', 'x');
 
                 await assignments.remove(assignments.create({ accountId: 'a' }));

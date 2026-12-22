@@ -8,7 +8,7 @@ npm workspace, one package per folder (published, except `drizzle`) under `packa
 |---|---|---|
 | `@repoly/core` | `packages/core` | The contract: the repository interface, result types, errors and the attribute value codec. No database dependency. |
 | `@repoly/typeorm` | `packages/typeorm` | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
-| `@repoly/memory` | `packages/memory` | An in-memory implementation of the contract, used as the fake in consumers' service tests. |
+| `@repoly/memory` | `packages/memory` | An in-memory implementation of the contract, for running without a database: in tests (as the fake), a prototype, or data that may end with the process. |
 | `@repoly/drizzle` | `packages/drizzle` | A Drizzle (postgres) implementation. Private: it proves that the contract holds on a second ORM. Not in `release-please-config.json`, so it is never released. |
 
 A `@repoly/provisioning` package (declarative seeding over the contract) may follow once its generic part is clear; it would depend on `@repoly/core` only.
