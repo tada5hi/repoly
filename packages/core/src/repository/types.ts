@@ -116,7 +116,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * is read as operators, so `{ secret: body.secret }` with
      * `{"$ne":"x"}` for the secret matches almost every row. Validate it as a
      * scalar, or pass it through `eq('secret', value)`, which never reads an
-     * object as operators.
+     * object as operators. It refuses every object with a top level key that
+     * starts with `$`, a legitimate JSON document such as `{ $schema: ... }`
+     * or `{ $ref: ... }` included.
      *
      * @throws TypeError when `where` is neither a plain object nor a built
      * condition, a value is `undefined`, the value of a built condition looks

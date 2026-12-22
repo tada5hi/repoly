@@ -75,9 +75,14 @@ function getTimestampExpression(repository: Repository<ObjectLiteral>, column: C
  * date of this process is stored in its own time zone, hours off in a column
  * without one. Typeorm writes a function as the expression it answers, in the
  * one UPDATE of the row, and sets the stored date on the entity after it.
+ * Answers the function: a write of its own may leave it on the entity.
  */
-function touch(repository: Repository<ObjectLiteral>, entity: Record<string, unknown>, column: ColumnMetadata): void {
-    entity[column.propertyName] = () => getTimestampExpression(repository, column);
+function touch(repository: Repository<ObjectLiteral>, entity: Record<string, unknown>, column: ColumnMetadata): () => string {
+    const stamp = () => getTimestampExpression(repository, column);
+
+    entity[column.propertyName] = stamp;
+
+    return stamp;
 }
 
 /**
@@ -127,7 +132,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     const { updateDateColumn } = repository.metadata;
     const updateDate = updateDateColumn?.propertyName;
     const untouched = updateDate && Object.getOwnPropertyDescriptor(entity, updateDate);
-    let isTouched = false;
+    let stamp: (() => string) | undefined;
 
     // refuses an invalid input before anything is written
     splitAttributeStoreInput(manager, store, input);
@@ -149,8 +154,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
             updateDateColumn &&
             await isAttributeStoreChanged(transaction, store, await toParent(target, store, input), input, { replace })
         ) {
-            touch(target, entity, updateDateColumn);
-            isTouched = true;
+            stamp = touch(target, entity, updateDateColumn);
         }
 
         const saved = await write(target, entity);
@@ -163,6 +167,24 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
 
         await writeAttributeStore(transaction, store, parent, input, { replace });
 
+        // a write of its own may not read the date back (`reload: false`, `update`, a copy)
+        const unread = updateDate && stamp ?
+            [entity, saved].filter((row: ObjectLiteral) => row[updateDate] === stamp) :
+            [];
+
+        if (updateDate && unread.length > 0) {
+            const stored: ObjectLiteral = await target.findOneOrFail({
+                where: { [primaryColumn.propertyName]: primaryColumn.getEntityValue(saved) },
+                select: { [primaryColumn.propertyName]: true, [updateDate]: true },
+                loadEagerRelations: false,
+                withDeleted: true,
+            });
+
+            unread.forEach((row: ObjectLiteral) => {
+                row[updateDate] = stored[updateDate];
+            });
+        }
+
         return saved;
     };
 
@@ -172,7 +194,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         saved = await runInTransaction(manager, run);
     } catch (e) {
         // the entity of a write that failed keeps the update date it came with
-        if (isTouched && updateDate) {
+        if (stamp && updateDate) {
             if (untouched) {
                 Object.defineProperty(entity, updateDate, untouched);
             } else {

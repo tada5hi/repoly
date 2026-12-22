@@ -118,7 +118,7 @@ await articles.findManyBy(and(gte('views', 10), or(eq('tenantId', 'a'), eq('tena
 eq<Article>('tenantId', 'a');
 ```
 
-- **Never put an unchecked value from outside into a record.** An object is read as operators: `findOneBy({ name: body.name, secret: body.secret })` with the body `{"name":"peter","secret":{"$ne":"x"}}` finds the row of someone who does not know the secret. Validate the value as a scalar, or pass it through `eq('secret', body.secret)`, which never reads an object as operators and throws a `TypeError` for one that looks like them.
+- **Never put an unchecked value from outside into a record.** An object is read as operators: `findOneBy({ name: body.name, secret: body.secret })` with the body `{"name":"peter","secret":{"$ne":"x"}}` finds the row of someone who does not know the secret. Validate the value as a scalar, or pass it through `eq('secret', body.secret)`, which never reads an object as operators and throws a `TypeError` for one that looks like them. That check refuses every object with a top level key that starts with `$`, a legitimate JSON document such as `{ $schema: ... }` or `{ $ref: ... }` included.
 - **Every condition is applied or refused, none is dropped.** An `undefined` value, an empty object (`{ name: {} }`), an empty group (`or()`), and a `where` that is neither a plain object nor a built condition (a `Map`, a promise nobody awaited) throw a `TypeError` before anything is read. `{}` matches every row.
 - A negated condition (`ne`, `not`) matches an unset property too.
 - A condition that requires the primary key to equal a value no row can have matches nothing. Below an `or` or a `not`, and in a negated condition, such a value may be refused.

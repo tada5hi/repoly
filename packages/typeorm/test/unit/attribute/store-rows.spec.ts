@@ -257,6 +257,29 @@ describe('attribute/store: rows', () => {
             expect(saved.updatedAt).toEqual(stored.updatedAt);
         });
 
+        it.each<[string, NonNullable<AttributeStoreSaveOptions<Account>['write']>]>([
+            ['saves without a reload', (repository, entity) => repository.save(entity, { reload: false })],
+            ['saves a copy', async (repository, entity) => {
+                await repository.save({ ...entity });
+
+                return entity;
+            }],
+            ['updates the row', async (repository, entity) => {
+                await repository.update({ id: entity.id }, { updatedAt: entity.updatedAt });
+
+                return entity;
+            }],
+        ])('should leave the stored update date on the entity of a write of its own that %s', async (_label, write) => {
+            const { id } = await create({ locale: 'de' });
+            const entity = Object.assign(await load(id), { locale: 'fr' });
+
+            const saved = await save(entity, STORE, { write });
+            const stored = await load(id);
+
+            expect(entity.updatedAt).toEqual(stored.updatedAt);
+            expect(saved.updatedAt).toEqual(stored.updatedAt);
+        });
+
         it('should set the update date for a write that only replaces a row away', async () => {
             const { id } = await create({ locale: 'de', theme: 'dark' });
             const before = await load(id);

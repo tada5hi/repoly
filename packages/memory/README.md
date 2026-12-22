@@ -111,7 +111,7 @@ members.onValidateRelations((data) => {
 | `uniqueKeys` | `(keyof T)[][]` | none | The properties of each unique key. Without it only the primary key is unique. |
 | `nameProperty` | `keyof T` | `'name'` | The property a lookup by name matches. |
 | `scopeProperties` | `(keyof T)[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
-| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read by any other string finds nothing, and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read that requires any other string finds nothing (below an `or` or a `not`, and negated, such a value is refused with an error, see [Limits](#limits)), and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
 | `entity` | `string` | `'entity'` | The word for the entity in the message of a conflict. |
 
 With a composite key (`primaryProperties: ['accountId', 'roleId']`), `findOneById` throws a `TypeError`, `findOneByIdOrName` looks up the name only, and a new row has to carry every property of the key: none is generated.
