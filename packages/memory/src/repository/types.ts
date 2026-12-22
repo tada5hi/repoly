@@ -9,13 +9,24 @@ import type { ObjectLiteral } from '@repoly/core';
 
 export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLiteral> = {
     /**
-     * Column values a seeded row carries unless the seed names them. A row
-     * loaded from a database carries every column, so a nullable column is
-     * `null` rather than absent.
+     * Column values a new row (`save`, `insert`, `seed`) is stored with unless
+     * it names them, as the defaults of a table. A row of a database carries
+     * every column: set a nullable one to `null` here.
      */
     defaults?: Partial<T>,
     /** The column a lookup by name matches. default: 'name' */
     nameColumn?: keyof T & string,
+    /**
+     * The columns the `scope` of a lookup by name may hold. Any other one
+     * throws a `TypeError`. default: []
+     */
+    scopeColumns?: (keyof T & string)[],
+    /**
+     * Whether a value can be an id of the entity. A read by any other string
+     * finds nothing, and a removal does nothing. default: `isUUID` of
+     * `@repoly/core`
+     */
+    isId?: (value: string) => boolean,
     /** The word for the entity in the message of a conflict. default: 'entity' */
     entity?: string,
     /**

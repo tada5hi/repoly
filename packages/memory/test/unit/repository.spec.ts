@@ -43,6 +43,55 @@ describe('src/repository', () => {
             expect(repository.seed({ name: 'b', scopeId: 'x' }).scopeId).toEqual('x');
         });
 
+        it.each([
+            ['save' as const],
+            ['insert' as const],
+        ])('should apply the defaults to a new row (%s)', async (method) => {
+            const repository = build({ defaults: { scopeId: null, tags: ['x'] } });
+
+            const a = await repository[method](repository.create({ name: 'a' }));
+            const b = await repository[method](repository.create({
+                name: 'b',
+                scopeId: 'x',
+                tags: undefined,
+            }));
+
+            expect(a).toMatchObject({ scopeId: null, tags: ['x'] });
+            expect(b).toMatchObject({ scopeId: 'x', tags: ['x'] });
+            expect(repository.getAll()).toEqual([a, b]);
+
+            // no row shares a value with another one, or with the defaults
+            a.tags!.push('y');
+
+            expect(repository.seed({ name: 'c' }).tags).toEqual(['x']);
+            expect(repository.getAll()[0]!.tags).toEqual(['x']);
+        });
+
+        it('should apply no defaults to an update', async () => {
+            const repository = build({ defaults: { scopeId: null } });
+            const { id } = repository.seed({ name: 'a', scopeId: 'x' });
+
+            const saved = await repository.save(repository.create({ id, name: 'b' }));
+
+            expect(saved).toEqual({ id, name: 'b' });
+            expect(repository.getAll()).toEqual([{
+                id,
+                name: 'b',
+                scopeId: 'x',
+            }]);
+        });
+
+        it('should check the unique keys of a new row with the defaults', async () => {
+            const repository = build({ defaults: { scopeId: 'x' }, uniqueKeys: [['name', 'scopeId']] });
+
+            repository.seed({ name: 'a' });
+
+            const entity = repository.create({ name: 'a' });
+
+            await expect(repository.insert(entity)).rejects.toBeInstanceOf(EntityConflictError);
+            expect(entity).toEqual({ name: 'a' });
+        });
+
         it('should refuse to seed a row that conflicts', () => {
             const repository = build({ uniqueKeys: [['name']] });
             const { id } = repository.seed({ name: 'a' });
@@ -130,8 +179,27 @@ describe('src/repository', () => {
             expect(await repository.findOneById(entity.id)).toEqual(entity);
         });
 
-        it('should create an id when the data has it undefined', () => {
-            expect(isUUID(build().create({ id: undefined, name: 'a' }).id)).toBeTruthy();
+        it('should seed a row under a new id when the data has it undefined', () => {
+            expect(isUUID(build().seed({ id: undefined, name: 'a' }).id)).toBeTruthy();
+        });
+
+        it('should tell an id from a name by isId', async () => {
+            const repository = build({ isId: (value) => /^\d+$/.test(value) });
+            const row = repository.seed({ id: '1', name: 'a' });
+            const other = repository.seed({ name: 'b' });
+
+            expect(await repository.findOneById('1')).toEqual(row);
+            expect(await repository.findOneByIdOrName('1')).toEqual(row);
+            expect(await repository.findOneByIdOrName('a')).toEqual(row);
+            expect(await repository.findManyBy({ id: ['1', other.id] })).toEqual([row]);
+
+            // stored, but no id of the entity
+            expect(await repository.findOneById(other.id)).toBeNull();
+
+            await repository.remove(other);
+            await repository.remove(row);
+
+            expect(repository.getAll()).toEqual([other]);
         });
     });
 

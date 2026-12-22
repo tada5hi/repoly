@@ -11,5 +11,11 @@ import { MemoryEntityRepository } from '../../src';
 
 defineEntityRepositoryContractSuite({
     name: 'memory',
-    setup: async () => ({ repository: new MemoryEntityRepository<ContractEntity>({ uniqueKeys: [['name', 'scopeId']] }) }),
+    setup: async () => ({
+        repository: new MemoryEntityRepository<ContractEntity>({
+            defaults: { scopeId: null, value: null },
+            scopeColumns: ['scopeId'],
+            uniqueKeys: [['name', 'scopeId']],
+        }),
+    }),
 });

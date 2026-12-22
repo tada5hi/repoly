@@ -29,7 +29,9 @@ export type EntityRepositoryFindManyResult<T> = {
 export type EntityRepositoryLookupOptions = {
     /**
      * Column name to value the entity has to match besides its name.
-     * Absent leaves the lookup open.
+     * Absent leaves the lookup open. An `undefined` value (an owner that could
+     * not be resolved) matches nothing, a column the repository is not
+     * configured to scope by throws a `TypeError`.
      */
     scope?: Record<string, unknown>,
 };
@@ -39,7 +41,8 @@ export type EntityRepositoryLockMode = 'none' | 'update' | 'no-key-update';
 export type EntityRepositoryTransactionOptions = {
     /**
      * Lock taken by single-row reads (`findOneBy`, `findOneById`) inside the
-     * callback. default: 'none'
+     * callback. default: the lock of the transaction a nested call runs in,
+     * else 'none'
      */
     lock?: EntityRepositoryLockMode,
     /**
@@ -64,13 +67,18 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** `options` narrow the lookup by name only. */
     findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
 
-    /** A `null` value matches IS NULL, an array matches any of its values. */
+    /**
+     * A `null` value matches IS NULL, an array matches any of its values.
+     *
+     * @throws TypeError when a value is `undefined`, before anything is read:
+     * dropping the condition would widen the read.
+     */
     findManyBy(where: Record<string, any>): Promise<T[]>;
 
     /** Matches like `findManyBy`. */
     findOneBy(where: Record<string, any>): Promise<T | null>;
 
-    /** Build an entity without storing it. */
+    /** Build an entity without storing it. It gets no id: a write generates a missing one. */
     create(data: Partial<T>): T;
 
     /** Apply data to an entity without storing it. A column that is `undefined` in `data` is left alone. */
@@ -80,12 +88,18 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * Insert or update by id. An update leaves a column alone that is absent
      * or `undefined` in the entity; `null` sets it to null.
      *
+     * Answers the entity as passed plus what the database generated (e.g. an
+     * update date). A nullable column it did not carry stays absent, so that
+     * saving it again changes nothing. A new entity without an id carries
+     * every column as it is stored.
+     *
      * @throws EntityConflictError when a unique key is already stored.
      */
     save(entity: T): Promise<T>;
 
     /**
-     * Insert, never overwrite.
+     * Insert, never overwrite. The entity answered carries every column as it
+     * is stored: a nullable one it did not carry is null.
      *
      * @throws EntityConflictError when the id or a unique key is already stored.
      */

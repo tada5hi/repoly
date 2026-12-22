@@ -78,38 +78,42 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async findOneByName(name: string, options: EntityRepositoryLookupOptions = {}): Promise<T | null> {
-        const { nameColumn = 'name' } = this.options;
+        const { nameColumn = 'name', scopeColumns = [] } = this.options;
+        const { scope = {} } = options;
+        const unknown = Object.keys(scope).find((column) => !scopeColumns.includes(column));
 
-        return this.findOneBy({ ...options.scope, [nameColumn]: name });
+        if (typeof unknown !== 'undefined') {
+            throw new TypeError(`The column ${unknown} is no scope column of the ${this.options.entity ?? 'entity'}.`);
+        }
+
+        const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
+
+        return isUnresolved ? null : this.findOneBy({ ...scope, [nameColumn]: name });
     }
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
-        if (isUUID(idOrName)) {
-            const entity = await this.findOneById(idOrName);
-
-            if (entity) {
-                return entity;
-            }
-        }
-
-        // a name may be shaped like a uuid
-        return this.findOneByName(idOrName, options);
+        // a name may be shaped like an id
+        return await this.findOneById(idOrName) ?? this.findOneByName(idOrName, options);
     }
 
     async findManyBy(where: Record<string, any>): Promise<T[]> {
+        this.assertWhere(where);
+
         return this.store
             .filter((row) => this.matchesWhere(row, where))
             .map(cloneRow);
     }
 
     async findOneBy(where: Record<string, any>): Promise<T | null> {
+        this.assertWhere(where);
+
         const row = this.store.find((el) => this.matchesWhere(el, where));
 
         return row ? cloneRow(row) : null;
     }
 
     create(data: Partial<T>): T {
-        return { ...data, id: data.id ?? randomUUID() } as unknown as T;
+        return { ...data } as unknown as T;
     }
 
     merge(entity: T, data: Partial<T>): T {
@@ -122,10 +126,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         const stored = this.store[index];
 
         if (!stored) {
-            this.assertIndexed(entity);
-            this.append(entity);
-
-            return entity;
+            return this.append(entity, isUnset(entity.id));
         }
 
         const row: T = Object.assign(cloneRow(stored), clone(pickDefined(entity)));
@@ -137,13 +138,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async insert(entity: T): Promise<T> {
-        this.assertInsertable(entity);
-        this.append(entity);
-
-        return entity;
+        return this.append(entity);
     }
 
     async remove(entity: T): Promise<void> {
+        if (!this.isMatchableId(entity.id)) {
+            return;
+        }
+
         const index = this.findIndex(entity);
 
         if (index !== -1) {
@@ -221,12 +223,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             return input.map((data) => this.seed(data));
         }
 
-        const entity = this.create({ ...this.options.defaults, ...input });
-
-        this.assertInsertable(entity);
-        this.append(entity);
-
-        return entity;
+        return this.append(this.create(input));
     }
 
     private async runOrRestore<R>(fn: (repository: this) => Promise<R>): Promise<R> {
@@ -241,13 +238,24 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
     }
 
-    private append(entity: T): void {
-        // an entity built without `create` has no id yet; a database would generate it
-        if (isUnset(entity.id)) {
-            Object.assign(entity, { id: randomUUID() });
-        }
+    /**
+     * Store a new row, completed as a database does by the defaults and an id,
+     * and set on the entity what it did not carry. `fillNull` is false for a
+     * save under an own id: the entity it answers leaves out a column that is
+     * null, since it can not be told from an update there.
+     */
+    private append(entity: T, fillNull: boolean = true): T {
+        const missing = Object.entries({ ...this.options.defaults, id: randomUUID() })
+            .filter(([column]) => (column === 'id' ? isUnset(entity.id) : typeof entity[column] === 'undefined'));
+        const row: T = Object.assign(cloneRow(entity), clone(Object.fromEntries(missing)));
 
-        this.store.push(cloneRow(entity));
+        this.assertInsertable(row);
+        this.store.push(row);
+
+        return Object.assign(
+            entity,
+            clone(Object.fromEntries(missing.filter(([, value]) => fillNull || value !== null))),
+        );
     }
 
     private findIndex(entity: T): number {
@@ -291,7 +299,25 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return new EntityConflictError({ entity: this.options.entity });
     }
 
+    private assertWhere(where: Record<string, any>): void {
+        const key = Object.keys(where).find((column) => typeof where[column] === 'undefined');
+
+        if (typeof key !== 'undefined') {
+            throw new TypeError(`The condition on ${key} is undefined.`);
+        }
+    }
+
+    private isMatchableId(id: unknown): boolean {
+        const { isId = isUUID } = this.options;
+
+        return typeof id !== 'string' || isId(id);
+    }
+
     private matchesWhere(row: T, where: Record<string, any>): boolean {
+        if ('id' in where && !this.isMatchableId(row.id)) {
+            return false;
+        }
+
         return Object.entries(where).every(([column, value]) => {
             if (value === null) {
                 return isUnset(row[column]);

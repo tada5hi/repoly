@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pagination, Query } from '@rapiq/core';
 import type { IEntityRepository } from '@repoly/core';
-import { EntityConflictError } from '@repoly/core';
+import { EntityConflictError, isUUID } from '@repoly/core';
 import {
     afterEach,
     beforeEach,
@@ -69,6 +69,16 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 expect(entity).toEqual(data);
                 expect(await repository.findOneById(data.id)).toBeNull();
+            });
+
+            it('should create no id', async () => {
+                const entity = repository.create({ name: 'foo' });
+
+                expect(entity.id).toBeUndefined();
+
+                await repository.save(entity);
+
+                expect(isUUID(entity.id)).toBe(true);
             });
 
             it('should merge data into an entity without storing it', async () => {
@@ -139,6 +149,34 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(data.id)).toEqual({ ...data, value: null });
             });
 
+            it('should hand back an entity that a second save stores without a change', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+
+                const saved = await repository.save(repository.create({ id: data.id, value: 'x' }));
+
+                expect(saved).toEqual({ id: data.id, value: 'x' });
+                expect(saved).not.toHaveProperty('scopeId');
+
+                await repository.save(saved);
+
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'x' });
+            });
+
+            it('should store null for the columns a new row does not carry', async () => {
+                const id = randomUUID();
+
+                await repository.save(repository.create({ id, name: 'foo' }));
+
+                expect(await repository.findOneById(id)).toEqual(buildData({ id }));
+            });
+
+            it('should hand back every column of a new entity without an id', async () => {
+                const saved = await repository.save(repository.create({ name: 'foo' }));
+
+                expect(saved).toEqual(buildData({ id: saved.id }));
+                expect(await repository.findOneById(saved.id)).toEqual(saved);
+            });
+
             it('should check the unique key of an update with the columns it does not carry', async () => {
                 await store({ scopeId: 'a' });
 
@@ -178,6 +216,15 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 expect(inserted).toEqual(data);
                 expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should store and hand back null for the columns the entity does not carry', async () => {
+                const id = randomUUID();
+
+                const inserted = await repository.insert(repository.create({ id, name: 'foo' }));
+
+                expect(inserted).toEqual(buildData({ id }));
+                expect(await repository.findOneById(id)).toEqual(inserted);
             });
 
             it('should throw on a stored id and leave the row unchanged', async () => {
@@ -285,6 +332,50 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneByName('foo', { scope: { scopeId: 'b' } })).toEqual(b);
                 expect(await repository.findOneByName('foo', { scope: { scopeId: null } })).toEqual(open);
                 expect(await repository.findOneByName('foo', { scope: { scopeId: 'c' } })).toBeNull();
+            });
+
+            it('should match nothing with an undefined scope value', async () => {
+                await store({ scopeId: null });
+                await store({ scopeId: 'a' });
+
+                const options = { scope: { scopeId: undefined } };
+
+                expect(await repository.findOneByName('foo', options)).toBeNull();
+                expect(await repository.findOneByIdOrName('foo', options)).toBeNull();
+            });
+
+            it('should refuse a scope column that is not configured', async () => {
+                await store({ value: 'x' });
+
+                const options = { scope: { value: 'x' } };
+
+                await expect(repository.findOneByName('foo', options)).rejects.toThrow(TypeError);
+                await expect(repository.findOneByName('foo', options)).rejects.toThrow(/value is no scope column/);
+                await expect(repository.findOneByIdOrName('foo', options)).rejects.toThrow(TypeError);
+            });
+
+            it('should refuse an undefined value of a condition', async () => {
+                await store();
+
+                for (const where of [{ id: undefined }, { name: 'foo', scopeId: undefined }, { id: 'foo', scopeId: undefined }]) {
+                    const key = 'scopeId' in where ? 'scopeId' : 'id';
+
+                    await expect(repository.findOneBy(where)).rejects.toThrow(TypeError);
+                    await expect(repository.findOneBy(where)).rejects.toThrow(`The condition on ${key} is undefined.`);
+                    await expect(repository.findManyBy(where)).rejects.toThrow(TypeError);
+                    await expect(repository.findManyBy(where)).rejects.toThrow(`The condition on ${key} is undefined.`);
+                }
+            });
+
+            it('should match nothing with an id no row can have', async () => {
+                const data = await store();
+
+                expect(await repository.findOneById('foo')).toBeNull();
+                expect(await repository.findOneBy({ id: 'foo' })).toBeNull();
+                expect(await repository.findOneBy({ id: ['foo'] })).toBeNull();
+                expect(await repository.findManyBy({ id: 'foo' })).toEqual([]);
+                expect(await repository.findManyBy({ id: ['foo', data.id] })).toEqual([data]);
+                expect(await repository.findManyBy({ id: [] })).toEqual([]);
             });
 
             it('should find by id or name', async () => {
@@ -413,6 +504,15 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 await expect(repository.remove(repository.create(buildData({ name: 'bar' }))))
                     .resolves.toBeUndefined();
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should ignore an entity with an id no row can have', async () => {
+                const data = await store();
+                const entity = repository.create(buildData({ id: 'foo' }));
+
+                await expect(repository.remove(entity)).resolves.toBeUndefined();
+                expect(entity.id).toEqual('foo');
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
         });
