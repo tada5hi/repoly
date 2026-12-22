@@ -7,6 +7,7 @@
 
 import type { EntityRepositoryLockMode, ObjectLiteral } from '@repoly/core';
 import type { EntityTarget } from 'typeorm';
+import type { AttributeStore } from '../attribute/store/types';
 import type { TypeormQueryOptions } from '../query';
 
 export type TypeormEntityRepositoryOptions = {
@@ -37,6 +38,13 @@ export type TypeormEntityRepositoryOptions = {
     requiredColumns?: string[],
     /** The rapiq schema of the entity and what serves its keys. */
     query?: TypeormQueryOptions,
+    /**
+     * The attribute store of the entity: key-value rows of a side table,
+     * served as properties and as a map of the entity. A query read loads the
+     * keys it requests through `query.keyResolvers`
+     * (`defineAttributeKeyResolvers`), which the store does not register.
+     */
+    attributes?: AttributeStore,
     /**
      * Whether a value can be an id of the entity. A lookup by any other one
      * answers null before the query, which a database may refuse to run

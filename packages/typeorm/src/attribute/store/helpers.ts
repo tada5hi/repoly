@@ -1,0 +1,153 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from '@repoly/core';
+import { isObject } from 'smob';
+import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
+import { ATTRIBUTES_RELATION, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
+import type { AttributeStore, AttributeStoreInput, AttributeStoreParent } from './types';
+
+/** The key of the parent its custom attributes are served under. */
+export function getAttributesRelation(store: Pick<AttributeStore, 'relation'>): string {
+    return store.relation ?? ATTRIBUTES_RELATION;
+}
+
+export function getAttributeCustomKeysMax(store: Pick<AttributeStore, 'customKeysMax'>): number {
+    return store.customKeysMax ?? ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT;
+}
+
+/** The scope columns of a store as pairs of parent column and row column. */
+export function getAttributeScopeColumns(store: Pick<AttributeStore, 'scopeColumns'>): [parent: string, row: string][] {
+    const { scopeColumns = [] } = store;
+
+    return Array.isArray(scopeColumns) ?
+        scopeColumns.map((column) => [column, column]) :
+        Object.entries(scopeColumns);
+}
+
+/**
+ * The scope columns of a row of the parent, by row column. A column the
+ * parent does not carry is stored as null.
+ */
+export function buildAttributeScope(
+    store: Pick<AttributeStore, 'scopeColumns'>,
+    parent: AttributeStoreParent,
+): Record<string, unknown> {
+    return Object.fromEntries(getAttributeScopeColumns(store).map(([from, to]) => [to, parent[from] ?? null]));
+}
+
+/**
+ * The metadata of the entity the rows of a store belong to: the target of
+ * the relation behind `foreignKey`.
+ */
+export function getAttributeParentMetadata(
+    manager: EntityManager,
+    store: Pick<AttributeStore, 'target' | 'foreignKey'>,
+): EntityMetadata {
+    const metadata = manager.dataSource.getMetadata(store.target);
+    const column = metadata.findColumnWithPropertyName(store.foreignKey);
+    const relation = column && metadata.manyToOneRelations.find(
+        (candidate) => candidate.joinColumns.some((joinColumn) => joinColumn.databaseName === column.databaseName),
+    );
+
+    if (!relation) {
+        throw new Error(`The attribute store column ${store.foreignKey} of ${metadata.name} references no entity.`);
+    }
+
+    return relation.inverseEntityMetadata;
+}
+
+/** Whether a key of the parent is one of the properties of the store. */
+export function isAttributePropertyKey(store: AttributeStore, parent: EntityMetadata, name: string): boolean {
+    if (store.properties === 'all') {
+        return name !== getAttributesRelation(store) &&
+            !parent.findColumnWithPropertyName(name) &&
+            !parent.findRelationWithPropertyPath(name);
+    }
+
+    return !!store.properties && store.properties.includes(name);
+}
+
+/**
+ * The own keys of an entity object the store owns: its properties and the
+ * map of its custom attributes.
+ */
+export function pickAttributeStoreKeys(
+    manager: EntityManager,
+    store: AttributeStore,
+    input: Record<string, any>,
+): string[] {
+    const parent = getAttributeParentMetadata(manager, store);
+    const relation = getAttributesRelation(store);
+
+    return Object.keys(input).filter((name) => (name === relation ?
+        !!store.attributes :
+        isAttributePropertyKey(store, parent, name)));
+}
+
+/**
+ * `create` and `merge` of typeorm copy columns only: the keys of `data` the
+ * store owns are carried onto `entity` here.
+ */
+export function carryAttributeStoreKeys<T extends ObjectLiteral>(
+    manager: EntityManager,
+    store: AttributeStore,
+    entity: T,
+    data: Partial<T>,
+): T {
+    for (const key of pickAttributeStoreKeys(manager, store, data)) {
+        (entity as Record<string, unknown>)[key] = (data as Record<string, unknown>)[key];
+    }
+
+    return entity;
+}
+
+function assertAttributeNames(names: string[]): void {
+    const invalid = names.find((name) => name.length === 0 || name.length > ATTRIBUTE_NAME_LENGTH_MAX);
+
+    if (typeof invalid !== 'undefined') {
+        throw new EntityValidationError(`The name of an attribute holds 1 to ${ATTRIBUTE_NAME_LENGTH_MAX} characters.`);
+    }
+}
+
+/**
+ * The keys of a write the store owns, by the kind of row they are stored as.
+ * Refuses what no row can hold: a name out of bounds, and a map of custom
+ * attributes that is no object.
+ */
+export function splitAttributeStoreInput(
+    manager: EntityManager,
+    store: AttributeStore,
+    input: Record<string, unknown>,
+): AttributeStoreInput {
+    const output: AttributeStoreInput = {};
+
+    if (store.properties) {
+        const metadata = getAttributeParentMetadata(manager, store);
+
+        output.properties = Object.fromEntries(
+            Object.entries(input).filter(([name]) => isAttributePropertyKey(store, metadata, name)),
+        );
+
+        assertAttributeNames(Object.keys(output.properties));
+    }
+
+    const relation = getAttributesRelation(store);
+    const attributes = store.attributes ? input[relation] : undefined;
+
+    if (typeof attributes !== 'undefined') {
+        if (!isObject(attributes)) {
+            throw new EntityValidationError(`The ${relation} have to be an object of names and values.`);
+        }
+
+        assertAttributeNames(Object.keys(attributes));
+
+        output.attributes = attributes;
+    }
+
+    return output;
+}

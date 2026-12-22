@@ -1,0 +1,349 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { isEntityValidationError } from '@repoly/core';
+import type { DataSource, Repository } from 'typeorm';
+import { isRowLockSupported } from 'typeorm-extension';
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
+import type { AttributeStore, AttributeStoreSaveOptions } from '../../../src';
+import {
+    hashAttributeValue,
+    hydrateAttributeStore,
+    isAttributeStoreChanged,
+    saveWithAttributeStore,
+} from '../../../src';
+import { readAttributeRows, readAttributeValues } from '../../attribute';
+import { AccountEntity } from '../../data/account';
+import { AccountAttributeEntity } from '../../data/account-attribute';
+import { ACCOUNT_ATTRIBUTE_STORE, ACCOUNT_CUSTOM_KEYS_MAX, ACCOUNT_OPEN_STORE } from '../../data/account-repository';
+import { GroupEntity } from '../../data/group';
+import { createTestDataSource, databaseType } from '../../data-source';
+
+type Account = AccountEntity & Record<string, any>;
+
+const STORE = ACCOUNT_ATTRIBUTE_STORE;
+const OPEN = ACCOUNT_OPEN_STORE;
+
+describe('attribute/store: rows', () => {
+    let dataSource: DataSource;
+    let accounts: Repository<Account>;
+
+    const save = (
+        entity: Account,
+        store: AttributeStore = STORE,
+        options?: AttributeStoreSaveOptions<Account>,
+    ) => saveWithAttributeStore(accounts, store, entity, options);
+
+    const create = (data: Record<string, unknown> = {}, store: AttributeStore = STORE) => save(
+        Object.assign(accounts.create({ name: `account-${randomUUID().slice(0, 8)}`, tenantId: 'a' }), data),
+        store,
+    );
+
+    /** The row as a write loads it: its columns only. */
+    const load = (id: string) => accounts.findOneByOrFail({ id });
+
+    const hydrate = async (id: string, store: AttributeStore = STORE, attributes = true) => {
+        const entity = await load(id);
+
+        await hydrateAttributeStore(dataSource.manager, store, [entity], { attributes });
+
+        return entity;
+    };
+
+    const values = (id: string, kind?: 'internal' | 'custom') => readAttributeValues(dataSource, id, kind);
+
+    beforeEach(async () => {
+        dataSource = await createTestDataSource([AccountEntity, AccountAttributeEntity, GroupEntity]);
+        accounts = dataSource.getRepository<Account>(AccountEntity);
+    });
+
+    afterEach(async () => {
+        await dataSource.destroy();
+    });
+
+    describe('hash', () => {
+        it('should store the hash of the text of a value', async () => {
+            const { id } = await create({ locale: 'DE', attributes: { level: 3 } });
+            const rows = await readAttributeRows(dataSource, id);
+
+            expect(Object.fromEntries(rows.map((row) => [row.name, row.valueHash]))).toEqual({
+                locale: hashAttributeValue('de'),
+                level: hashAttributeValue('3'),
+            });
+        });
+
+        it('should store no hash for an unhashed name', async () => {
+            const { id } = await create({ secret: 's3cret', locale: 'de' });
+            const rows = await readAttributeRows(dataSource, id);
+
+            expect(Object.fromEntries(rows.map((row) => [row.name, row.valueHash]))).toEqual({
+                secret: null,
+                locale: hashAttributeValue('de'),
+            });
+            expect((await hydrate(id)).secret).toBe('s3cret');
+        });
+
+        it('should follow the value with the hash', async () => {
+            const { id } = await create({ locale: 'de' });
+
+            await save(Object.assign(await load(id), { locale: 'fr' }));
+
+            const [row] = await readAttributeRows(dataSource, id);
+
+            expect(row).toMatchObject({ value: 'fr', valueHash: hashAttributeValue('fr') });
+        });
+
+        it('should hash a row stored without a hash on its next write, also with the same value', async () => {
+            const { id } = await create();
+
+            await dataSource.getRepository(AccountAttributeEntity).save({
+                accountId: id,
+                name: 'locale',
+                kind: 'internal',
+                valueType: 'string',
+                value: 'de',
+            });
+
+            expect(await isAttributeStoreChanged(dataSource.manager, STORE, { id }, { locale: 'de' })).toBe(true);
+
+            await save(Object.assign(await load(id), { locale: 'de' }));
+
+            const rows = await readAttributeRows(dataSource, id);
+
+            expect(rows).toHaveLength(1);
+            expect(rows[0]).toMatchObject({ valueHash: hashAttributeValue('de'), tenantId: 'a' });
+        });
+    });
+
+    describe('scope columns', () => {
+        it('should copy the scope columns of the parent onto each row', async () => {
+            const { id } = await create({ locale: 'de', attributes: { a: 1 } });
+            const other = await create({ tenantId: null, locale: 'de' });
+
+            expect((await readAttributeRows(dataSource, id)).map((row) => row.tenantId)).toEqual(['a', 'a']);
+            expect((await readAttributeRows(dataSource, other.id)).map((row) => row.tenantId)).toEqual([null]);
+        });
+
+        it('should follow the parent when its scope changes', async () => {
+            const { id } = await create({ locale: 'de' });
+
+            await save(Object.assign(await load(id), { tenantId: 'b', locale: 'de' }));
+
+            expect((await readAttributeRows(dataSource, id)).map((row) => row.tenantId)).toEqual(['b']);
+        });
+
+        it('should copy a column of the parent onto a row column of another name', async () => {
+            const store: AttributeStore = { ...STORE, scopeColumns: { name: 'tenantId' } };
+            const { id, name } = await create({ locale: 'de' }, store);
+
+            expect((await readAttributeRows(dataSource, id)).map((row) => row.tenantId)).toEqual([name]);
+        });
+
+        it('should read the scope of a parent that is saved without it from its row', async () => {
+            const { id } = await create({ locale: 'de' });
+
+            await save(Object.assign(accounts.create({ id }), { locale: 'de', theme: 'dark' }));
+
+            expect((await readAttributeRows(dataSource, id)).map((row) => [row.name, row.tenantId])).toEqual([
+                ['locale', 'a'],
+                ['theme', 'a'],
+            ]);
+        });
+    });
+
+    describe('update date', () => {
+        const wait = () => new Promise((resolve) => {
+            setTimeout(resolve, 5); 
+        });
+
+        it('should store nothing and leave the update date for a write that changes no row', async () => {
+            const { id } = await create({ locale: 'de', attributes: { a: 1, b: { c: 2 } } });
+            const before = await load(id);
+            const rows = await readAttributeRows(dataSource, id);
+
+            await wait();
+            await save(Object.assign(await load(id), {
+                locale: 'de',
+                theme: null,
+                attributes: {
+                    a: 1,
+                    b: { c: 2 },
+                    c: null,
+                    d: undefined,
+                },
+            }));
+
+            expect((await load(id)).updatedAt).toEqual(before.updatedAt);
+            expect(await readAttributeRows(dataSource, id)).toEqual(rows);
+        });
+
+        it.each([
+            ['sets a property', { locale: 'fr' }],
+            ['deletes a property', { locale: null }],
+            ['sets a custom attribute', { attributes: { a: 2 } }],
+            ['deletes a custom attribute', { attributes: { a: null } }],
+        ])('should set the update date for a write that only %s', async (_label, data) => {
+            const { id } = await create({ locale: 'de', attributes: { a: 1 } });
+            const before = await load(id);
+
+            await wait();
+
+            const saved = await save(Object.assign(await load(id), data));
+            const after = await load(id);
+
+            expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+            expect(saved.updatedAt).toBeInstanceOf(Date);
+            expect(after.createdAt).toEqual(before.createdAt);
+        });
+
+        it('should set the update date for a write that only replaces a row away', async () => {
+            const { id } = await create({ locale: 'de', theme: 'dark' });
+            const before = await load(id);
+
+            await wait();
+            await save(Object.assign(await load(id), { locale: 'de' }), STORE, { replace: true });
+
+            expect((await load(id)).updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+            expect(await values(id)).toEqual({ locale: 'de' });
+        });
+
+        it('should tell whether a write would change a row', async () => {
+            const { id } = await create({
+                locale: 'de', 
+                theme: 'dark', 
+                attributes: { a: 1 }, 
+            });
+            const parent = { id, tenantId: 'a' };
+            const changed = (input: Record<string, unknown>, replace?: boolean) => (
+                isAttributeStoreChanged(dataSource.manager, STORE, parent, input, { replace })
+            );
+
+            expect(await changed({})).toBe(false);
+            expect(await changed({ locale: 'de', attributes: { a: 1 } })).toBe(false);
+            expect(await changed({ locale: undefined, attributes: { a: undefined, b: null } })).toBe(false);
+            expect(await changed({ locale: 'fr' })).toBe(true);
+            expect(await changed({ locale: null })).toBe(true);
+            expect(await changed({ attributes: { a: '1' } })).toBe(true);
+            expect(await changed({ attributes: { b: 1 } })).toBe(true);
+            expect(await changed({ locale: 'de' }, true)).toBe(true);
+            expect(await changed({ locale: 'de', theme: 'dark' }, true)).toBe(false);
+            expect(await isAttributeStoreChanged(dataSource.manager, STORE, { id, tenantId: 'b' }, { locale: 'de' })).toBe(true);
+        });
+    });
+
+    describe('capacity', () => {
+        const fill = (count: number, prefix = 'k') => Object.fromEntries(
+            Array.from({ length: count }, (_, i) => [`${prefix}${i}`, i]),
+        );
+
+        it('should hold a parent to the custom attributes of the store', async () => {
+            const { id, name } = await create({ attributes: fill(ACCOUNT_CUSTOM_KEYS_MAX) });
+
+            await expect(save(Object.assign(await load(id), { attributes: { extra: 1 } })))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            // the refused write leaves the columns of the parent as well
+            await expect(save(Object.assign(await load(id), { name: 'refused', attributes: { extra: 1 } })))
+                .rejects.toThrow(`An entity holds at most ${ACCOUNT_CUSTOM_KEYS_MAX} custom attributes.`);
+
+            expect((await load(id)).name).toBe(name);
+            expect(Object.keys(await values(id, 'custom'))).toHaveLength(ACCOUNT_CUSTOM_KEYS_MAX);
+        });
+
+        it('should count a deletion against an addition, and no change of a stored key', async () => {
+            const { id } = await create({ attributes: fill(ACCOUNT_CUSTOM_KEYS_MAX) });
+
+            await save(Object.assign(await load(id), {
+                attributes: {
+                    ...fill(ACCOUNT_CUSTOM_KEYS_MAX), 
+                    k1: null, 
+                    other: 1, 
+                }, 
+            }));
+            await save(Object.assign(await load(id), { attributes: { k0: 'changed' } }));
+
+            expect(Object.keys(await values(id, 'custom')).sort()).toEqual(['k0', 'k2', 'k3', 'k4', 'other']);
+        });
+
+        it('should not count the properties', async () => {
+            const { id } = await create({
+                locale: 'de',
+                theme: 'dark',
+                secret: 'a',
+                attributes: fill(ACCOUNT_CUSTOM_KEYS_MAX),
+            });
+
+            expect(Object.keys(await values(id))).toHaveLength(ACCOUNT_CUSTOM_KEYS_MAX + 3);
+        });
+
+        it('should refuse a new parent with more custom attributes than the store allows', async () => {
+            const entity = Object.assign(accounts.create({ name: 'full' }), { attributes: fill(ACCOUNT_CUSTOM_KEYS_MAX + 1) });
+
+            await expect(save(entity)).rejects.toSatisfy(isEntityValidationError);
+
+            // a driver without row locks has no transaction to take the parent back
+            expect(await accounts.countBy({ name: 'full' })).toBe(isRowLockSupported(databaseType) ? 0 : 1);
+            expect(await dataSource.getRepository(AccountAttributeEntity).count()).toBe(0);
+        });
+
+        it('should hold a parent to 100 custom attributes by default', async () => {
+            const store: AttributeStore = { ...STORE, customKeysMax: undefined };
+            const { id } = await create({ attributes: fill(100) }, store);
+
+            await expect(save(Object.assign(await load(id), { attributes: { extra: 1 } }), store))
+                .rejects.toThrow('An entity holds at most 100 custom attributes.');
+
+            expect(Object.keys(await values(id, 'custom'))).toHaveLength(100);
+        });
+    });
+
+    describe('validation', () => {
+        it.each([
+            ['null', null],
+            ['an array', [1]],
+            ['a string', 'a'],
+        ])('should refuse custom attributes that are %s before anything is written', async (_label, attributes) => {
+            const entity = Object.assign(accounts.create({ name: 'foo' }), { attributes });
+
+            await expect(save(entity)).rejects.toSatisfy(isEntityValidationError);
+            expect(await accounts.count()).toBe(0);
+        });
+
+        it.each([
+            ['empty', ''],
+            ['too long', 'x'.repeat(256)],
+        ])('should refuse a name that is %s before anything is written', async (_label, name) => {
+            await expect(save(Object.assign(accounts.create({ name: 'foo' }), { attributes: { [name]: 1 } })))
+                .rejects.toSatisfy(isEntityValidationError);
+            await expect(save(Object.assign(accounts.create({ name: 'foo' }), { [name]: 1 }), OPEN))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect(await accounts.count()).toBe(0);
+        });
+
+        it('should accept a name of 255 characters', async () => {
+            const name = 'x'.repeat(255);
+            const { id } = await create({ attributes: { [name]: 1 } });
+
+            expect(await values(id)).toEqual({ [name]: '1' });
+        });
+
+        it('should ignore the custom attributes of a store that serves none', async () => {
+            const store: AttributeStore = { ...STORE, attributes: false };
+            const { id } = await create({ locale: 'de', attributes: 'ignored' }, store);
+
+            expect(await values(id)).toEqual({ locale: 'de' });
+        });
+    });
+});

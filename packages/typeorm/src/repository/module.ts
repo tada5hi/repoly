@@ -28,12 +28,16 @@ import {
     isRowLockSupported,
     validateEntityJoinColumns,
 } from 'typeorm-extension';
+import { hydrateAttributeStore } from '../attribute/read/module';
+import { saveWithAttributeStore } from '../attribute/save/module';
+import { carryAttributeStoreKeys } from '../attribute/store/helpers';
 import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
 import { runInTransaction } from '../transaction';
 import {
     countConstructorParameters,
     hasUnmatchableId,
+    insertEntity,
     resolveLockMode,
     resolveWhereConditions,
     translateWhereConditions,
@@ -48,6 +52,11 @@ import type { TypeormEntityRepositoryOptions } from './types';
  * `findOneWithQuery`) run `extendMany` or `extendOne`. `findOneBy` and
  * `findManyBy` never do: a write loads through them and must not carry the
  * extension into the save.
+ *
+ * With `options.attributes` the entity has an attribute store: a read by id
+ * or name loads all of it, `create` and `merge` carry its keys, and `save`
+ * and `insert` write them with the row. To write with `replace`, call
+ * `saveWithAttributeStore` through `persist` in the subclass.
  */
 export abstract class TypeormEntityRepository<
     T extends ObjectLiteral,
@@ -190,8 +199,10 @@ export abstract class TypeormEntityRepository<
      * `save` or `insert` included. When the callback catches the error and
      * returns, nothing is stored and `transaction` rejects, with the database
      * error as `cause`. To go on after a failure, run what may fail in a nested
-     * transaction with `join: false`, a savepoint. A transaction opened with
-     * typeorm itself and joined here has no such check.
+     * transaction with `join: false`, a savepoint. Nested ones of one
+     * transaction must not run in parallel: their savepoints would overlap.
+     * A transaction opened with typeorm itself and joined here has no such
+     * check.
      *
      * Every write has to settle before the callback ends, also when another
      * one fails: await them one by one, or parallel ones with
@@ -328,49 +339,45 @@ export abstract class TypeormEntityRepository<
 
     /** The write of `save`, run by `persist`. */
     protected async saveRow(entity: T): Promise<T> {
-        return this.repository.save(entity);
+        return this.writeRow(entity, (repository) => repository.save(entity));
     }
 
     /** The write of `insert`, run by `persist`. */
     protected async insertRow(entity: T): Promise<T> {
-        await this.repository.insert(entity as Parameters<R['insert']>[0]);
+        return this.writeRow(entity, (repository) => insertEntity(repository, entity));
+    }
 
-        // `Repository.save` answers null for a nullable column without a value, `insert` does not
-        for (const column of this.repository.metadata.columns) {
-            if (
-                column.isNullable &&
-                !column.isVirtual &&
-                typeof column.default === 'undefined' &&
-                typeof column.getEntityValue(entity) === 'undefined'
-            ) {
-                column.setEntityValue(entity, null);
-            }
+    /**
+     * `create` and `merge` of typeorm copy columns only: the keys of `data`
+     * that are stored elsewhere are carried here, so that a write finds them.
+     * The default carries the keys of the attribute store.
+     */
+    protected carryKeys(entity: T, data: Partial<T>): T {
+        const { attributes } = this.options;
+
+        return attributes ?
+            carryAttributeStoreKeys(this.repository.manager, attributes, entity, data) :
+            entity;
+    }
+
+    /**
+     * Load the keys that are stored elsewhere onto a row read by id or name,
+     * before it is extended: by default the properties and the custom
+     * attributes of the attribute store. A query read gets the ones it
+     * requests from the key resolvers of `options.query`.
+     */
+    protected async hydrateKeys(entity: T): Promise<void> {
+        const { attributes } = this.options;
+
+        if (attributes) {
+            await hydrateAttributeStore(this.repository.manager, attributes, [entity], { attributes: true });
         }
-
-        return entity;
     }
 
     /* eslint-disable @typescript-eslint/no-unused-vars -- the hooks declare what an override receives */
 
     /** Runs before a row is removed, e.g. to remove the rows that depend on it. */
     protected async beforeRemove(_entity: T): Promise<void> {
-        // nothing by default
-    }
-
-    /**
-     * `create` and `merge` of typeorm copy columns only: carry the keys of
-     * `data` here that are stored elsewhere, so that a write finds them.
-     */
-    protected carryKeys(entity: T, _data: Partial<T>): T {
-        return entity;
-    }
-
-    /**
-     * Load the keys that are stored elsewhere onto a row read by id or name,
-     * before it is extended. A query read gets the ones it requests from the
-     * key resolvers of `options.query`.
-     */
-    protected async hydrateKeys(_entity: T): Promise<void> {
         // nothing by default
     }
 
@@ -427,6 +434,15 @@ export abstract class TypeormEntityRepository<
         }
 
         return entity;
+    }
+
+    /** With an attribute store, the row and its attribute rows are written in one transaction. */
+    private async writeRow(entity: T, write: (repository: Repository<T>) => Promise<T>): Promise<T> {
+        const { attributes } = this.options;
+
+        return attributes ?
+            saveWithAttributeStore<T>(this.repository, attributes, entity, { write }) :
+            write(this.repository);
     }
 
     private createConflictError(): EntityConflictError {

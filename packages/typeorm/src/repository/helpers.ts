@@ -6,7 +6,7 @@
  */
 
 import type { EntityRepositoryLockMode } from '@repoly/core';
-import type { DataSourceOptions } from 'typeorm';
+import type { DataSourceOptions, ObjectLiteral, Repository } from 'typeorm';
 import { In, IsNull } from 'typeorm';
 import { isPostgresFamily } from '../transaction/helpers';
 
@@ -81,4 +81,25 @@ export function countConstructorParameters(input: abstract new (...args: any[]) 
     }
 
     return current.length;
+}
+
+/**
+ * Insert an entity and set what `Repository.save` would: it answers null for
+ * a nullable column without a value, `Repository.insert` does not.
+ */
+export async function insertEntity<T extends ObjectLiteral>(repository: Repository<T>, entity: T): Promise<T> {
+    await repository.insert(entity as Parameters<Repository<T>['insert']>[0]);
+
+    for (const column of repository.metadata.columns) {
+        if (
+            column.isNullable &&
+            !column.isVirtual &&
+            typeof column.default === 'undefined' &&
+            typeof column.getEntityValue(entity) === 'undefined'
+        ) {
+            column.setEntityValue(entity, null);
+        }
+    }
+
+    return entity;
 }

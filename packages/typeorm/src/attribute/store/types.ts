@@ -1,0 +1,63 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import type { EntityTarget } from 'typeorm';
+
+/**
+ * The side table holding the attribute rows of an entity (its parent), and
+ * what the parent exposes from it: internal rows as `properties` of the
+ * parent, custom rows as its `attributes` map.
+ */
+export type AttributeStore = {
+    /** The entity of the rows (see `AttributeEntity`). */
+    target: EntityTarget<any>,
+    /**
+     * The column of a row that names its parent. The row entity declares a
+     * many-to-one relation to the parent over it.
+     */
+    foreignKey: string,
+    /**
+     * The internal rows served as properties of the parent. `'all'`: every
+     * internal row is one, and every key of a write that is no column or
+     * relation of the parent. default: none
+     */
+    properties?: string[] | 'all',
+    /** Whether the custom rows are served as a map of the parent. default: false */
+    attributes?: boolean,
+    /**
+     * The key of that map on the parent. default: `'attributes'`
+     */
+    relation?: string,
+    /**
+     * Names stored without a `valueHash`: a secret is never filtered on, and
+     * its hash would answer a guess offline. default: none
+     */
+    unhashed?: readonly string[],
+    /**
+     * Columns copied from the parent onto each of its rows: the names of
+     * columns both have, or a map of parent column to row column.
+     * default: none
+     */
+    scopeColumns?: string[] | Record<string, string>,
+    /**
+     * A parent holds at most this many custom rows.
+     * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `@repoly/core`
+     */
+    customKeysMax?: number,
+};
+
+/**
+ * The parent of attribute rows: its id and the columns the scope columns of
+ * the store copy.
+ */
+export type AttributeStoreParent = { id: string } & Record<string, unknown>;
+
+/** The keys of a write a store owns, by the kind of row they are stored as. */
+export type AttributeStoreInput = {
+    properties?: Record<string, unknown>,
+    attributes?: Record<string, unknown>,
+};
