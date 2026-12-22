@@ -6,7 +6,20 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { Pagination, Query } from '@rapiq/core';
+import {
+    Pagination,
+    Query,
+    and,
+    defineFilters,
+    eq,
+    gt,
+    gte,
+    inArray,
+    lt,
+    ne,
+    not,
+    or,
+} from '@rapiq/core';
 import type { IEntityRepository } from '@repoly/core';
 import { EntityConflictError, isUUID } from '@repoly/core';
 import {
@@ -444,9 +457,142 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(ids(await repository.findManyBy({ name: ['a', 'b', 'd'] }))).toEqual(ids([a, b]));
                 expect(await repository.findManyBy({ name: [] })).toEqual([]);
             });
+
+            it('should match null as a value of an array', async () => {
+                const open = await store({ scopeId: null });
+                const data = await store({ scopeId: 'a' });
+
+                await store({ scopeId: 'b' });
+
+                expect(ids(await repository.findManyBy({ scopeId: ['a', null] }))).toEqual(ids([open, data]));
+            });
+
+            it('should match by the operators of a record', async () => {
+                await store({ name: 'a', value: '1' });
+
+                const data = await store({ name: 'b', value: '2' });
+
+                expect(await repository.findManyBy({ value: { $gt: '1' } })).toEqual([data]);
+                expect(await repository.findOneBy({ name: { $ne: 'a' }, value: { $in: ['1', '2'] } })).toEqual(data);
+            });
+
+            it('should match by a built condition', async () => {
+                const a = await store({ name: 'a', value: '1' });
+                const b = await store({
+                    name: 'b', 
+                    scopeId: 'x', 
+                    value: '2', 
+                });
+                const c = await store({ name: 'c', scopeId: 'y' });
+
+                expect(await repository.findOneBy(eq('name', 'a'))).toEqual(a);
+                expect(await repository.findOneBy(eq('name', 'd'))).toBeNull();
+                expect(ids(await repository.findManyBy(inArray('name', ['a', 'c'])))).toEqual(ids([a, c]));
+                expect(ids(await repository.findManyBy(or(eq('name', 'a'), eq('scopeId', 'x'))))).toEqual(ids([a, b]));
+                expect(await repository.findManyBy(and(or(eq('name', 'a'), eq('name', 'b')), eq('scopeId', 'x'))))
+                    .toEqual([b]);
+                expect(await repository.findManyBy(eq('value', null))).toEqual([c]);
+                expect(await repository.findManyBy(defineFilters({ name: 'c' }))).toEqual([c]);
+                expect(await repository.findManyBy(and())).toHaveLength(3);
+            });
+
+            it('should match an unset column with a negated condition', async () => {
+                const open = await store({ scopeId: null });
+                const b = await store({ scopeId: 'b' });
+
+                await store({ scopeId: 'a' });
+
+                expect(ids(await repository.findManyBy(ne('scopeId', 'a')))).toEqual(ids([open, b]));
+                expect(ids(await repository.findManyBy(not(eq('scopeId', 'a'))))).toEqual(ids([open, b]));
+            });
+
+            it('should match a range, which an unset column is never in', async () => {
+                await store({ name: 'a', value: '1' });
+
+                const b = await store({ name: 'b', value: '2' });
+                const c = await store({ name: 'c', value: '3' });
+
+                await store({ name: 'd', value: null });
+
+                expect(await repository.findManyBy(and(gt('value', '1'), lt('value', '3')))).toEqual([b]);
+                expect(ids(await repository.findManyBy(gte('value', '2')))).toEqual(ids([b, c]));
+            });
+
+            it('should refuse an undefined value of a built condition', async () => {
+                await store();
+
+                for (const where of [
+                    eq('scopeId', undefined),
+                    inArray('scopeId', ['a', undefined]),
+                    and(eq('name', 'foo'), or(eq('name', 'bar'), not(eq('scopeId', undefined)))),
+                    and(eq('id', 'foo'), eq('scopeId', undefined)),
+                ]) {
+                    await expect(repository.findOneBy(where)).rejects.toThrow(TypeError);
+                    await expect(repository.findManyBy(where)).rejects.toThrow('The condition on scopeId is undefined.');
+                }
+            });
+
+            it('should refuse a condition that would match every row for lack of an operand', async () => {
+                await store();
+
+                for (const where of [
+                    { value: {} },
+                    { value: { $gt: undefined } },
+                    { scopeId: ['a', undefined as unknown as string] },
+                    or(),
+                    not(and()),
+                ]) {
+                    await expect(repository.findOneBy(where)).rejects.toThrow(TypeError);
+                    await expect(repository.findManyBy(where)).rejects.toThrow(TypeError);
+                }
+            });
+
+            it('should match nothing with a built condition that requires an id no row can have', async () => {
+                const data = await store();
+
+                expect(await repository.findOneBy(eq('id', 'foo'))).toBeNull();
+                expect(await repository.findManyBy(and(eq('name', 'foo'), and(eq('id', 'foo'))))).toEqual([]);
+                expect(await repository.findManyBy(inArray('id', ['foo', data.id]))).toEqual([data]);
+                expect(await repository.findManyBy(inArray('id', ['foo']))).toEqual([]);
+            });
         });
 
         describe('findMany', () => {
+            it('should return every row without a query', async () => {
+                const data = await store();
+
+                expect(await repository.findMany()).toEqual({ data: [data], meta: { total: 1 } });
+            });
+
+            it('should take a build input like a ready query', async () => {
+                await store({ name: 'a', value: '1' });
+
+                const b = await store({ name: 'b', value: '2' });
+                const c = await store({ name: 'c', value: '3' });
+
+                expect(await repository.findMany({
+                    filters: { value: { $gt: '1' } },
+                    sorts: ['-name'],
+                    pagination: { limit: 1, offset: 0 },
+                })).toEqual({
+                    data: [c],
+                    meta: {
+                        total: 2,
+                        limit: 1,
+                        offset: 0,
+                    },
+                });
+                expect((await repository.findMany({ filters: or(eq('name', 'b'), eq('name', 'd')) })).data).toEqual([b]);
+                expect((await repository.findMany(new Query({ filters: defineFilters({ name: 'b' }) }))).data).toEqual([b]);
+            });
+
+            it('should refuse an undefined value of the filters of a build input', async () => {
+                await store();
+
+                await expect(repository.findMany({ filters: { scopeId: undefined } }))
+                    .rejects.toThrow('The condition on scopeId is undefined.');
+            });
+
             it('should return every row with the total', async () => {
                 const a = await store({ name: 'a' });
                 const b = await store({ name: 'b' });
