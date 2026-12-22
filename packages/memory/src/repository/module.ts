@@ -40,7 +40,7 @@ import {
     isUUID,
 } from '@repoly/core';
 import { clone, isEqual } from 'smob';
-import type { MemoryEntityRepositoryJoinColumnsHandler, MemoryEntityRepositoryOptions } from './types';
+import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 
 /** The operators that compare the primary column with an id. */
 const ID_OPERATORS: string[] = [
@@ -74,7 +74,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     protected options: MemoryEntityRepositoryOptions<T>;
 
-    protected joinColumnsHandler: MemoryEntityRepositoryJoinColumnsHandler<T> | undefined;
+    protected relationsHandler: MemoryEntityRepositoryRelationsHandler<T> | undefined;
 
     /** Set inside the callback of a transaction, which tells a nested call from a concurrent one. */
     private readonly transactionContext = new AsyncLocalStorage<true>();
@@ -207,13 +207,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
     }
 
-    async validateJoinColumns(data: Partial<T>): Promise<void> {
-        await this.joinColumnsHandler?.(data);
+    async validateRelations(data: Partial<T>): Promise<void> {
+        await this.relationsHandler?.(data);
     }
 
-    /** Set what `validateJoinColumns` runs. It accepts everything by default. */
-    onValidateJoinColumns(handler: MemoryEntityRepositoryJoinColumnsHandler<T>): void {
-        this.joinColumnsHandler = handler;
+    /** Set what `validateRelations` runs. It accepts everything by default. */
+    onValidateRelations(handler: MemoryEntityRepositoryRelationsHandler<T>): void {
+        this.relationsHandler = handler;
     }
 
     /**

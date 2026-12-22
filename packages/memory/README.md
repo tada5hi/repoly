@@ -85,14 +85,14 @@ Rows are copied on every write and read, as a database does: changing an object 
 | `seed(data)`, `seed([...])` | Store one or many rows synchronously, completed by `defaults`, and answer them. Throws `EntityConflictError` when the primary key or a unique key is taken. |
 | `getAll()` | Copies of every stored row, in insertion order. |
 | `clear()` | Remove every row. |
-| `onValidateJoinColumns(handler)` | Set what `validateJoinColumns` runs. It accepts everything by default. |
+| `onValidateRelations(handler)` | Set what `validateRelations` runs. It accepts everything by default. |
 
-`validateJoinColumns` can not know your other entities, so tell it what to refuse:
+`validateRelations` can not know your other entities, so tell it what to refuse:
 
 ```typescript
 const members = new MemoryEntityRepository<{ id: string, userId: string }>();
 
-members.onValidateJoinColumns((data) => {
+members.onValidateRelations((data) => {
     if (data.userId !== 'known') {
         throw new Error('The user does not exist.');
     }
@@ -140,7 +140,7 @@ An unset (`null` or `undefined`) column of a unique key is read in two ways, as 
 |---|---|---|
 | `MemoryEntityRepository` | class | The repository, also as a base class for a fake with methods of its own. |
 | `MemoryEntityRepositoryOptions` | type | See [Options](#options). |
-| `MemoryEntityRepositoryJoinColumnsHandler` | type | The handler of `onValidateJoinColumns`, sync or async. |
+| `MemoryEntityRepositoryRelationsHandler` | type | The handler of `onValidateRelations`, sync or async. |
 
 ## License
 

@@ -48,6 +48,6 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
     uniqueKeys?: (keyof T & string)[][],
 };
 
-export type MemoryEntityRepositoryJoinColumnsHandler<T extends ObjectLiteral = ObjectLiteral> = (
+export type MemoryEntityRepositoryRelationsHandler<T extends ObjectLiteral = ObjectLiteral> = (
     data: Partial<T>,
 ) => void | Promise<void>;

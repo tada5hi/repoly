@@ -198,7 +198,7 @@ export abstract class TypeormEntityRepository<
      * transaction has not committed yet counts as missing. See
      * `checkUniqueness` on the connection pool.
      */
-    async validateJoinColumns(data: Partial<T>): Promise<void> {
+    async validateRelations(data: Partial<T>): Promise<void> {
         await validateEntityJoinColumns(data, {
             dataSource: this.dataSource,
             entityTarget: this.options.target,

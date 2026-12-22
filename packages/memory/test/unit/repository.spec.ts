@@ -274,23 +274,23 @@ describe('src/repository', () => {
         });
     });
 
-    describe('validateJoinColumns', () => {
+    describe('validateRelations', () => {
         it('should accept everything without a handler', async () => {
-            await expect(build().validateJoinColumns({ scopeId: 'x' })).resolves.toBeUndefined();
+            await expect(build().validateRelations({ scopeId: 'x' })).resolves.toBeUndefined();
         });
 
         it('should run the handler', async () => {
             const repository = build();
             const error = new Error('missing');
 
-            repository.onValidateJoinColumns(async (data) => {
+            repository.onValidateRelations(async (data) => {
                 if (data.scopeId === 'missing') {
                     throw error;
                 }
             });
 
-            await expect(repository.validateJoinColumns({ scopeId: 'missing' })).rejects.toBe(error);
-            await expect(repository.validateJoinColumns({ scopeId: 'x' })).resolves.toBeUndefined();
+            await expect(repository.validateRelations({ scopeId: 'missing' })).rejects.toBe(error);
+            await expect(repository.validateRelations({ scopeId: 'x' })).resolves.toBeUndefined();
         });
     });
 

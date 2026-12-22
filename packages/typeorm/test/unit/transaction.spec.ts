@@ -397,7 +397,7 @@ describe('repository/module: transaction', () => {
 
                     await tx.manager.getRepository(GroupEntity).insert({ id, name: 'staff' });
 
-                    await expect(tx.validateJoinColumns({ groupId: id })).rejects.toBeInstanceOf(EntityRelationLookupError);
+                    await expect(tx.validateRelations({ groupId: id })).rejects.toBeInstanceOf(EntityRelationLookupError);
                 });
             });
         });

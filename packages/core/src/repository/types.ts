@@ -33,9 +33,9 @@ export type EntityRepositoryFindManyResult<T> = {
 /** Narrows a name lookup of `IEntityRepository`. */
 export type EntityRepositoryLookupOptions = {
     /**
-     * Column name to value the entity has to match besides its name.
+     * Property name to value the entity has to match besides its name.
      * Absent leaves the lookup open. An `undefined` value (an owner that could
-     * not be resolved) matches nothing, a column the repository is not
+     * not be resolved) matches nothing, a property the repository is not
      * configured to scope by throws a `TypeError`.
      */
     scope?: Record<string, unknown>,
@@ -45,7 +45,7 @@ export type EntityRepositoryLockMode = 'none' | 'update' | 'no-key-update';
 
 export type EntityRepositoryTransactionOptions = {
     /**
-     * Lock taken by single-row reads (`findOneBy`, `findOneById`) inside the
+     * Lock taken by single-entity reads (`findOneBy`, `findOneById`) inside the
      * callback. default: the lock of the transaction a nested call runs in,
      * else 'none'
      */
@@ -61,7 +61,7 @@ export type EntityRepositoryTransactionOptions = {
 
 /**
  * A read that finds nothing answers `null`, it never throws. The primary key
- * is the one of the entity: a single column of any name, or several.
+ * is the one of the entity: a single property of any name, or several.
  */
 export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /**
@@ -75,9 +75,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>>;
 
     /**
-     * Find by the primary key, which has to be a single column.
+     * Find by the primary key, which has to be a single property.
      *
-     * @throws TypeError when the entity has no single primary column, or when
+     * @throws TypeError when the entity has no single primary property, or when
      * the id is `undefined`, a programming error as for `findOneBy`.
      */
     findOneById(id: string): Promise<T | null>;
@@ -86,20 +86,21 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
 
     /**
      * By the primary key first, then by name. By name only when the entity has
-     * no single primary column. `options` narrow the lookup by name only.
+     * no single primary property. `options` narrow the lookup by name only.
      */
     findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
 
     /**
      * By a record of field to value, or by a condition built with
      * `@rapiq/core` (`eq`, `or`, `not`, ..., ready filters). In a record a
-     * `null` value matches IS NULL, an array matches any of its values, and an
-     * object holds operators (`{ $gte: 18 }`) or the fields of a relation. A
-     * negated condition matches an unset column too. Text equality is the one
-     * of the column, not folded as in `findMany`.
+     * `null` value matches a value that is null, an array matches any of the
+     * listed values, and an object holds operators (`{ $gte: 18 }`)
+     * or the fields of a relation. A negated condition matches an unset
+     * property too. Text equality is the one of the property, not folded as in
+     * `findMany`.
      *
      * Every condition is applied or refused, none is dropped. One that
-     * requires the single primary column to equal a value no row can have
+     * requires the single primary property to equal a value no entity can have
      * matches nothing; below an OR or a NOT such a value may be refused.
      *
      * **Never put an unchecked value from outside into a record**: an object
@@ -118,7 +119,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /**
      * Matches like `findManyBy`, and takes no unchecked value from outside in a
      * record either. With the lock of a transaction it reads the
-     * row of the entity alone: a condition on a relation may be refused there
+     * entity alone: a condition on a relation may be refused there
      * with a `TypeError`.
      */
     findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null>;
@@ -126,25 +127,25 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** Build an entity without storing it. It gets no primary key: a write may generate a missing one. */
     create(data: Partial<T>): T;
 
-    /** Apply data to an entity without storing it. A column that is `undefined` in `data` is left alone. */
+    /** Apply data to an entity without storing it. A property that is `undefined` in `data` is left alone. */
     merge(entity: T, data: Partial<T>): T;
 
     /**
-     * Insert or update by primary key: an entity that misses a column of it is
-     * a new row. An update leaves a column alone that is absent or `undefined`
+     * Insert or update by primary key: an entity that misses a property of it is
+     * a new one. An update leaves a property alone that is absent or `undefined`
      * in the entity; `null` sets it to null.
      *
-     * Answers the entity as passed plus what the database generated (e.g. an
-     * update date). A nullable column it did not carry stays absent, so that
+     * Answers the entity as passed plus what the store generated (e.g. an
+     * update date). A nullable property it did not carry stays absent, so that
      * saving it again changes nothing. A new entity without a primary
-     * key carries every column as it is stored.
+     * key carries every property as it is stored.
      *
      * @throws EntityConflictError when a unique key is already stored.
      */
     save(entity: T): Promise<T>;
 
     /**
-     * Insert, never overwrite. The entity answered carries every column as it
+     * Insert, never overwrite. The entity answered carries every property as it
      * is stored: a nullable one it did not carry is null.
      *
      * @throws EntityConflictError when the primary key or a unique key is already stored.
@@ -154,15 +155,21 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** Removing an entity that is not stored is a no-op. The entity passed keeps its primary key. */
     remove(entity: T): Promise<void>;
 
-    /** Check that the entities the join columns of `data` point to exist. */
-    validateJoinColumns(data: Partial<T>): Promise<void>;
+    /**
+     * Check that every relation `data` refers to, by its reference value (e.g.
+     * `accountId`), names an entity that exists, and attach that entity to the
+     * relation property of `data`. A relation is left alone unless `data` has
+     * all of its reference values (`undefined` is none), and when one that
+     * may be null is `null`.
+     */
+    validateRelations(data: Partial<T>): Promise<void>;
 
     /**
-     * Check the unique keys of `data`, leaving out the row of `existing`. A
-     * column `data` does not define is taken from `existing`, else it is null.
+     * Check the unique keys of `data`, leaving out the entity `existing`. A
+     * property `data` does not define is taken from `existing`, else it is null.
      *
-     * Two null columns are equal here, unless the whole key is null: this
-     * refuses a duplicate that a SQL unique index lets through on a write.
+     * Two null properties are equal here, unless the whole key is null: this
+     * refuses a duplicate that a unique index may let through on a write.
      *
      * @throws EntityConflictError when another entity holds one of them.
      */

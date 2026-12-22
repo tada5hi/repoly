@@ -538,16 +538,16 @@ describe('repository/module', () => {
         });
     });
 
-    describe('validateJoinColumns', () => {
+    describe('validateRelations', () => {
         it('should accept a join column that references a row or is null', async () => {
             const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
 
-            await expect(users.validateJoinColumns({ groupId: group.id })).resolves.toBeUndefined();
-            await expect(users.validateJoinColumns({ groupId: null })).resolves.toBeUndefined();
+            await expect(users.validateRelations({ groupId: group.id })).resolves.toBeUndefined();
+            await expect(users.validateRelations({ groupId: null })).resolves.toBeUndefined();
         });
 
         it('should refuse a join column that references no row', async () => {
-            await expect(users.validateJoinColumns({ groupId: randomUUID() }))
+            await expect(users.validateRelations({ groupId: randomUUID() }))
                 .rejects.toBeInstanceOf(EntityRelationLookupError);
         });
     });
