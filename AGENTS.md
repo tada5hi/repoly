@@ -28,6 +28,7 @@ npm run lint:fix
 - **[Project Structure](.agents/structure.md)**: the three packages, their dependency direction, per-package layout and exports
 - **[Testing](.agents/testing.md)**: vitest per package, the in-memory repository as the test fake
 - **[Conventions](.agents/conventions.md)**: code style, file layout, commits, release-please per package, CI
+- **[TypeORM Repository](.agents/topics/typeorm-repository.md)**: invariants of the repository base class; read it before changing `packages/typeorm`
 
 ### Writing agent docs
 

@@ -19,7 +19,8 @@ import {
     eq,
 } from '@rapiq/core';
 import { EntityConflictError } from '@repoly/core';
-import type { DataSource } from 'typeorm';
+import type { DataSource, SelectQueryBuilder } from 'typeorm';
+import { EntityRelationLookupError } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -29,11 +30,19 @@ import {
 } from 'vitest';
 import type { TypeormEntityRepositoryOptions } from '../../src';
 import { GroupEntity } from '../data/group';
+import { TokenEntity } from '../data/token';
 import { UserEntity } from '../data/user';
 import { UserRepository } from '../data/user-repository';
 import { createTestDataSource } from '../data-source';
 
 const select = (...names: string[]): IQuery => new Query({ fields: new Fields(names.map((name) => new Field(name))) });
+
+/** Serves the users with at least two tokens, which takes a grouped query. */
+class ManyTokensRepository extends UserRepository {
+    protected override applyScope(qb: SelectQueryBuilder<UserEntity>): void {
+        qb.leftJoin('user.tokens', 'token').having('COUNT(token.id) >= 2');
+    }
+}
 
 describe('repository/module', () => {
     let dataSource: DataSource;
@@ -50,7 +59,7 @@ describe('repository/module', () => {
     }));
 
     beforeEach(async () => {
-        dataSource = await createTestDataSource([GroupEntity, UserEntity]);
+        dataSource = await createTestDataSource([GroupEntity, TokenEntity, UserEntity]);
         users = build();
     });
 
@@ -90,6 +99,28 @@ describe('repository/module', () => {
             await expect(users.findOneBy({ id: 'foo' })).resolves.toBeNull();
             await expect(users.findOneById('foo')).resolves.toBeNull();
             await expect(users.findManyBy({ id: 'foo' })).resolves.toEqual([]);
+        });
+
+        it('should drop the ids no row can have from a list', async () => {
+            const { id } = await store();
+
+            expect((await users.findManyBy({ id: ['foo', id] })).map((entity) => entity.id)).toEqual([id]);
+            expect((await users.findOneBy({ id: ['foo', id] }))?.id).toBe(id);
+
+            await dataSource.destroy();
+
+            await expect(users.findManyBy({ id: ['foo', 'bar'] })).resolves.toEqual([]);
+            await expect(users.findOneBy({ id: ['foo', 'bar'] })).resolves.toBeNull();
+        });
+
+        it('should ignore the removal of an id no row can have without a query', async () => {
+            const entity = users.create({ id: 'foo', name: 'foo' });
+
+            await dataSource.destroy();
+
+            await expect(users.remove(entity)).resolves.toBeUndefined();
+            expect(entity.id).toBe('foo');
+            expect(users.removed).toEqual([]);
         });
 
         it('should tell an id from a name by isId', async () => {
@@ -168,16 +199,46 @@ describe('repository/module', () => {
             expect(meta).toEqual({ total: 2, limit: 1 });
         });
 
-        it('should group by the id of an included relation', async () => {
-            const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+        it('should return every child of an included to-many relation', async () => {
+            const tokens = dataSource.getRepository(TokenEntity);
 
-            await store({ groupId: group.id });
-            await store({ name: 'bar', groupId: group.id });
+            for (const name of ['a', 'b', 'c']) {
+                const { id } = await store({ name });
 
-            const { data, meta } = await users.findMany(new Query({ relations: new Relations([new Relation('group')]) }));
+                await tokens.save([{ name: `${name}1`, userId: id }, { name: `${name}2`, userId: id }]);
+            }
 
-            expect(data.map((entity) => entity.group?.name)).toEqual(['staff', 'staff']);
-            expect(meta.total).toBe(2);
+            const relations = new Relations([new Relation('tokens')]);
+            const names = (entity: UserEntity) => entity.tokens?.map((token) => token.name).sort();
+
+            const all = await users.findMany(new Query({ relations }));
+
+            expect(all.meta.total).toBe(3);
+            expect(all.data).toHaveLength(3);
+
+            const page = await users.findMany(new Query({ relations, pagination: new Pagination(2) }));
+
+            expect(page.meta.total).toBe(3);
+            expect(page.data).toHaveLength(2);
+
+            for (const entity of [...all.data, ...page.data]) {
+                expect(names(entity)).toEqual([`${entity.name}1`, `${entity.name}2`]);
+            }
+        });
+
+        it('should hand applyScope a builder grouped by the id', async () => {
+            const { id } = await store({ name: 'a' });
+            const other = await store({ name: 'b' });
+
+            await dataSource.getRepository(TokenEntity).save([
+                { name: 'a1', userId: id },
+                { name: 'a2', userId: id },
+                { name: 'b1', userId: other.id },
+            ]);
+
+            const { data } = await new ManyTokensRepository(dataSource.getRepository(UserEntity)).findMany(new Query());
+
+            expect(data.map((entity) => entity.id)).toEqual([id]);
         });
 
         it('should hide what a field condition denies', async () => {
@@ -395,7 +456,8 @@ describe('repository/module', () => {
         });
 
         it('should refuse a join column that references no row', async () => {
-            await expect(users.validateJoinColumns({ groupId: randomUUID() })).rejects.toThrow();
+            await expect(users.validateJoinColumns({ groupId: randomUUID() }))
+                .rejects.toBeInstanceOf(EntityRelationLookupError);
         });
     });
 });

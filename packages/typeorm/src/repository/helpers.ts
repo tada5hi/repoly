@@ -21,12 +21,35 @@ export function translateWhereConditions(where: Record<string, any>): Record<str
 }
 
 /**
- * Whether the condition names an id no row can have. Checked before the query,
+ * Whether the condition names an id no row can have, or a list of such ids only. Checked before the query,
  * every database answers the same: postgres refuses to parse a malformed uuid,
  * where sqlite and mysql compare and miss.
  */
 export function hasUnmatchableId(where: Record<string, any>, isId: (value: string) => boolean): boolean {
-    return typeof where.id === 'string' && !isId(where.id);
+    const { id } = where;
+
+    if (Array.isArray(id)) {
+        return id.every((value) => hasUnmatchableId({ id: value }, isId));
+    }
+
+    return typeof id === 'string' && !isId(id);
+}
+
+/**
+ * Translate a condition for the entity: the ids no row can have are dropped
+ * from a list. Undefined when the condition matches nothing.
+ */
+export function resolveWhereConditions(
+    where: Record<string, any>,
+    isId: (value: string) => boolean,
+): Record<string, any> | undefined {
+    if (hasUnmatchableId(where, isId)) {
+        return undefined;
+    }
+
+    return translateWhereConditions(Array.isArray(where.id) ?
+        { ...where, id: where.id.filter((value) => !hasUnmatchableId({ id: value }, isId)) } :
+        where);
 }
 
 /**

@@ -31,7 +31,8 @@ export type TypeormEntityRepositoryOptions = {
      * Columns every query read (`findMany`, `findOneWithQuery`) selects and
      * leaves on the row, whatever the projection of the query names: what a
      * check on the row reads. A field condition of the query still hides its
-     * value. default: []
+     * value. Name at least `id`: without a required column, a projection that
+     * names only fields of a relation loses the row. default: []
      */
     requiredColumns?: string[],
     /** The rapiq schema of the entity and what serves its keys. */

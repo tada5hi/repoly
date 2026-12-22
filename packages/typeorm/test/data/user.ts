@@ -11,10 +11,12 @@ import {
     Entity,
     JoinColumn,
     ManyToOne,
+    OneToMany,
     PrimaryGeneratedColumn,
     Unique,
 } from 'typeorm';
 import { GroupEntity } from './group';
+import { TokenEntity } from './token';
 
 @Entity({ name: 'user' })
 @Unique(['name', 'tenantId'])
@@ -60,6 +62,9 @@ export class UserEntity {
     @ManyToOne(() => GroupEntity, { nullable: true, onDelete: 'CASCADE' })
     @JoinColumn({ name: 'groupId' })
     group?: GroupEntity | null;
+
+    @OneToMany(() => TokenEntity, (token) => token.user)
+    tokens?: TokenEntity[];
 
     /** Set by the extension of a read, no column. */
     extended?: 'one' | 'many';

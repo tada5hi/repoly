@@ -17,6 +17,7 @@ import {
     expect,
     it,
 } from 'vitest';
+import type { TypeormEntityRepositoryOptions } from '../../src';
 import { TypeormEntityRepository } from '../../src';
 import { RecordEntity } from '../data/record';
 import { RecordRepository } from '../data/record-repository';
@@ -39,6 +40,25 @@ class WithDependency extends LockingRepository {
 }
 
 class Inheriting extends WithDependency {}
+
+class WithOptions extends TypeormEntityRepository<RecordEntity> {
+    constructor(repository: Repository<RecordEntity>, options: Partial<TypeormEntityRepositoryOptions> = {}) {
+        super(repository, {
+            alias: 'record',
+            target: RecordEntity,
+            entity: 'record',
+            ...options,
+        });
+    }
+
+    bind(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+        return this.withManager(manager, lock);
+    }
+
+    getOptions(): TypeormEntityRepositoryOptions {
+        return this.options;
+    }
+}
 
 class WithContext extends TypeormEntityRepository<RecordEntity> {
     constructor(context: { repository: Repository<RecordEntity> }) {
@@ -79,6 +99,23 @@ describe('repository/module: withManager', () => {
         } finally {
             await queryRunner.release();
         }
+    });
+
+    it('should keep every option of the instance', () => {
+        const options: TypeormEntityRepositoryOptions = {
+            alias: 'other',
+            target: RecordEntity,
+            entity: 'other',
+            nameColumn: 'value',
+            scopeColumns: ['scopeId'],
+            requiredColumns: ['id'],
+            query: {},
+            isId: () => true,
+        };
+        const repository = new WithOptions(dataSource.getRepository(RecordEntity), options);
+
+        expect(repository.bind(dataSource.manager, 'update').getOptions()).toEqual({ ...options, lock: 'update' });
+        expect(repository.getOptions()).toEqual(options);
     });
 
     it('should lock the single-row reads of the instance', async () => {

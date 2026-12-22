@@ -34,6 +34,7 @@ import {
     countConstructorParameters,
     hasUnmatchableId,
     resolveLockMode,
+    resolveWhereConditions,
     translateWhereConditions,
 } from './helpers';
 import type { TypeormEntityRepositoryOptions } from './types';
@@ -91,22 +92,22 @@ export abstract class TypeormEntityRepository<
     }
 
     async findManyBy(where: Record<string, any>): Promise<T[]> {
-        if (hasUnmatchableId(where, this.isId)) {
-            return [];
-        }
+        const conditions = resolveWhereConditions(where, this.isId);
 
-        return this.repository.findBy(translateWhereConditions(where));
+        return conditions ? this.repository.findBy(conditions) : [];
     }
 
     async findOneBy(where: Record<string, any>): Promise<T | null> {
-        if (hasUnmatchableId(where, this.isId)) {
+        const conditions = resolveWhereConditions(where, this.isId);
+
+        if (!conditions) {
             return null;
         }
 
         const mode = resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type);
 
         return this.repository.findOne({
-            where: translateWhereConditions(where),
+            where: conditions,
             ...(mode ? { lock: { mode } } : {}),
         });
     }
@@ -128,13 +129,18 @@ export abstract class TypeormEntityRepository<
     }
 
     async remove(entity: T): Promise<void> {
+        const { id } = entity;
+
         // no row to remove, and typeorm refuses an entity without an id
-        if (entity.id === null || typeof entity.id === 'undefined') {
+        if (id === null || typeof id === 'undefined' || hasUnmatchableId({ id }, this.isId)) {
             return;
         }
 
         await this.beforeRemove(entity);
         await this.repository.remove(entity);
+
+        // typeorm clears it, the contract keeps it
+        Object.assign(entity, { id });
     }
 
     async validateJoinColumns(data: Partial<T>): Promise<void> {
@@ -179,11 +185,13 @@ export abstract class TypeormEntityRepository<
      * The instance a transaction hands its callback: this repository on
      * another manager, whose single-row reads take the lock.
      *
-     * The default calls the constructor with the typeorm repository alone.
+     * The default calls the constructor with the typeorm repository alone and
+     * hands the instance the options of this one.
      * Override it in a class whose constructor takes anything else, and build
      * every repository it depends on from `manager` as well: one left on the
      * old manager reads and writes outside of the transaction. A constructor
-     * with more required parameters is refused, an optional one goes unnoticed.
+     * with more required parameters is refused, an optional one that is not the
+     * options goes unnoticed.
      */
     protected withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
         const Constructor = this.constructor as new (repository: R) => this;
@@ -197,7 +205,7 @@ export abstract class TypeormEntityRepository<
             throw new Error(`${Constructor.name} has to override withManager: its constructor does not take the typeorm repository alone.`);
         }
 
-        instance.options = { ...instance.options, lock };
+        instance.options = { ...this.options, lock };
 
         return instance;
     }
@@ -326,7 +334,11 @@ export abstract class TypeormEntityRepository<
         // nothing by default
     }
 
-    /** Narrow a query read to the rows the repository serves. */
+    /**
+     * Narrow a query read to the rows the repository serves. The builder of
+     * `findMany` is grouped by the id, but typeorm counts without the
+     * grouping: a HAVING gives a wrong `total` on a full page, a WHERE does not.
+     */
     protected applyScope(_qb: SelectQueryBuilder<T>): void {
         // every row by default
     }

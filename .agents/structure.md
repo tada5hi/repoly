@@ -41,8 +41,6 @@ packages/<name>/
 ```
 
 - **ESM only.** `exports` has `types` and `import` conditions for `.` and nothing else; only `dist/` is published.
-- **Every write of `TypeormEntityRepository` goes through `persist`**, which answers a unique violation with `EntityConflictError`; a write that skips it surfaces the driver error.
-- **Extension (`extendOne`, `extendMany`) never runs on `findOneBy` / `findManyBy`**: a write loads through them and would save what was added.
 - `build` is `build:types` (type check of `src/` against the built packages, then of `src/` and `test/` through the path mapping) followed by `build:js` (tsdown, which emits the declarations).
 - The root `tsconfig.json` maps every `@repoly/*` name to its `src/index.ts`, so the editor and type check see source; a new package needs its entry there.
 
