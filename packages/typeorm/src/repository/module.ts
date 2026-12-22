@@ -5,7 +5,13 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { IQuery } from '@rapiq/core';
+import type {
+    FiltersBuildInput,
+    ICondition,
+    IQuery,
+    QueryBuildInput,
+} from '@rapiq/core';
+import { eq } from '@rapiq/core';
 import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
@@ -14,11 +20,18 @@ import type {
     IEntityRepository,
     ObjectLiteral,
 } from '@repoly/core';
-import { EntityConflictError, isUUID } from '@repoly/core';
+import {
+    EntityConflictError,
+    defineEntityFilters,
+    defineEntityQuery,
+    dropUnmatchableIds,
+    isUUID,
+} from '@repoly/core';
 import type {
     DataSource,
     DeepPartial,
     EntityManager,
+    FindOneOptions,
     Repository,
     SelectQueryBuilder,
 } from 'typeorm';
@@ -31,17 +44,16 @@ import {
 import { hydrateAttributeStore } from '../attribute/read/module';
 import { saveWithAttributeStore } from '../attribute/save/module';
 import { carryAttributeStoreKeys, getAttributeParentMetadata } from '../attribute/store/helpers';
+import { applyFilters } from '../filters';
 import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
 import { runInTransaction } from '../transaction';
 import {
     countConstructorParameters,
     hasPrimaryKey,
-    hasUnmatchableId,
     insertEntity,
     rememberPrimaryKey,
     resolveLockMode,
-    resolveWhereConditions,
     saveEntity,
     translateWhereConditions,
 } from './helpers';
@@ -76,7 +88,7 @@ export abstract class TypeormEntityRepository<
         this.options = options;
     }
 
-    async findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>> {
+    async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
         const { alias } = this.options;
         const qb = this.repository.createQueryBuilder(alias);
 
@@ -86,7 +98,7 @@ export abstract class TypeormEntityRepository<
 
         this.applyScope(qb);
 
-        const { pagination, complete } = this.applyQuery(qb, query);
+        const { pagination, complete } = this.applyQuery(qb, defineEntityQuery<T>(query));
         const { data, total } = await fetchMany(qb, complete);
 
         await this.extendMany(data);
@@ -103,7 +115,7 @@ export abstract class TypeormEntityRepository<
             );
         }
 
-        return this.complete(await this.findOneBy({ [primaryColumn]: id }));
+        return this.complete(await this.findOneBy(eq(primaryColumn, id)));
     }
 
     async findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
@@ -125,26 +137,21 @@ export abstract class TypeormEntityRepository<
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: Record<string, any>): Promise<T[]> {
-        const conditions = resolveWhereConditions(where, this.isId, this.primaryColumn);
+    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
+        const qb = this.createFiltersQueryBuilder(where);
 
-        return conditions ? this.repository.findBy(conditions) : [];
+        return qb ? qb.getMany() : [];
     }
 
-    async findOneBy(where: Record<string, any>): Promise<T | null> {
-        const conditions = resolveWhereConditions(where, this.isId, this.primaryColumn);
-
-        if (!conditions) {
-            return null;
-        }
-
+    async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
         const mode = resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type);
-
-        return this.repository.findOne({
-            where: conditions,
+        const qb = this.createFiltersQueryBuilder(where, {
+            take: 1,
             // postgres refuses to lock a join: load eager relations apart
             ...(mode ? { lock: { mode }, relationLoadStrategy: 'query' } : {}),
         });
+
+        return qb ? qb.getOne() : null;
     }
 
     create(data: Partial<T>): T {
@@ -168,10 +175,10 @@ export abstract class TypeormEntityRepository<
         const { primaryColumn } = this;
         const id = primaryColumn && metadata.primaryColumns[0]?.getEntityValue(entity);
 
-        // no row to remove, and typeorm refuses an entity without its key
+        // no row to remove (an id `isId` refuses is none), and typeorm refuses an entity without its key
         if (
             !hasPrimaryKey(metadata, entity) ||
-            (primaryColumn && hasUnmatchableId({ [primaryColumn]: id }, this.isId, primaryColumn))
+            (typeof id === 'string' && !this.isId(id))
         ) {
             return;
         }
@@ -324,7 +331,7 @@ export abstract class TypeormEntityRepository<
 
             // only an id no row has falls back to the name: the query may
             // have filtered the row away
-            if (entity || await this.findOneBy({ [primaryColumn]: idOrName })) {
+            if (entity || await this.findOneBy(eq(primaryColumn, idOrName))) {
                 return entity;
             }
         }
@@ -386,6 +393,30 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
+     * The query builder of `findOneBy` and `findManyBy`, for a read of your
+     * own by the same conditions. Undefined when they can match nothing: they
+     * require an id no row can have. It loads eager relations, and does not
+     * run `applyScope`. With a `lock` in the find options a condition on a
+     * relation throws a `TypeError`: a locking read must not join.
+     */
+    protected createFiltersQueryBuilder(
+        where: FiltersBuildInput<T> | ICondition,
+        options: Omit<FindOneOptions<T>, 'where'> & { take?: number } = {},
+    ): SelectQueryBuilder<T> | undefined {
+        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryColumn, this.isId);
+
+        if (!filters) {
+            return undefined;
+        }
+
+        const qb = this.repository.createQueryBuilder(this.options.alias).setFindOptions(options);
+
+        applyFilters(qb, filters, { singleTable: !!options.lock });
+
+        return qb;
+    }
+
+    /**
      * Run a write. A unique index refusing the row is answered with a
      * conflict: the losing side of a race `checkUniqueness` can not close.
      * Every write a subclass adds has to go through here.
@@ -443,8 +474,8 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * Narrow the reads that run a query builder to the rows the repository
-     * serves: `findMany`, `findOneWithQuery` and a lookup by name. It does not
+     * Narrow the reads that answer a caller by a query or a name to the rows
+     * the repository serves: `findMany`, `findOneWithQuery` and a lookup by name. It does not
      * narrow `findOneById`, `findOneBy` and `findManyBy`, which take their
      * condition from the caller, so it is no tenancy guard by itself.
      *
@@ -481,7 +512,7 @@ export abstract class TypeormEntityRepository<
 
     /**
      * The only primary column, undefined when the entity has a composite key or
-     * none: what `resolveWhereConditions` takes for a read of your own.
+     * none.
      */
     protected get primaryColumn(): string | undefined {
         return this.primaryColumns.length === 1 ? this.primaryColumns[0] : undefined;

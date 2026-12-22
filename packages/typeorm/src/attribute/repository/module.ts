@@ -5,12 +5,15 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
+import type { FiltersBuildInput, ICondition } from '@rapiq/core';
+import { and, eq } from '@rapiq/core';
 import {
     AttributeKind,
     EntityNotFoundError,
     EntityValidationError,
     decodeAttributeRow,
     decodeAttributeValue,
+    defineEntityFilters,
 } from '@repoly/core';
 import type {
     EntityManager,
@@ -76,14 +79,14 @@ export abstract class TypeormAttributeRepository<
         });
     }
 
-    override async findOneBy(where: Record<string, any>): Promise<T | null> {
-        const entity = await super.findOneBy({ ...where, kind: AttributeKind.CUSTOM });
+    override async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
+        const entity = await super.findOneBy(this.restrictToCustomRows(where));
 
         return entity ? this.decode(entity) : null;
     }
 
-    override async findManyBy(where: Record<string, any>): Promise<T[]> {
-        const entities = await super.findManyBy({ ...where, kind: AttributeKind.CUSTOM });
+    override async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
+        const entities = await super.findManyBy(this.restrictToCustomRows(where));
 
         return entities.map((entity) => this.decode(entity));
     }
@@ -96,7 +99,7 @@ export abstract class TypeormAttributeRepository<
             return;
         }
 
-        const [row] = await super.findManyBy({ id, kind: AttributeKind.CUSTOM });
+        const [row] = await super.findManyBy(this.restrictToCustomRows(eq('id', id)));
 
         if (row) {
             await super.remove(entity);
@@ -123,6 +126,11 @@ export abstract class TypeormAttributeRepository<
 
     protected override applyScope(qb: SelectQueryBuilder<T>): void {
         qb.andWhere(`${this.options.alias}.kind = :attributeKind`, { attributeKind: AttributeKind.CUSTOM });
+    }
+
+    /** A conjunct next to the condition of the caller, so that none of it (an OR, its own `kind`) serves an internal row. */
+    private restrictToCustomRows(where: FiltersBuildInput<T> | ICondition): ICondition {
+        return and(defineEntityFilters<T>(where), eq('kind', AttributeKind.CUSTOM));
     }
 
     private decode(entity: T): T {

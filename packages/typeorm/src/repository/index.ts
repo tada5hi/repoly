@@ -7,12 +7,9 @@
 
 export {
     hasPrimaryKey,
-    hasUnmatchableId,
     insertEntity,
     resolveLockMode,
-    resolveWhereConditions,
     saveEntity,
-    translateWhereConditions,
 } from './helpers';
 export * from './module';
 export * from './types';

@@ -6,7 +6,13 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { defineQuery } from '@rapiq/core';
+import {
+    defineQuery,
+    eq,
+    inArray,
+    not,
+    or,
+} from '@rapiq/core';
 import type { AttributeValue } from '@repoly/core';
 import { isEntityConflictError, isEntityNotFoundError, isEntityValidationError } from '@repoly/core';
 import type { DataSource } from 'typeorm';
@@ -86,6 +92,26 @@ describe('attribute/repository', () => {
             expect(data.map((row) => row.id)).toEqual([id]);
             expect(meta.total).toBe(1);
             expect(await attributes.findOneByQuery(internal!.id)).toBeNull();
+        });
+
+        it('should serve no internal row through a condition of the caller', async () => {
+            const { id } = await add('department', 'sales');
+            const [internal] = await readAttributeRows(dataSource, accountId, 'internal');
+
+            for (const where of [
+                or(eq('name', 'department'), eq('kind', 'internal')),
+                or(eq('id', id), eq('id', internal!.id)),
+                not(eq('name', 'missing')),
+                inArray('kind', ['custom', 'internal']),
+                {},
+            ]) {
+                expect((await attributes.findManyBy(where)).map((row) => row.id)).toEqual([id]);
+                expect(await attributes.findOneBy(where)).toMatchObject({ id, value: 'sales' });
+            }
+
+            expect(await attributes.findManyBy({ kind: 'internal' })).toEqual([]);
+            expect(await attributes.findOneBy(eq('name', 'locale'))).toBeNull();
+            await expect(attributes.findManyBy({ name: undefined })).rejects.toThrow(TypeError);
         });
 
         it.each<[string, AttributeValue]>([

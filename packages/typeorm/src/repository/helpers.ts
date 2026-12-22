@@ -16,8 +16,8 @@ import { In, IsNull } from 'typeorm';
 import { isPostgresFamily } from '../transaction/helpers';
 
 /**
- * Translate a condition of the repository contract: null is IS NULL, an array
- * is IN. An `undefined` value throws: typeorm may be configured to drop such a
+ * Translate the columns of a lookup by name for typeorm: null is IS NULL, an
+ * array is IN. An `undefined` value throws: typeorm may be configured to drop such a
  * condition, which would answer any row.
  */
 export function translateWhereConditions(where: Record<string, any>): Record<string, any> {
@@ -69,49 +69,6 @@ export function rememberPrimaryKey(metadata: EntityMetadata, entity: ObjectLiter
     });
 
     return () => restores.forEach((restore) => restore());
-}
-
-/**
- * Whether the condition names an id no row can have, or a list of such ids only. Checked before the query,
- * every database answers the same: postgres refuses to parse a malformed uuid,
- * where sqlite and mysql compare and miss.
- *
- * `primaryColumn` is the single primary column of the entity. Undefined, with
- * a composite key, no condition is unmatchable.
- */
-export function hasUnmatchableId(
-    where: Record<string, any>,
-    isId: (value: string) => boolean,
-    primaryColumn: string | undefined,
-): boolean {
-    if (typeof primaryColumn === 'undefined') {
-        return false;
-    }
-
-    const id = where[primaryColumn];
-
-    if (Array.isArray(id)) {
-        return id.every((value) => typeof value === 'string' && !isId(value));
-    }
-
-    return typeof id === 'string' && !isId(id);
-}
-
-/**
- * Translate a condition for the entity: the ids no row can have are dropped
- * from a list. Undefined when the condition matches nothing.
- */
-export function resolveWhereConditions(
-    where: Record<string, any>,
-    isId: (value: string) => boolean,
-    primaryColumn: string | undefined,
-): Record<string, any> | undefined {
-    const ids = typeof primaryColumn === 'undefined' ? undefined : where[primaryColumn];
-    const conditions = translateWhereConditions(typeof primaryColumn !== 'undefined' && Array.isArray(ids) ?
-        { ...where, [primaryColumn]: ids.filter((value) => typeof value !== 'string' || isId(value)) } :
-        where);
-
-    return hasUnmatchableId(where, isId, primaryColumn) ? undefined : conditions;
 }
 
 /**
