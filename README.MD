@@ -8,10 +8,10 @@
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
 
-**Entity repositories for TypeScript: one contract, implemented for TypeORM, Drizzle and in memory.**
+**Entity repositories for TypeScript: one contract, whatever stores the rows.**
 
-Services depend on an interface. Run it on a database, through TypeORM or Drizzle,<br>
-or in memory, without one: for tests, prototypes and data that may end with the process.
+Services depend on an interface. The implementation is passed in from outside:<br>
+on a database, through the ORM you use, or in memory, without one.
 
 [Why](#why-repoly) · [Packages](#packages) · [Installation](#installation) · [Quick start](#quick-start) · [Development](#development)
 
@@ -53,7 +53,7 @@ async function removeInactive(users: IUserRepository, date: Date): Promise<void>
 }
 ```
 
-If a service is tied to one ORM for good and tested against a real database, calling the ORM directly is less to learn. What repoly adds to a particular ORM is compared in the package READMEs: [TypeORM](./packages/typeorm/README.md#why-repolytypeorm), including key-value attributes, and [Drizzle](./packages/drizzle/README.md#why-repolydrizzle).
+If a service is tied to one ORM for good and tested against a real database, calling the ORM directly is less to learn. What repoly adds to a particular ORM is compared in the README of its [package](#packages).
 
 <img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of repoly. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. DrizzleEntityRepository of @repoly/drizzle implements it on postgres. One contract suite runs against all three." width="100%" />
 
@@ -68,24 +68,19 @@ If a service is tied to one ORM for good and tested against a real database, cal
 
 Every implementation depends on `repoly` and on no other one.
 
-One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository, against TypeORM on better-sqlite3, postgres and mysql, and against Drizzle on postgres. This keeps the implementations from drifting apart, and the contract free of assumptions of TypeORM.
+One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions), and runs against each of them. This keeps the implementations from drifting apart, and the contract free of assumptions of a single ORM.
 
-The in-memory repository persists nothing, scans its rows on every read, and does not isolate a transaction from writes outside of it. Its [limits](./packages/memory/README.md#limits) say where it differs from a database.
+What depends on the store, such as supported databases, locks and limits, is described in the README of each package.
 
 ## Installation
 
+Install the contract and the [implementation](#packages) you need, here the in-memory one:
+
 ```bash
-# on a database
-npm install repoly @repoly/typeorm typeorm --save
-
-# on postgres with Drizzle v1
-npm install repoly @repoly/drizzle drizzle-orm@rc --save
-
-# in memory (--save-dev when only your tests use it)
 npm install repoly @repoly/memory --save
 ```
 
-The packages are ESM only and need Node.js 24 or later. `typeorm` (`^1.1.4`) is a peer dependency of `@repoly/typeorm`, `drizzle-orm` (`^1.0.0-rc.5`) of `@repoly/drizzle`; add the driver of your database.
+The packages are ESM only and need Node.js 24 or later. An implementation for an ORM has that ORM as a peer dependency, its README names the version.
 
 ## Quick start
 
@@ -110,44 +105,7 @@ class UserService {
 }
 ```
 
-Back it with TypeORM in the application:
-
-```typescript
-import { TypeormEntityRepository } from '@repoly/typeorm';
-import type { Repository } from 'typeorm';
-import { Column, DataSource, Entity, PrimaryGeneratedColumn } from 'typeorm';
-
-@Entity({ name: 'users' })
-class UserEntity {
-    @PrimaryGeneratedColumn('uuid')
-    id!: string;
-
-    @Column({ type: 'varchar', length: 128, unique: true })
-    name!: string;
-}
-
-class UserRepository extends TypeormEntityRepository<UserEntity> {
-    constructor(repository: Repository<UserEntity>) {
-        super(repository, {
-            alias: 'user',
-            target: UserEntity,
-            entity: 'user',
-            requiredProperties: ['id'],
-        });
-    }
-}
-
-const dataSource = new DataSource({
-    type: 'postgres',
-    url: process.env.DATABASE_URL,
-    entities: [UserEntity],
-});
-await dataSource.initialize();
-
-const service = new UserService(new UserRepository(dataSource.getRepository(UserEntity)));
-```
-
-Or keep the rows in memory, here in a test of the service:
+Pass in an implementation, here the in-memory one in a test of the service:
 
 ```typescript
 import { isEntityConflictError } from 'repoly';
@@ -162,7 +120,7 @@ it('should refuse a taken name', async () => {
 });
 ```
 
-The package READMEs hold the full reference: [the contract](./packages/core/README.md), [the TypeORM repository and the attribute store](./packages/typeorm/README.md), [the in-memory repository](./packages/memory/README.md).
+In the application, pass in a repository on your database instead: the service stays as it is. The README of each [package](#packages) shows how to set it up and holds the full reference.
 
 ## Development
 
@@ -173,7 +131,7 @@ npm run test
 npm run lint
 ```
 
-The [README of `@repoly/typeorm`](./packages/typeorm/README.md#running-the-specs-on-postgres-and-mysql) describes how to run its specs on postgres and mysql, the [one of `@repoly/drizzle`](./packages/drizzle/README.md#running-the-specs) how to run them on postgres.
+Some specs run on a database server only. The README of the package describes how to run them.
 
 ## Contributing
 
