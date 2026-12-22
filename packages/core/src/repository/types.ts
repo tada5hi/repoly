@@ -146,6 +146,12 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * a new one. An update leaves a property alone that is absent or `undefined`
      * in the entity; `null` sets it to null.
      *
+     * A relation is written by its reference value (e.g. `accountId`). Do not
+     * pass the object of a relation instead: an implementation may ignore it.
+     * One that reads it may prefer it to the reference value, so after
+     * `validateRelations` attached an entity, call it again when the reference
+     * value changes.
+     *
      * Answers the entity as passed plus what the store generated (e.g. an
      * update date). A nullable property it did not carry stays absent, so that
      * saving it again changes nothing. A new entity without a primary

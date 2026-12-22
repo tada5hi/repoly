@@ -149,6 +149,7 @@ eq<Article>('tenantId', 'a');
 
 - **`save` merges onto the stored row.** An update leaves a property alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
 - **`save` hands back the entity you passed**, plus what the store generated. A nullable property it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without a primary key carries every column, as after `insert`.
+- **A relation is written by its reference value** (`accountId`), not by an object (`account: { id }`): an implementation may ignore the object, and then stores no reference. One that reads it may prefer it to the reference value: when you change `accountId` after `validateRelations` attached the account, call `validateRelations` again before the write.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
 
