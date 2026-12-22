@@ -5,7 +5,12 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { IQuery } from '@rapiq/core';
+import type {
+    FiltersBuildInput,
+    ICondition,
+    IQuery,
+    QueryBuildInput,
+} from '@rapiq/core';
 
 export type ObjectLiteral = Record<string, any>;
 
@@ -59,7 +64,15 @@ export type EntityRepositoryTransactionOptions = {
  * is the one of the entity: a single column of any name, or several.
  */
 export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
-    findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>>;
+    /**
+     * A list read for a caller, by a decoded query or by the input `defineQuery`
+     * of `@rapiq/core` builds one from. Text is compared without regard to
+     * case, as rapiq does by default.
+     *
+     * @throws TypeError when a filter of a build input is `undefined`, as for
+     * `findManyBy`. A decoded query is taken as it is.
+     */
+    findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>>;
 
     /**
      * Find by the primary key, which has to be a single column.
@@ -78,15 +91,29 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
 
     /**
-     * A `null` value matches IS NULL, an array matches any of its values.
+     * By a record of field to value, or by a condition built with
+     * `@rapiq/core` (`eq`, `or`, `not`, ..., ready filters). In a record a
+     * `null` value matches IS NULL, an array matches any of its values, and an
+     * object holds operators (`{ $gte: 18 }`) or the fields of a relation. A
+     * negated condition matches an unset column too. Text equality is the one
+     * of the column, not folded as in `findMany`.
      *
-     * @throws TypeError when a value is `undefined`, before anything is read:
-     * dropping the condition would widen the read.
+     * Every condition is applied or refused, none is dropped. One that
+     * requires the single primary column to equal a value no row can have
+     * matches nothing; below an OR or a NOT such a value may be refused.
+     *
+     * @throws TypeError when a value is `undefined`, or a group or an object
+     * holds no condition, before anything is read: dropping it would widen
+     * the read. `{}` matches every row.
      */
-    findManyBy(where: Record<string, any>): Promise<T[]>;
+    findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]>;
 
-    /** Matches like `findManyBy`. */
-    findOneBy(where: Record<string, any>): Promise<T | null>;
+    /**
+     * Matches like `findManyBy`. With the lock of a transaction it reads the
+     * row of the entity alone: a condition on a relation may be refused there
+     * with a `TypeError`.
+     */
+    findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null>;
 
     /** Build an entity without storing it. It gets no primary key: a write may generate a missing one. */
     create(data: Partial<T>): T;
