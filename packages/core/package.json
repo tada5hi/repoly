@@ -1,6 +1,6 @@
 {
     "name": "repoly",
-    "version": "0.0.0",
+    "version": "0.1.0",
     "type": "module",
     "description": "The repository contract of repoly: the IEntityRepository interface, result types, errors and the attribute value codec.",
     "author": {
