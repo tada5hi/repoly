@@ -82,14 +82,14 @@ describe('src/repository', () => {
 
             expect(repository.getAll()).toEqual([
                 {
-                    id: seeded.id, 
-                    name: 'a', 
-                    tags: ['x'], 
+                    id: seeded.id,
+                    name: 'a',
+                    tags: ['x'],
                 },
                 {
-                    id: saved.id, 
-                    name: 'b', 
-                    tags: ['x'], 
+                    id: saved.id,
+                    name: 'b',
+                    tags: ['x'],
                 },
             ]);
         });
@@ -215,9 +215,9 @@ describe('src/repository', () => {
             expect(await repository.findMany(defineQuery({ pagination: { limit: 1, offset: 1 } }))).toEqual({
                 data: [rows[1]],
                 meta: {
-                    total: 3, 
-                    limit: 1, 
-                    offset: 1, 
+                    total: 3,
+                    limit: 1,
+                    offset: 1,
                 },
             });
             expect((await repository.findMany(defineQuery({ pagination: { offset: 1 } }))).data)

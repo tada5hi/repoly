@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { Pagination, Query } from '@rapiq/core';
 import type { IEntityRepository } from '@repoly/core';
 import { EntityConflictError } from '@repoly/core';
 import {
@@ -78,6 +79,22 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 expect(merged).toEqual({ ...data, value: 'new' });
                 expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should skip undefined when it merges', async () => {
+                const data = buildData({ scopeId: 'a', value: 'old' });
+
+                const merged = repository.merge(repository.create(data), {
+                    name: undefined,
+                    scopeId: null,
+                    value: 'new',
+                });
+
+                expect(merged).toEqual({
+                    ...data,
+                    scopeId: null,
+                    value: 'new',
+                });
             });
         });
 
@@ -329,6 +346,43 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 expect(ids(await repository.findManyBy({ name: ['a', 'b', 'd'] }))).toEqual(ids([a, b]));
                 expect(await repository.findManyBy({ name: [] })).toEqual([]);
+            });
+        });
+
+        describe('findMany', () => {
+            it('should return every row with the total', async () => {
+                const a = await store({ name: 'a' });
+                const b = await store({ name: 'b' });
+
+                const { data, meta } = await repository.findMany(new Query());
+
+                expect(ids(data)).toEqual(ids([a, b]));
+                expect(meta.total).toEqual(2);
+            });
+
+            it('should apply the pagination and report it with the total', async () => {
+                const stored = ids([
+                    await store({ name: 'a' }),
+                    await store({ name: 'b' }),
+                    await store({ name: 'c' }),
+                ]);
+
+                const first = await repository.findMany(new Query({ pagination: new Pagination(2, 0) }));
+                const last = await repository.findMany(new Query({ pagination: new Pagination(2, 2) }));
+
+                expect(first.data).toHaveLength(2);
+                expect(first.meta).toEqual({
+                    total: 3,
+                    limit: 2,
+                    offset: 0,
+                });
+                expect(last.data).toHaveLength(1);
+                expect(last.meta).toEqual({
+                    total: 3,
+                    limit: 2,
+                    offset: 2,
+                });
+                expect(stored).toEqual(expect.arrayContaining(ids([...first.data, ...last.data])));
             });
         });
 

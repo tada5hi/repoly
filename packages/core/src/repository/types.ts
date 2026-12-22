@@ -73,7 +73,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** Build an entity without storing it. */
     create(data: Partial<T>): T;
 
-    /** Apply data to an entity without storing it. */
+    /** Apply data to an entity without storing it. A column that is `undefined` in `data` is left alone. */
     merge(entity: T, data: Partial<T>): T;
 
     /**

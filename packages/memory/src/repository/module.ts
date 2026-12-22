@@ -113,7 +113,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     merge(entity: T, data: Partial<T>): T {
-        return Object.assign(entity, data);
+        return Object.assign(entity, pickDefined(data));
     }
 
     /** An update keeps the stored value of a column that is absent or `undefined` in the entity. */
@@ -178,6 +178,9 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      *
      * With `join: false` a nested call undoes its own writes when it throws; a
      * joined one leaves that to the transaction it runs in.
+     *
+     * Never open transactions on two repositories in opposite order from
+     * concurrent flows: each waits in the queue of the other one forever.
      */
     async transaction<R>(
         fn: (repository: this) => Promise<R>,
