@@ -7,17 +7,22 @@
 
 import type { IQuery } from '@rapiq/core';
 import type { EntityManager, Repository } from 'typeorm';
+import type { TypeormAttributeRepositoryOptions } from '../../src';
 import { TypeormAttributeRepository } from '../../src';
 import { AccountAttributeEntity } from './account-attribute';
 import { ACCOUNT_ATTRIBUTE_STORE } from './account-repository';
 
 export class AccountAttributeRepository extends TypeormAttributeRepository<AccountAttributeEntity> {
-    constructor(repository: Repository<AccountAttributeEntity>) {
+    constructor(
+        repository: Repository<AccountAttributeEntity>,
+        options: Partial<TypeormAttributeRepositoryOptions> = {},
+    ) {
         super(repository, {
             alias: 'accountAttribute',
             target: AccountAttributeEntity,
             entity: 'account attribute',
             store: ACCOUNT_ATTRIBUTE_STORE,
+            ...options,
         });
     }
 

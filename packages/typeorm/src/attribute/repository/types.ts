@@ -8,7 +8,7 @@
 import type { TypeormEntityRepositoryOptions } from '../../repository/types';
 import type { AttributeStore } from '../store/types';
 
-export type TypeormAttributeRepositoryOptions = TypeormEntityRepositoryOptions & {
+export type TypeormAttributeRepositoryOptions = Omit<TypeormEntityRepositoryOptions, 'attributes'> & {
     /**
      * The attribute store the rows belong to, the one the repository of the
      * parent has as `attributes`: both writers of a row then agree on its

@@ -52,7 +52,8 @@ const decoded = new WeakSet<object>();
  * better-sqlite3 in none, the bound is racy there). `save` of a row with an
  * id updates it and refuses one that is not stored any more
  * (`EntityNotFoundError`); what such a row leaves out (its value, its
- * parent) stays as it is stored. A new row has to name its parent. `insert`
+ * parent) stays as it is stored. A new row has to name its parent, which has
+ * to be stored. `insert`
  * stores a row with an id of its own. The row a write answers is the stored
  * one, read back in the transaction.
  *
@@ -85,6 +86,21 @@ export abstract class TypeormAttributeRepository<
         const entities = await super.findManyBy({ ...where, kind: AttributeKind.CUSTOM });
 
         return entities.map((entity) => this.decode(entity));
+    }
+
+    /** An internal row is ignored like one that is not stored. */
+    override async remove(entity: T): Promise<void> {
+        const { id } = entity;
+
+        if (!id) {
+            return;
+        }
+
+        const [row] = await super.findManyBy({ id, kind: AttributeKind.CUSTOM });
+
+        if (row) {
+            await super.remove(entity);
+        }
     }
 
     protected override async saveRow(entity: T): Promise<T> {
@@ -147,7 +163,7 @@ export abstract class TypeormAttributeRepository<
                 this.repository :
                 transaction.withRepository(this.repository);
 
-            // the first read of the transaction
+            // the first read of the transaction, when this write opened it
             let parentId = givenParentId;
             let parent = await readAttributeParent(transaction, store, parentId);
             const current = isUpdate ? await this.findStoredRow(repository, entity.id, hasLocks) : undefined;
@@ -159,6 +175,10 @@ export abstract class TypeormAttributeRepository<
             if (current && !hasParent && current[foreignKey] !== parentId) {
                 parentId = current[foreignKey];
                 parent = await readAttributeParent(transaction, store, parentId);
+            }
+
+            if (!parent) {
+                throw new EntityValidationError(`The parent of the ${this.options.entity} (${foreignKey} ${parentId}) is not stored.`);
             }
 
             // a new row, and one the caller moves to another parent, adds a key
@@ -201,7 +221,7 @@ export abstract class TypeormAttributeRepository<
             const row = {
                 ...data,
                 ...columns,
-                ...(parent ? buildAttributeScope(store, parent) : {}),
+                ...buildAttributeScope(store, parent),
                 kind: AttributeKind.CUSTOM,
             } as T;
             const { id } = isInsert ? await insertEntity(repository, row) : await repository.save(row);
@@ -212,7 +232,7 @@ export abstract class TypeormAttributeRepository<
         };
 
         // the locks, the reads and the write share one transaction
-        const stored = hasLocks ? await runInTransaction(manager, run) : await run(manager);
+        const stored = await runInTransaction(manager, run);
 
         delete entity.valueHash;
         decoded.delete(entity);

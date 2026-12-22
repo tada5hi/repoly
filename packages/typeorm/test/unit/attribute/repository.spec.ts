@@ -16,8 +16,10 @@ import {
     beforeEach,
     describe,
     expect,
+    expectTypeOf,
     it,
 } from 'vitest';
+import type { TypeormAttributeRepositoryOptions } from '../../../src';
 import { hashAttributeValue } from '../../../src';
 import { readAttributeRows } from '../../attribute';
 import { AccountEntity } from '../../data/account';
@@ -131,6 +133,25 @@ describe('attribute/repository', () => {
             expect((await attributes.findMany(defineQuery())).data[0]?.valueHash).toBeUndefined();
         });
 
+        it('should never serve an internal row by name', async () => {
+            const named = new AccountAttributeRepository(
+                dataSource.getRepository(AccountAttributeEntity),
+                { nameColumn: 'name' },
+            );
+            const { id } = await add('level', 3);
+            const [internal] = await readAttributeRows(dataSource, accountId, 'internal');
+
+            expect(internal?.name).toBe('locale');
+
+            expect(await named.findOneByName('locale')).toBeNull();
+            expect(await named.findOneByIdOrName('locale')).toBeNull();
+            expect(await named.findOneByIdOrName(internal!.id)).toBeNull();
+            expect(await named.findOneByQuery('locale')).toBeNull();
+
+            expect(await named.findOneByName('level')).toMatchObject({ id, value: 3 });
+            expect(await named.findOneByIdOrName('level')).toMatchObject({ id, value: 3 });
+        });
+
         it('should answer no lookup by name', async () => {
             await add('level', 3);
 
@@ -212,6 +233,49 @@ describe('attribute/repository', () => {
             expect((error as Error).message).toBe('The account attribute already exists.');
         });
 
+        it.each(['save', 'insert'] as const)('should refuse a parent that is not stored (%s)', async (method) => {
+            const parentId = randomUUID();
+
+            const error = await attributes[method](attributes.create({
+                accountId: parentId,
+                name: 'level',
+                value: 3,
+            })).catch((e: unknown) => e);
+
+            expect(isEntityValidationError(error)).toBe(true);
+            expect((error as Error).message).toBe(`The parent of the account attribute (accountId ${parentId}) is not stored.`);
+            expect(await count(parentId)).toBe(0);
+        });
+
+        it('should refuse to move a row to a parent that is not stored', async () => {
+            const { id } = await add('level', 3);
+
+            await expect(attributes.save(attributes.create({ id, accountId: randomUUID() })))
+                .rejects.toSatisfy(isEntityValidationError);
+            expect(await count()).toBe(1);
+        });
+
+        it('should remove a custom row by its id alone', async () => {
+            const { id } = await add('level', 3);
+
+            await attributes.remove(attributes.create({ id }));
+
+            expect(await count()).toBe(0);
+        });
+
+        it('should remove no internal row, and ignore one that is not stored', async () => {
+            const [internal] = await readAttributeRows(dataSource, accountId, 'internal');
+            const entity = attributes.create({ id: internal!.id });
+
+            await attributes.remove(entity);
+            await attributes.remove(attributes.create({ id: randomUUID() }));
+            await attributes.remove(attributes.create({ id: 'foo' }));
+            await attributes.remove(attributes.create({ name: 'locale' }));
+
+            expect(entity.id).toBe(internal!.id);
+            expect((await readAttributeRows(dataSource, accountId, 'internal')).map((row) => row.id)).toEqual([internal!.id]);
+        });
+
         it('should serve a property and a custom row of the same name', async () => {
             const row = await add('locale', 'fr');
 
@@ -229,6 +293,11 @@ describe('attribute/repository', () => {
     });
 
     describe('store', () => {
+        it('should take the store of the parent alone', () => {
+            expectTypeOf<TypeormAttributeRepositoryOptions>().toHaveProperty('store');
+            expectTypeOf<TypeormAttributeRepositoryOptions>().not.toHaveProperty('attributes');
+        });
+
         const hashes = async () => Object.fromEntries(
             (await readAttributeRows(dataSource, accountId, 'custom')).map((row) => [row.name, row.valueHash]),
         );
