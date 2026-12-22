@@ -1,0 +1,62 @@
+<svg width="960" height="360" viewBox="0 0 960 360" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="cc-title cc-desc">
+    <title id="cc-title">What the contract promises, whatever implements it</title>
+    <desc id="cc-desc">A service depends on the interface IEntityRepository alone. Its reads answer null or an empty list for a missing row, save inserts or updates by primary key, insert never overwrites, checkUniqueness reports a taken key, and a transaction that throws discards its writes. The implementation is passed in from outside: on a database, in memory, or one of your own.</desc>
+    <style>
+        :root { --fg: #1B2A24; --muted: #566A61; --panel: #F4F8F6; --edge: #CFDDD6; --card: #FFFFFF; --rail: #84968D; --db: #15855D; --mem: #B85F0C; --con: #2A6FAB; --dz: #7447C4; }
+        @media (prefers-color-scheme: dark) {
+            :root { --fg: #EDF5F1; --muted: #94A79E; --panel: #131C18; --edge: #38483F; --card: #0C1310; --rail: #66786F; --db: #3FCB94; --mem: #F5A742; --con: #6BAEE6; --dz: #B79AF0; }
+        }
+        text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--fg); font-size: 13px; }
+        .code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+        .muted { fill: var(--muted); }
+        .title { font-size: 15px; font-weight: 600; }
+        .panel { fill: var(--panel); stroke: var(--edge); }
+        .card { fill: var(--card); stroke-width: 1.5; }
+        .rail { stroke: var(--rail); stroke-width: 2; }
+        .chip { fill: var(--card); stroke: var(--edge); }
+        .db { stroke: var(--db); } .mem { stroke: var(--mem); } .con { stroke: var(--con); } .dz { stroke: var(--dz); }
+        .tdb { fill: var(--db); } .tmem { fill: var(--mem); } .tcon { fill: var(--con); } .tdz { fill: var(--dz); }
+    </style>
+    <defs>
+        <marker id="cc-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#84968D"/></marker>
+    </defs>
+
+    <rect class="card" x="16" y="100" width="188" height="104" rx="12" stroke="#84968D"/>
+    <text class="muted" x="34" y="126">your service</text>
+    <text class="title" x="34" y="152">ArticleService</text>
+    <text class="code muted" x="34" y="180">articles.save(...)</text>
+    <path class="rail" d="M204 152 H262" marker-end="url(#cc-head)"/>
+
+    <rect class="card con" x="266" y="24" width="420" height="256" rx="12"/>
+    <text class="tcon" x="286" y="52">@repoly/core</text>
+    <text class="title" x="286" y="78">IEntityRepository</text>
+    <path class="con" d="M286 94 H666" stroke-opacity="0.4"/>
+    <text class="code" x="286" y="124">findOneBy, findManyBy</text>
+    <text class="muted" x="462" y="124">null or [] for a missing row</text>
+    <text class="code" x="286" y="156">save</text>
+    <text class="muted" x="462" y="156">inserts or updates by primary key</text>
+    <text class="code" x="286" y="188">insert</text>
+    <text class="muted" x="462" y="188">never overwrites a row</text>
+    <text class="code" x="286" y="220">checkUniqueness</text>
+    <text class="muted" x="462" y="220">reports a taken unique key</text>
+    <text class="code" x="286" y="252">transaction</text>
+    <text class="muted" x="462" y="252">a throw discards its writes</text>
+
+    <path class="rail" d="M686 152 H706 V60 H736" marker-end="url(#cc-head)"/>
+    <rect class="card con" x="740" y="24" width="204" height="72" rx="12"/>
+    <text class="title" x="760" y="55">on a database</text>
+    <text class="muted" x="760" y="77">any ORM or driver</text>
+
+    <path class="rail" d="M686 152 H736" marker-end="url(#cc-head)"/>
+    <rect class="card con" x="740" y="116" width="204" height="72" rx="12"/>
+    <text class="title" x="760" y="147">in memory</text>
+    <text class="muted" x="760" y="169">rows kept in the process</text>
+
+    <path class="rail" d="M686 152 H706 V244 H736" marker-end="url(#cc-head)"/>
+    <rect class="card con" x="740" y="208" width="204" height="72" rx="12" stroke-dasharray="7 6"/>
+    <text class="title" x="760" y="239">your own</text>
+    <text class="muted" x="760" y="261">whatever keeps the contract</text>
+
+    <rect class="panel" x="16" y="304" width="928" height="40" rx="14"/>
+    <text class="muted" x="36" y="329">The service imports the contract alone. The implementation is passed in from outside.</text>
+</svg>

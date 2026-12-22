@@ -10,9 +10,9 @@
 **The repository contract of repoly: the interface, its result types, errors and the attribute value codec.**
 
 Write services against `IEntityRepository` and choose the implementation outside of them:<br>
-[@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) on a database, [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) in the process.
+on a database, in memory, or one of your own.
 
-[Why](#why-repolycore) · [Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
+[Why](#why-repolycore) · [Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Implementations](#implementations) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
 
 </div>
 
@@ -29,9 +29,9 @@ A service that imports its ORM inherits what that ORM decides: what a missing ro
 | **Duplicates** | The error of the driver reaches the service | `EntityConflictError` with a stable `code` |
 | **Conditions** | A dropped `undefined` widens the read unnoticed | Every condition is applied or refused with a `TypeError` |
 | **Read, check, write** | A transaction handle passed through each method | `transaction(fn, { lock: 'write' })` hands `fn` a repository of the same class |
-| **Running without a database** | A mock or a second implementation for each interface | [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory), checked by the same contract suite as the database implementation |
+| **Running without a database** | A mock or a second implementation for each interface | An in-memory [implementation](#implementations), checked by the same contract suite as the ones on a database |
 
-<img src="https://raw.githubusercontent.com/tada5hi/repoly/7d7a1cf44c163b606a244d51ce6ef6df10848e97/.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. One contract suite runs against both." width="100%" />
+<img src="./assets/contract.svg" alt="A service depends on the interface IEntityRepository alone. Its reads answer null or an empty list for a missing row, save inserts or updates by primary key, insert never overwrites, checkUniqueness reports a taken key, and a transaction that throws discards its writes. The implementation is passed in from outside: on a database, in memory, or one of your own." width="100%" />
 
 ## Installation
 
@@ -195,7 +195,22 @@ await articles.transaction(async (outer) => {
 
 Never run nested transactions of one transaction in parallel: they nest, they do not interleave.
 
-How far an implementation keeps these guarantees depends on its database: see [transactions in @repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm#transactions) and [in @repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory#transactions).
+How far an implementation keeps these guarantees depends on its store: read the transactions section of the [implementation](#implementations) you use.
+
+## Implementations
+
+| Package | Store |
+|---|---|
+| [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) | A database, through TypeORM |
+| [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) | The process |
+
+For one of your own, implement `IEntityRepository` and pass what a caller hands you through the helpers of this package:
+
+- `defineEntityFilters(where)` checks the `where` of `findOneBy` and `findManyBy`, and answers the filters.
+- `defineEntityQuery(query)` does the same for the input of `findMany`.
+- `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
+
+Throw `EntityConflictError` for a taken key and `EntityValidationError` for a missing relation. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
 
 ## Errors
 
@@ -232,7 +247,7 @@ function toStatusCode(error: unknown): number {
 
 ## Attribute value codec
 
-A key-value table holds values of any type in one text column. The codec turns a value into its canonical text and a type, and back. The attribute store of `@repoly/typeorm` calls it for you; use it directly when you read or write such rows yourself.
+A key-value table holds values of any type in one text column. The codec turns a value into its canonical text and a type, and back. An implementation with an attribute store calls it for you; use it directly when you read or write such rows yourself.
 
 ```typescript
 import { decodeAttributeRow, decodeAttributeValue, encodeAttributeValue } from '@repoly/core';
