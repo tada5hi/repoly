@@ -109,7 +109,7 @@ The methods and their semantics (`save` versus `insert`, `null` for a missing ro
 | `alias` | `string` | required | The query builder alias of the entity. |
 | `target` | `EntityTarget` | required | The entity class, for the join column and uniqueness checks. |
 | `entity` | `string` | required | The word for the entity in the message of a conflict: `The article already exists.` |
-| `nameColumn` | `string \| false` | `'name'` | The column a lookup by name matches. `false`: the entity has no name, `findOneByName` answers `null`. |
+| `nameColumn` | `string \| false` | `'name'` | The column a lookup by name matches. `false`: the entity has no name, `findOneByName` answers `null`. That is also the default for an entity without a `name` column; a column you name yourself has to exist. |
 | `scopeColumns` | `string[]` | `[]` | The columns the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, so a typo can not widen a lookup. |
 | `requiredColumns` | `string[]` | `[]` | Columns `findMany` and `findOneWithQuery` always select and leave on the row, whatever the query projects. |
 | `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. |
@@ -127,16 +127,21 @@ Protected methods to override or call in a subclass:
 
 | Method | Kind | Purpose |
 |---|---|---|
-| `applyScope(qb)` | override | Narrow `findMany` and `findOneWithQuery` to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total`. |
+| `applyScope(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total`. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
 | `beforeRemove(entity)` | override | Runs before a row is removed, e.g. to remove the rows that depend on it. |
+| `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
 | `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
-| `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. |
+| `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `applyScope`. |
+| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredColumns` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
+| `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `applyScope`, applies the query, and extends the row. |
+| `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
+| `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
 
 ```typescript
 import type { IQuery } from '@rapiq/core';
@@ -168,12 +173,12 @@ class PublicArticleRepository extends ArticleRepository {
 ```
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
-- **`applyScope` narrows query reads only.** `findOneById`, `findOneByName`, `findOneBy` and `findManyBy` ignore it.
-- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver.
+- **`applyScope` is no tenancy guard by itself.** It narrows the reads that run a query builder: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
+- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`.
 
 ## Checks before a write
 
-`checkUniqueness` reads the unique keys from the entity metadata. `validateJoinColumns(data)` looks up the entity behind each join column of `data`, sets it on `data` under the name of the relation, and throws the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension) when it is missing.
+`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateJoinColumns(data)` looks up the entity behind each join column of `data`, sets it on `data` under the name of the relation, and throws the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension) when it is missing.
 
 **Call both before you open a transaction.** On postgres and mysql they read on a second connection of the pool, also inside a transaction:
 
@@ -199,11 +204,26 @@ await articles.transaction(async (repository) => {
 
 Use the repository the callback receives. The outer one reads and writes outside of the transaction.
 
+A `transaction` call on that repository joins the open transaction by default, and takes its `lock` unless you name another one. `join: false` nests a savepoint instead, see [Failures](#failures).
+
+For a write of several statements that needs no repository, `runInTransaction` gives you the same joining, savepoints and failure check on an entity manager:
+
+```typescript
+import { runInTransaction } from '@repoly/typeorm';
+
+await runInTransaction(dataSource.manager, async (manager) => {
+    await manager.update(Article, { tenantId: 'a' }, { views: 0 });
+    await manager.delete(Article, { tenantId: 'b' });
+});
+```
+
+A third argument of `false` nests a savepoint in an open transaction instead of joining it.
+
 ### Locks
 
 | `lock` | postgres, cockroachdb | Other databases with row locks |
 |---|---|---|
-| `'none'` (default) | no lock | no lock |
+| `'none'` (default outside of a transaction) | no lock | no lock |
 | `'update'` | `FOR UPDATE` | write lock |
 | `'no-key-update'` | `FOR NO KEY UPDATE`: writers wait for each other, the insert of a row referencing the locked one does not | write lock, as `'update'` |
 
@@ -271,7 +291,7 @@ class ArchiveRepository extends TypeormEntityRepository<Article> {
 }
 ```
 
-A constructor with more than one required parameter and no override is refused with an error. An optional parameter is not noticed: it is `undefined` inside the transaction.
+A constructor with more than one parameter and no override is refused with an error, also when the others are optional (`lock?`). Only a parameter with a default value and a rest parameter are not noticed: inside the transaction the first has its default and the second is empty.
 
 ## Attribute store
 
@@ -469,10 +489,10 @@ await accountAttributes.save(accountAttributes.create({
 }));
 ```
 
-- Values are decoded on a read and encoded on a write. Internal rows are not served.
-- A new row has to name its parent (`EntityValidationError` otherwise). The scope columns come from the parent, whatever the row carries.
+- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save` and `remove` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it.
+- A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope columns come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.
-- A lookup by name answers `null` unless you set `nameColumn`: a name is unique per parent only.
+- A lookup by name answers `null` unless you set `nameColumn`: a name is unique per parent only, so it answers any one of the custom rows of that name.
 - A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to call `super`.
 
 ## Databases
@@ -510,8 +530,10 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
-| `translateWhereConditions` | function | A condition of the contract as a TypeORM one: `null` is IS NULL, an array is IN. |
-| `hasUnmatchableId` | function | Whether a condition names only ids no row can have. |
+| `resolveWhereConditions` | function | A condition of the contract as a TypeORM one, for a read of your own: `null` is IS NULL, an array is IN, `undefined` throws. It drops the ids no row can have, and answers `undefined` when none is left. |
+| `translateWhereConditions`, `hasUnmatchableId` | functions | Its two parts. |
+| `insertEntity`, `saveEntity` | functions | The writes behind `insert` and `save`, for a write of your own: `Repository.insert` that sets null for a missing nullable column, and `Repository.save` that does not. Call them through `persist`. |
+| `runInTransaction` | function | Run several statements in a transaction, see [Transactions](#transactions). |
 | `resolveLockMode` | function | The TypeORM lock of a lock mode on a database type. |
 
 ### Attribute store functions

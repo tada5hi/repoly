@@ -70,8 +70,8 @@ class ArticleService {
 | `findOneById(id)` | The entity, or `null`. |
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
 | `findOneByIdOrName(idOrName, { scope }?)` | By id first, then by name. `scope` narrows the lookup by name only. |
-| `findOneBy(where)`, `findManyBy(where)` | By column values: `null` matches IS NULL, an array matches any of its values. |
-| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `merge` skips a column that is `undefined` in `data`. |
+| `findOneBy(where)`, `findManyBy(where)` | By column values: `null` matches IS NULL, an array matches any of its values, `undefined` throws a `TypeError`. |
+| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no id, the write does. `merge` skips a column that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by id. |
 | `insert(entity)` | Insert, never overwrite. |
 | `remove(entity)` | Delete the row. |
@@ -94,9 +94,12 @@ await articles.findOneByName('intro', { scope: { tenantId: 'a' } });
 await articles.findOneByName('intro', { scope: { tenantId: null } });
 ```
 
+A scope value of `undefined` (an owner that could not be resolved) matches nothing. A column the repository is not configured to scope by throws a `TypeError`.
+
 ### Writes
 
 - **`save` merges onto the stored row.** An update leaves a column alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
+- **`save` hands back the entity you passed**, plus what the database generated. A nullable column it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without an id carries every column, as after `insert`.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the id or a unique key is already stored. Use it for new entities, above all for ones with an id of their own.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its id.
 
@@ -112,7 +115,7 @@ When `fn` throws, its writes are discarded and `transaction` rejects with the sa
 
 | Option | Default | Description |
 |---|---|---|
-| `lock` | `'none'` | The lock single-row reads (`findOneBy`, `findOneById`) take inside the callback: `'none'`, `'update'` or `'no-key-update'`. |
+| `lock` | `'none'`, in a nested call the lock of the outer one | The lock single-row reads (`findOneBy`, `findOneById`) take inside the callback: `'none'`, `'update'` or `'no-key-update'`. |
 | `join` | `true` | Run in the transaction already open on this repository. `false` nests another one, which can fail alone. |
 
 A joined callback shares the outer transaction: when it throws and the outer callback catches the error, its writes stay.

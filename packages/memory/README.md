@@ -103,9 +103,11 @@ members.onValidateJoinColumns((data) => {
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `defaults` | `Partial<T>` | none | Column values a seeded row carries unless the seed names them. Set a nullable column to `null` here, as a row loaded from a database carries it. Applies to `seed` only, not to `create`. |
+| `defaults` | `Partial<T>` | none | Column values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable column to `null` here, as a row of a database carries it. `create` does not apply them. |
 | `uniqueKeys` | `(keyof T)[][]` | none | The columns of each unique key. Without it only the id is unique. |
 | `nameColumn` | `keyof T` | `'name'` | The column a lookup by name matches. |
+| `scopeColumns` | `(keyof T)[]` | `[]` | The columns the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be an id. A read by any other string finds nothing, and `remove` does nothing. **Set it when your rows have ids like `'1'`.** |
 | `entity` | `string` | `'entity'` | The word for the entity in the message of a conflict. |
 
 An unset (`null` or `undefined`) column of a unique key is read in two ways, as with `@repoly/typeorm`:
@@ -124,10 +126,8 @@ An unset (`null` or `undefined`) column of a unique key is read in two ways, as 
 ## Limits
 
 - **`findMany` applies the pagination only.** Filters, sorts, fields and relations of the query are ignored: rows come back whole, in insertion order, and `total` counts every row. Test query behaviour on a database.
-- **`create` assigns an id**, a random UUID, when the data has none. TypeORM assigns a generated id on the write.
-- **`findOneByIdOrName` looks an id up only when it is a UUID**; any other value is a name. `findOneById` takes any string.
-- **The columns of a `scope` are not checked.** `@repoly/typeorm` throws for one that is not listed in `scopeColumns` and answers `null` for an `undefined` value; here a misspelled column finds nothing, and `undefined` matches a row without the column.
-- **There is no attribute store.** Properties and an `attributes` map are plain keys of the row: a save replaces the whole map instead of merging its keys, and `null` is stored instead of deleting an attribute.
+- **It knows the columns you name only.** A column that is neither in the row nor in `defaults` is absent, where a database answers `null`. A generated id is always a random UUID, assigned by the write and not by `create`.
+- **There is no attribute store.** Properties and an `attributes` map are plain keys of the row: a save replaces the whole map and keeps a `null` value, where `@repoly/typeorm` merges the keys and deletes an attribute that is `null`.
 
 ## API
 
