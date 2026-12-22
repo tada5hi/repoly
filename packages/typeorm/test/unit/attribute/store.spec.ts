@@ -126,8 +126,8 @@ describe('attribute/store', () => {
             expect(keys.sort()).toEqual(['bar', 'foo']);
         });
 
-        it('should pick the custom attributes under the relation of the store', () => {
-            const store: AttributeStore = { ...STORE, relation: 'custom' };
+        it('should pick the custom attributes under the attributes property of the store', () => {
+            const store: AttributeStore = { ...STORE, attributesProperty: 'custom' };
             const keys = pickAttributeStoreKeys(dataSource.manager, store, { attributes: { a: 1 }, custom: { a: 1 } });
 
             expect(keys).toEqual(['custom']);
@@ -177,7 +177,7 @@ describe('attribute/store', () => {
                 { keys: ['locale', 'theme', 'secret'], filterColumn: 'valueHash' },
                 { prefix: 'attributes', filterColumn: 'valueHash' },
             ]);
-            expect(buildAttributeKeySources({ ...STORE, relation: 'custom' })[1]).toMatchObject({ prefix: 'custom' });
+            expect(buildAttributeKeySources({ ...STORE, attributesProperty: 'custom' })[1]).toMatchObject({ prefix: 'custom' });
             expect(buildAttributeKeySources({
                 ...STORE, 
                 properties: undefined, 
@@ -474,8 +474,8 @@ describe('attribute/store', () => {
             ]);
         });
 
-        it('should load the custom attributes under the relation of the store', async () => {
-            const store: AttributeStore = { ...STORE, relation: 'custom' };
+        it('should load the custom attributes under the attributes property of the store', async () => {
+            const store: AttributeStore = { ...STORE, attributesProperty: 'custom' };
             const { id } = await create({ custom: { a: 1 }, attributes: { ignored: 1 } }, store);
 
             const entity = await hydrate(id, store);

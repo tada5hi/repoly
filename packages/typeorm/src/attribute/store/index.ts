@@ -7,7 +7,7 @@
 
 export {
     carryAttributeStoreKeys,
-    getAttributesRelation,
+    getAttributesProperty,
     pickAttributeStoreKeys,
 } from './helpers';
 export * from './types';

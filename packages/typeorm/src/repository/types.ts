@@ -20,13 +20,15 @@ export type TypeormEntityRepositoryOptions = {
     /**
      * The property a lookup by name matches. `false`: the entity has no name,
      * `findOneByName` answers null and `findOneByIdOrName` is a lookup by the
-     * primary key.
+     * primary key. It is a column of the entity, not a name of the attribute
+     * store.
      * default: 'name', or `false` when the entity has no such column
      */
     nameProperty?: string | false,
     /**
      * The properties the `scope` of a lookup by name may hold. Any other one
-     * throws, so a typo can not widen a lookup. default: []
+     * throws, so a typo can not widen a lookup. They are columns of the
+     * entity, not names of the attribute store. default: []
      */
     scopeProperties?: string[],
     /**

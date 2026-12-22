@@ -20,7 +20,7 @@ export type AttributeStore = {
     /** The entity of the rows (see `AttributeEntity`). */
     target: EntityTarget<any>,
     /**
-     * The column of a row that names its parent. The row entity declares a
+     * The property of a row that names its parent. The row entity declares a
      * many-to-one relation to the parent over it. The parent has a single
      * primary property, of any name.
      */
@@ -34,9 +34,9 @@ export type AttributeStore = {
     /** Whether the custom rows are served as a map of the parent. default: false */
     attributes?: boolean,
     /**
-     * The key of that map on the parent. default: `'attributes'`
+     * The property of the parent that holds this map. default: `'attributes'`
      */
-    relation?: string,
+    attributesProperty?: string,
     /**
      * Names stored without a `valueHash`: a secret is never filtered on, and
      * its hash would answer a guess offline. default: none

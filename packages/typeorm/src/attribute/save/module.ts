@@ -20,7 +20,7 @@ import { hydrateAttributeStore } from '../read/module';
 import {
     getAttributeParentColumn,
     getAttributeScopeProperties,
-    getAttributesRelation,
+    getAttributesProperty,
     splitAttributeStoreInput,
 } from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
@@ -127,7 +127,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         insert = false,
     } = options;
     const input: Record<string, unknown> = { ...entity };
-    const relation = getAttributesRelation(store);
+    const attributesProperty = getAttributesProperty(store);
     // an entity without an id, and one that is inserted, has no stored row to lock, count or compare
     const primaryColumn = getAttributeParentColumn(manager, store);
     const isStored = !insert && hasPrimaryKey(repository.metadata, entity);
@@ -140,14 +140,14 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     splitAttributeStoreInput(manager, store, input);
 
     if (!isStored && store.attributes) {
-        assertNewAttributeCapacity(store, input[relation]);
+        assertNewAttributeCapacity(store, input[attributesProperty]);
     }
 
     const run = async (transaction: EntityManager) => {
         const target = transaction === manager ? repository : transaction.withRepository(repository);
 
         if (isStored && store.attributes) {
-            await preflightCustomAttributes(transaction, store, primaryColumn.getEntityValue(entity), input[relation]);
+            await preflightCustomAttributes(transaction, store, primaryColumn.getEntityValue(entity), input[attributesProperty]);
         }
 
         // a write of the store alone changes no column, and typeorm would issue no UPDATE
@@ -207,7 +207,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         throw e;
     }
 
-    await hydrateAttributeStore(manager, store, [saved], { attributes: typeof input[relation] !== 'undefined' });
+    await hydrateAttributeStore(manager, store, [saved], { attributes: typeof input[attributesProperty] !== 'undefined' });
 
     return saved;
 }

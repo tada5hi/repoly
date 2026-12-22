@@ -6,11 +6,11 @@
  */
 
 /**
- * The key an entity's custom attributes are served under, unless its store
+ * The property an entity's custom attributes are served as, unless its store
  * names another one (`fields=+attributes`, `filter[attributes.<key>]`, the
  * `attributes` map of a write).
  */
-export const ATTRIBUTES_RELATION = 'attributes';
+export const ATTRIBUTES_PROPERTY = 'attributes';
 
 /** The length of the `name` column of an attribute row. */
 export const ATTRIBUTE_NAME_LENGTH_MAX = 255;

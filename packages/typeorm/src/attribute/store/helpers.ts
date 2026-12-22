@@ -8,7 +8,7 @@
 import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from '@repoly/core';
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
-import { ATTRIBUTES_RELATION, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
+import { ATTRIBUTES_PROPERTY, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
 import type {
     AttributeParentId,
     AttributeStore,
@@ -16,9 +16,9 @@ import type {
     AttributeStoreParent,
 } from './types';
 
-/** The key of the parent its custom attributes are served under. */
-export function getAttributesRelation(store: Pick<AttributeStore, 'relation'>): string {
-    return store.relation ?? ATTRIBUTES_RELATION;
+/** The property of the parent its custom attributes are served as. */
+export function getAttributesProperty(store: Pick<AttributeStore, 'attributesProperty'>): string {
+    return store.attributesProperty ?? ATTRIBUTES_PROPERTY;
 }
 
 export function getAttributeCustomKeysMax(store: Pick<AttributeStore, 'customKeysMax'>): number {
@@ -114,7 +114,7 @@ export function isAttributeNameReserved(name: string): boolean {
 /** Whether a key of the parent is one of the properties of the store. */
 export function isAttributePropertyKey(store: AttributeStore, parent: EntityMetadata, name: string): boolean {
     if (store.properties === 'all') {
-        return name !== getAttributesRelation(store) &&
+        return name !== getAttributesProperty(store) &&
             !parent.findColumnWithPropertyName(name) &&
             !parent.findRelationWithPropertyPath(name) &&
             !parent.findEmbeddedWithPropertyPath(name);
@@ -133,9 +133,9 @@ export function pickAttributeStoreKeys(
     input: Record<string, any>,
 ): string[] {
     const parent = getAttributeParentMetadata(manager, store);
-    const relation = getAttributesRelation(store);
+    const attributesProperty = getAttributesProperty(store);
 
-    return Object.keys(input).filter((name) => (name === relation ?
+    return Object.keys(input).filter((name) => (name === attributesProperty ?
         !!store.attributes :
         isAttributePropertyKey(store, parent, name)));
 }
@@ -196,12 +196,12 @@ export function splitAttributeStoreInput(
         assertAttributeNames(Object.keys(output.properties));
     }
 
-    const relation = getAttributesRelation(store);
-    const attributes = store.attributes ? input[relation] : undefined;
+    const attributesProperty = getAttributesProperty(store);
+    const attributes = store.attributes ? input[attributesProperty] : undefined;
 
     if (typeof attributes !== 'undefined') {
         if (!isObject(attributes)) {
-            throw new EntityValidationError(`The ${relation} have to be an object of names and values.`);
+            throw new EntityValidationError(`The ${attributesProperty} have to be an object of names and values.`);
         }
 
         assertAttributeNames(Object.keys(attributes));

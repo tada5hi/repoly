@@ -12,7 +12,7 @@ import type { AttributeStoreRow } from '../entity/types';
 import {
     getAttributeParentColumn,
     getAttributeParentMetadata,
-    getAttributesRelation,
+    getAttributesProperty,
     isAttributeNameReserved,
     isAttributePropertyKey,
 } from '../store/helpers';
@@ -93,7 +93,7 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
         }
 
         if (attributes) {
-            record[getAttributesRelation(store)] = map;
+            record[getAttributesProperty(store)] = map;
         }
     }
 }

@@ -161,6 +161,8 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 | `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
 | `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. |
 
+`nameProperty` and `scopeProperties` name columns of the entity, not names of its [attribute store](#attribute-store).
+
 **Put the primary properties into `requiredProperties`.** Without a required property, a projection that names only fields of a relation loses the row. Add the properties your permission checks read. A field condition of the query still hides its value.
 
 A `scope` value of `undefined` (an owner that could not be resolved) answers `null` instead of an open lookup.
@@ -441,10 +443,10 @@ class AccountRepository extends TypeormEntityRepository<Account> {
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `target` | `EntityTarget` | required | The entity of the rows. |
-| `foreignKey` | `string` | required | The column of a row that names its parent. |
+| `foreignKey` | `string` | required | The property of a row that names its parent. |
 | `properties` | `string[] \| 'all'` | none | The names served as properties. `'all'`: every internal row, and every key of a write that is no column, relation or embedded object of the parent. |
 | `attributes` | `boolean` | `false` | Whether the custom rows are served as a map. |
-| `relation` | `string` | `'attributes'` | The key of that map on the parent. |
+| `attributesProperty` | `string` | `'attributes'` | The property of the parent that holds this map. |
 | `unhashed` | `string[]` | none | Names stored without a hash. List every secret: filters compare an unsalted hash, which would let an attacker with the table guess the value offline. |
 | `scopeProperties` | `string[] \| Record<string, string>` | none | Properties copied from the parent onto the rows, by name or as a map of parent property to row property. |
 | `customKeysMax` | `number` | `100` | A parent holds at most this many custom rows. |
@@ -598,7 +600,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `writeAttributeStore`, `isAttributeStoreChanged` | Write the attribute rows alone, or tell whether that would change one. The parent is an object holding its primary property and the scope properties. Runs on the manager as it is: call it in a transaction, after `lockAttributeParent` for custom attributes. |
 | `lockAttributeParent`, `assertAttributeCapacity` | Lock the parent, then check the bound of custom attributes under that lock. The lock has to be the first read of the transaction. |
 | `hydrateAttributeStore` | Load the store onto entities. |
-| `carryAttributeStoreKeys`, `pickAttributeStoreKeys`, `getAttributesRelation` | The keys of an object the store owns. |
+| `carryAttributeStoreKeys`, `pickAttributeStoreKeys`, `getAttributesProperty` | The keys of an object the store owns. |
 | `defineAttributeKeyResolvers`, `buildAttributeKeyResolvers`, `buildAttributeKeySources`, `encodeAttributeFilterOperand` | The key resolvers of a query, and their parts. |
 | `encodeAttributeColumns`, `hashAttributeValue` | The value columns of a row, for a write of your own. |
 
@@ -609,7 +611,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `AttributeEntity`, `TypeormAttributeRepository` | abstract classes |
 | `AttributeStore`, `AttributeStoreParent`, `AttributeParentId`, `AttributeStoreInput`, `AttributeStoreWriteOptions`, `AttributeStoreSaveOptions`, `AttributeKeyResolverInput`, `TypeormAttributeRepositoryOptions` | types |
 | `AttributeRow` (decoded), `AttributeStoreRow` (stored), `AttributeColumns` | types |
-| `ATTRIBUTES_RELATION`, `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants |
+| `ATTRIBUTES_PROPERTY`, `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants |
 
 ## License
 
