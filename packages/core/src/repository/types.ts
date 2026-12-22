@@ -113,6 +113,12 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * it. When `fn` throws, its writes are discarded and the same error is
      * rethrown. A callback that joined an open transaction leaves discarding
      * to that one, see `EntityRepositoryTransactionOptions.join`.
+     *
+     * After a write failed, the transaction may be unusable, also when `fn`
+     * catches the error (it is on postgres). A failure `fn` wants to survive,
+     * e.g. a conflict, belongs in a nested transaction with `join: false`.
+     * Nested ones of one transaction must not run in parallel: they nest, they
+     * do not interleave.
      */
     transaction<R>(
         fn: (repository: this) => Promise<R>,
