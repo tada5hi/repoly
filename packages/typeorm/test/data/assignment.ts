@@ -5,11 +5,17 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { Column, Entity, PrimaryColumn } from 'typeorm';
+import {
+    Column,
+    Entity,
+    PrimaryColumn,
+    Unique,
+} from 'typeorm';
 import type { ContractAssignmentEntity } from '../../../core/test/contract';
 
 /** An entity of the shared contract suite with a composite primary key. */
 @Entity({ name: 'assignment' })
+@Unique(['value'])
 export class AssignmentEntity implements ContractAssignmentEntity {
     @PrimaryColumn({ type: 'varchar', length: 128 })
     accountId!: string;

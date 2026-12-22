@@ -203,6 +203,18 @@ describe('src/repository', () => {
         });
     });
 
+    describe('primaryColumns', () => {
+        it('should refuse a lookup by id without a primary column', async () => {
+            const repository = build({ primaryColumns: [], entity: 'row' });
+            const row = repository.seed({ name: 'a' });
+
+            await expect(repository.findOneById('a')).rejects.toThrow(TypeError);
+            await expect(repository.findOneById('a'))
+                .rejects.toThrow('A lookup by id requires a single primary column, the row has 0.');
+            expect(await repository.findOneByIdOrName('a')).toEqual(row);
+        });
+    });
+
     describe('options', () => {
         it('should look up the configured name column', async () => {
             const repository = new MemoryEntityRepository<{ id: string, slug: string }>({ nameColumn: 'slug' });

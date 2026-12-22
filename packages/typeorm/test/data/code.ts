@@ -5,11 +5,17 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import {
+    Column,
+    Entity,
+    PrimaryGeneratedColumn,
+    Unique,
+} from 'typeorm';
 import type { ContractCodeEntity } from '../../../core/test/contract';
 
 /** An entity of the shared contract suite whose primary column is not named `id`. */
 @Entity({ name: 'code' })
+@Unique(['name'])
 export class CodeEntity implements ContractCodeEntity {
     @PrimaryGeneratedColumn('uuid')
     code!: string;

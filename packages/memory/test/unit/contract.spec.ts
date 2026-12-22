@@ -28,10 +28,12 @@ defineEntityRepositoryPrimaryKeyContractSuite({
     setup: async () => ({
         codes: new MemoryEntityRepository<ContractCodeEntity>({
             primaryColumns: ['code'],
+            uniqueKeys: [['name']],
             defaults: { value: null },
         }),
         assignments: new MemoryEntityRepository<ContractAssignmentEntity>({
             primaryColumns: ['accountId', 'roleId'],
+            uniqueKeys: [['value']],
             defaults: { value: null },
             entity: 'assignment',
         }),

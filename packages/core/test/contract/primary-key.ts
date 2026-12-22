@@ -67,18 +67,18 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 const other = await store({ name: 'other' });
 
                 await codes.save(codes.create({
-                    code, 
-                    name: 'foo', 
-                    value: 'old', 
+                    code,
+                    name: 'foo',
+                    value: 'old',
                 }));
 
                 const saved = await codes.save(codes.create({ code, value: 'new' }));
 
                 expect(saved).toEqual({ code, value: 'new' });
                 expect(await codes.findOneById(code)).toEqual({
-                    code, 
-                    name: 'foo', 
-                    value: 'new', 
+                    code,
+                    name: 'foo',
+                    value: 'new',
                 });
                 expect(await codes.findOneById(other.code)).toEqual(other);
                 expect(await codes.findManyBy({})).toHaveLength(2);
@@ -90,9 +90,9 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
 
                     expect(isUUID(entity.code)).toBe(true);
                     expect(entity).toEqual({
-                        code: entity.code, 
-                        name: method, 
-                        value: null, 
+                        code: entity.code,
+                        name: method,
+                        value: null,
                     });
                     expect(await codes.findOneById(entity.code)).toEqual(entity);
                 }
@@ -104,6 +104,28 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 await expect(codes.insert(codes.create({ code: data.code, name: 'bar' })))
                     .rejects.toBeInstanceOf(EntityConflictError);
                 expect(await codes.findManyBy({})).toEqual([data]);
+            });
+
+            it('should leave its own row out of a check of the unique keys', async () => {
+                const data = await store({ name: 'a' });
+
+                await store({ name: 'b' });
+
+                const existing = await codes.findOneById(data.code);
+
+                await expect(codes.checkUniqueness({ name: 'a' }, existing!)).resolves.toBeUndefined();
+                await expect(codes.checkUniqueness({ name: 'b' }, existing!))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+
+                await codes.save(codes.create({
+                    code: data.code,
+                    name: 'a',
+                    value: 'new',
+                }));
+                await expect(codes.save(codes.create({ code: data.code, name: 'b' })))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await codes.findOneById(data.code)).toEqual({ ...data, value: 'new' });
             });
 
             it('should remove by it and keep it on the entity passed', async () => {
@@ -166,9 +188,9 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 value: string | null = null,
             ): Promise<ContractAssignmentEntity> => {
                 const entity = {
-                    accountId, 
-                    roleId, 
-                    value, 
+                    accountId,
+                    roleId,
+                    value,
                 };
 
                 await assignments.insert(assignments.create(entity));
@@ -189,21 +211,21 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 const sameRole = await store('b', 'x');
 
                 await assignments.save(assignments.create({
-                    accountId: 'a', 
-                    roleId: 'x', 
-                    value: 'old', 
+                    accountId: 'a',
+                    roleId: 'x',
+                    value: 'old',
                 }));
 
                 const saved = await assignments.save(assignments.create({
-                    accountId: 'a', 
-                    roleId: 'x', 
-                    value: 'new', 
+                    accountId: 'a',
+                    roleId: 'x',
+                    value: 'new',
                 }));
 
                 expect(saved).toEqual({
-                    accountId: 'a', 
-                    roleId: 'x', 
-                    value: 'new', 
+                    accountId: 'a',
+                    roleId: 'x',
+                    value: 'new',
                 });
                 expect(await assignments.findOneBy({ accountId: 'a', roleId: 'x' })).toEqual(saved);
                 expect(await assignments.findOneBy({ accountId: 'a', roleId: 'y' })).toEqual(sameAccount);
@@ -224,12 +246,31 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 const data = await store('a', 'x', 'old');
 
                 await expect(assignments.insert(assignments.create({
-                    accountId: 'a', 
-                    roleId: 'x', 
-                    value: 'new', 
+                    accountId: 'a',
+                    roleId: 'x',
+                    value: 'new',
                 })))
                     .rejects.toBeInstanceOf(EntityConflictError);
                 expect(await assignments.findManyBy({})).toEqual([data]);
+            });
+
+            it('should leave its own row out of a check of the unique keys', async () => {
+                const data = await store('a', 'x', '1');
+
+                // shares a column of the key with the first one
+                await store('a', 'y', '2');
+
+                const existing = await assignments.findOneBy({ accountId: 'a', roleId: 'x' });
+
+                await expect(assignments.checkUniqueness({ value: '1' }, existing!)).resolves.toBeUndefined();
+                await expect(assignments.checkUniqueness({ value: '2' }, existing!))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+
+                await assignments.save(assignments.create(data));
+                await expect(assignments.save(assignments.create({ ...data, value: '2' })))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await assignments.findOneBy({ accountId: 'a', roleId: 'x' })).toEqual(data);
             });
 
             it('should refuse a new row that misses a column of the key', async () => {

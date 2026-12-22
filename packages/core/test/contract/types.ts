@@ -42,14 +42,17 @@ export type EntityRepositoryContractSuiteOptions = {
     capabilities?: EntityRepositoryContractCapabilities,
 };
 
-/** An entity whose single primary column is not named `id`. A row without a code gets a UUID. */
+/**
+ * An entity whose single primary column is not named `id`. A row without a code
+ * gets a UUID, and `name` is a unique key.
+ */
 export type ContractCodeEntity = {
     code: string,
     name: string,
     value: string | null,
 };
 
-/** An entity with a composite primary key of text columns, and no name. */
+/** An entity with a composite primary key of text columns, and no name. `value` is a unique key. */
 export type ContractAssignmentEntity = {
     accountId: string,
     roleId: string,
