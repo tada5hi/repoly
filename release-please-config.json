@@ -2,6 +2,7 @@
     "release-type": "node",
     "include-v-in-tag": true,
     "bump-minor-pre-major": true,
+    "initial-version": "0.1.0",
     "packages": {
         "packages/core": {
             "component": "core"
