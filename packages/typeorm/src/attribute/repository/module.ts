@@ -8,11 +8,13 @@
 import {
     AttributeKind,
     EntityNotFoundError,
+    EntityValidationError,
     decodeAttributeRow,
     decodeAttributeValue,
 } from '@repoly/core';
 import type {
     EntityManager,
+    FindOptionsSelect,
     FindOptionsWhere,
     Repository,
     SelectQueryBuilder,
@@ -23,6 +25,7 @@ import { TypeormEntityRepository } from '../../repository/module';
 import { runInTransaction } from '../../transaction/module';
 import { createAttributeCapacityError, readAttributeParent } from '../capacity/module';
 import { encodeAttributeColumns } from '../columns/helpers';
+import type { AttributeColumns } from '../columns/types';
 import type { AttributeRow } from '../entity/types';
 import { assertAttributeNames, buildAttributeScope, getAttributeCustomKeysMax } from '../store/helpers';
 import type { TypeormAttributeRepositoryOptions } from './types';
@@ -50,7 +53,7 @@ const decoded = new WeakSet<object>();
  * better-sqlite3 in none, the bound is racy there). `save` of a row with an
  * id updates it and refuses one that is not stored any more
  * (`EntityNotFoundError`); what such a row leaves out (its value, its
- * parent) stays as it is stored. `insert` stores a row with an id of its
+ * parent) stays as it is stored. A new row has to name its parent. `insert` stores a row with an id of its
  * own.
  *
  * A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to
@@ -123,28 +126,38 @@ export abstract class TypeormAttributeRepository<
         const record = entity as Record<string, any>;
         const isUpdate = !isInsert && !!entity.id;
 
+        const hasParent = typeof record[foreignKey] !== 'undefined' && record[foreignKey] !== null;
+
         if (typeof entity.name !== 'undefined') {
             assertAttributeNames([entity.name]);
         }
 
-        const run = async (transaction: EntityManager): Promise<[stored: T, current?: T]> => {
+        if (!isUpdate && !hasParent) {
+            throw new EntityValidationError(`The ${this.options.entity} has to name its parent (${foreignKey}).`);
+        }
+
+        const run = async (transaction: EntityManager): Promise<[stored: T, row: T, current?: T & Record<string, any>]> => {
             const repository: Repository<T> = transaction === manager ?
                 this.repository :
                 transaction.withRepository(this.repository);
 
             // an update that leaves the parent out stays with the one of the stored row
-            const parentId = isUpdate && typeof record[foreignKey] === 'undefined' ?
-                (await this.findStoredRow(repository, entity.id, false))[foreignKey] :
-                record[foreignKey];
+            let parentId = hasParent ?
+                record[foreignKey] :
+                (await this.findStoredRow(repository, entity.id, false))[foreignKey];
 
             // the first locking read of the transaction
-            const parent = parentId ? await readAttributeParent(transaction, store, parentId) : undefined;
+            let parent = await readAttributeParent(transaction, store, parentId);
             const current = isUpdate ? await this.findStoredRow(repository, entity.id, hasLocks) : undefined;
 
+            // the row moved between the read without a lock and its lock, under which it stays where it is
+            if (current && !hasParent && current[foreignKey] !== parentId) {
+                parentId = current[foreignKey];
+                parent = await readAttributeParent(transaction, store, parentId);
+            }
+
             // a new row, and one the caller moves to another parent, adds a key
-            const isMoved = !!current &&
-                typeof record[foreignKey] !== 'undefined' &&
-                current[foreignKey] !== parentId;
+            const isMoved = !!current && current[foreignKey] !== parentId;
 
             if (!current || isMoved) {
                 const max = getAttributeCustomKeysMax(store);
@@ -159,29 +172,49 @@ export abstract class TypeormAttributeRepository<
             }
 
             const name = entity.name ?? current?.name;
+            const hashed = !store.unhashed?.includes(name as string);
+            const isKept = !!current && typeof entity.value === 'undefined';
+            let columns: Partial<AttributeColumns> = {};
+
+            if (!isKept) {
+                columns = encodeAttributeColumns(entity.value, { hashed });
+            } else if (name !== current?.name) {
+                // the value stays, but whether it has a hash follows the name
+                columns = encodeAttributeColumns(decodeAttributeValue(current?.valueType, current?.value), { hashed });
+            }
+
+            // typeorm compares with a row it loads without the hash: an unchanged one would be written again
+            if (current && columns.valueHash === (current.valueHash ?? null)) {
+                delete columns.valueHash;
+            }
+
             const row: T = {
                 ...entity,
-                // an update that leaves the value out keeps the stored one
-                ...(current && typeof entity.value === 'undefined' ?
-                    {} :
-                    encodeAttributeColumns(entity.value, { hashed: !store.unhashed?.includes(name as string) })),
+                ...columns,
                 ...(parent ? buildAttributeScope(store, parent) : {}),
                 kind: AttributeKind.CUSTOM,
             };
 
-            return [isInsert ? await insertEntity(repository, row) : await repository.save(row), current];
+            return [isInsert ? await insertEntity(repository, row) : await repository.save(row), row, current];
         };
 
         // the locks, the reads and the write share one transaction
-        const [stored, current] = hasLocks ? await runInTransaction(manager, run) : await run(manager);
-        const { value } = entity;
-        // typeorm answers null for a nullable column an update left out
-        const kept = Object.entries(current ?? {}).filter(([key]) => typeof record[key] === 'undefined');
-        const output = Object.assign(entity, stored, Object.fromEntries(kept));
-
-        output.value = current && typeof value === 'undefined' ?
+        const [stored, row, current] = hasLocks ? await runInTransaction(manager, run) : await run(manager);
+        const value = current && typeof entity.value === 'undefined' ?
             decodeAttributeValue(current.valueType, current.value) :
-            value;
+            entity.value;
+        const updateDate = this.repository.metadata.updateDateColumn?.propertyName;
+        // typeorm answers null for a nullable column an update left out: such a
+        // column, which the write did not set either, is the one of the stored row
+        const kept = Object.entries(current ?? {}).filter(([key]) => (
+            key !== updateDate && typeof (row as Record<string, any>)[key] === 'undefined'
+        ));
+        const output = Object.assign(entity, stored, Object.fromEntries(kept), { value });
+
+        // an update that changed nothing has no new update date
+        if (updateDate && current) {
+            record[updateDate] ??= current[updateDate];
+        }
 
         // the filter column, which no read selects
         delete output.valueHash;
@@ -204,6 +237,10 @@ export abstract class TypeormAttributeRepository<
         const mode = resolveLockMode(lock ? 'no-key-update' : 'none', repository.manager.dataSource.options.type);
         const current = await repository.findOne({
             where: { id, kind: AttributeKind.CUSTOM } as FindOptionsWhere<T>,
+            // with the hash no read selects, which the write compares
+            select: Object.fromEntries(
+                repository.metadata.columns.map((column) => [column.propertyName, true]),
+            ) as FindOptionsSelect<T>,
             loadEagerRelations: false,
             ...(mode ? { lock: { mode } } : {}),
         });

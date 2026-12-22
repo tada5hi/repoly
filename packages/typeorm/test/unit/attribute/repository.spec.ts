@@ -365,6 +365,97 @@ describe('attribute/repository', () => {
             expect(await count()).toBe(ACCOUNT_CUSTOM_KEYS_MAX);
         });
 
+        it('should answer what is stored after an update that changes the type and the parent', async () => {
+            const other = await accounts.insert(accounts.create({ name: 'bar', tenantId: 'b' }));
+            const { id } = await add('level', 3);
+
+            await new Promise((resolve) => {
+                setTimeout(resolve, 5);
+            });
+
+            const saved = await attributes.save(attributes.create({
+                id, 
+                accountId: other.id, 
+                value: 'text', 
+            }));
+            const [row] = await readAttributeRows(dataSource, other.id, 'custom');
+
+            expect(row).toMatchObject({
+                id,
+                name: 'level',
+                valueType: 'string',
+                value: 'text',
+                tenantId: 'b',
+            });
+            expect(saved).toMatchObject({
+                id,
+                accountId: other.id,
+                name: 'level',
+                kind: 'custom',
+                valueType: 'string',
+                value: 'text',
+                tenantId: 'b',
+                createdAt: row!.createdAt,
+            });
+            expect(saved.updatedAt).toEqual(row!.updatedAt);
+
+            // saving what was answered again changes nothing
+            await attributes.save(saved);
+
+            expect((await readAttributeRows(dataSource, other.id, 'custom'))[0]?.updatedAt).toEqual(row!.updatedAt);
+        });
+
+        it('should answer the stored update date of an update that changes nothing', async () => {
+            const { id } = await add('level', 3);
+            const [row] = await readAttributeRows(dataSource, accountId, 'custom');
+
+            const saved = await attributes.save(attributes.create({ id }));
+
+            expect(saved.updatedAt).toEqual(row!.updatedAt);
+            expect(saved).toMatchObject({
+                name: 'level', 
+                value: 3, 
+                valueType: 'number', 
+            });
+        });
+
+        it('should drop the hash of a row that is renamed to an unhashed name without its value', async () => {
+            const { id } = await add('level', 3);
+
+            const saved = await attributes.save(attributes.create({ id, name: 'secret' }));
+
+            expect(saved).toMatchObject({
+                name: 'secret', 
+                value: 3, 
+                valueType: 'number', 
+            });
+            expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{
+                name: 'secret',
+                value: '3',
+                valueType: 'number',
+                valueHash: null,
+            }]);
+        });
+
+        it('should hash a row that is renamed away from an unhashed name without its value', async () => {
+            const { id } = await add('secret', 'S3cret');
+
+            await attributes.save(attributes.create({ id, name: 'public' }));
+
+            expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{
+                name: 'public',
+                value: 'S3cret',
+                valueHash: hashAttributeValue('s3cret'),
+            }]);
+        });
+
+        it.each(['save', 'insert'] as const)('should refuse a new row that names no parent before any query (%s)', async (method) => {
+            const error = await attributes[method](attributes.create({ name: 'level', value: 3 })).catch((e: unknown) => e);
+
+            expect(isEntityValidationError(error)).toBe(true);
+            expect((error as Error).message).toBe('The account attribute has to name its parent (accountId).');
+        });
+
         it('should refuse the partial update of a row that is not stored', async () => {
             await expect(attributes.save(attributes.create({ id: randomUUID(), value: 1 })))
                 .rejects.toSatisfy(isEntityNotFoundError);
