@@ -37,7 +37,7 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | **Running without a database** | A second implementation written by hand | `MemoryEntityRepository`: the same methods, conflicts and rollback, rows kept in the process |
 | **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
 
-<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. One contract suite runs against both." width="100%" />
+<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. DrizzleEntityRepository of @repoly/drizzle, which is not published, implements it on postgres as a proof of the contract. One contract suite runs against all three." width="100%" />
 
 ## Packages
 
@@ -46,14 +46,17 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | [@repoly/core](./packages/core) | [![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core) | The contract: the repository interface, errors and the attribute value codec. No database dependency. |
 | [@repoly/typeorm](./packages/typeorm) | [![npm version](https://img.shields.io/npm/v/@repoly/typeorm)](https://www.npmjs.com/package/@repoly/typeorm) | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
 | [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation: rows kept in the process, for tests, prototypes and data that need not be stored. |
+| [@repoly/drizzle](./packages/drizzle) | not published | A Drizzle implementation on postgres. It proves the contract on a second ORM and is not a supported way to run repoly. |
 
-`@repoly/typeorm` and `@repoly/memory` both depend on `@repoly/core` and not on each other:
+Every implementation depends on `@repoly/core` and on no other one:
 
 ```
 @repoly/typeorm ──▶ @repoly/core ◀── @repoly/memory
+                          ▲
+                          └───────── @repoly/drizzle
 ```
 
-One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository and against TypeORM on better-sqlite3, postgres and mysql, so that the two do not drift apart. A third implementation, the unpublished [@repoly/drizzle](./packages/drizzle), runs the same suite on postgres to keep the contract free of TypeORM.
+One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository, against TypeORM on better-sqlite3, postgres and mysql, and against Drizzle on postgres. This keeps the implementations from drifting apart, and the contract free of assumptions of TypeORM.
 
 The in-memory repository persists nothing, scans its rows on every read, and does not isolate a transaction from writes outside of it. Its [limits](./packages/memory/README.md#limits) say where it differs from a database.
 
@@ -155,7 +158,7 @@ npm run test
 npm run lint
 ```
 
-The [README of `@repoly/typeorm`](./packages/typeorm/README.md#running-the-specs-on-postgres-and-mysql) describes how to run its specs on postgres and mysql.
+The [README of `@repoly/typeorm`](./packages/typeorm/README.md#running-the-specs-on-postgres-and-mysql) describes how to run its specs on postgres and mysql, the [one of `@repoly/drizzle`](./packages/drizzle/README.md#running-the-specs) how to run them on postgres.
 
 ## Contributing
 
