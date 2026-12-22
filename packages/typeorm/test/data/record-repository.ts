@@ -22,8 +22,4 @@ export class RecordRepository extends TypeormEntityRepository<RecordEntity> {
     get manager(): EntityManager {
         return this.repository.manager;
     }
-
-    async write<O>(fn: () => Promise<O>): Promise<O> {
-        return this.persist(fn);
-    }
 }

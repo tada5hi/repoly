@@ -7,7 +7,6 @@
 import type { EntityManager } from 'typeorm';
 import { readDatabaseErrorCode } from 'typeorm-extension';
 import { isPostgresFamily } from './helpers';
-import { runInSavepoint } from './savepoint';
 
 const TRANSACTION_ABORTED_CODE = '25P02';
 
@@ -40,7 +39,8 @@ export async function runInTransaction<O>(
     join: boolean = true,
 ): Promise<O> {
     if (manager.queryRunner?.isTransactionActive) {
-        return join ? fn(manager) : runInSavepoint(manager.queryRunner, fn);
+        // on an open transaction typeorm sets a savepoint
+        return join ? fn(manager) : manager.transaction(fn);
     }
 
     return manager.transaction(async (transaction) => {
@@ -52,16 +52,4 @@ export async function runInTransaction<O>(
 
         return output;
     });
-}
-
-/**
- * Run a write so that its failure leaves an open transaction usable: in a
- * savepoint where a failed statement aborts the transaction, else as it is.
- */
-export async function runWrite<O>(manager: EntityManager, write: () => Promise<O>): Promise<O> {
-    const { queryRunner } = manager;
-
-    return queryRunner?.isTransactionActive && isPostgresFamily(manager.dataSource.options.type) ?
-        runInSavepoint(queryRunner, write) :
-        write();
 }

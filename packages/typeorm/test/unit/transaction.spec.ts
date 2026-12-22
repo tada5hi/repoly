@@ -300,51 +300,40 @@ describe('repository/module: transaction', () => {
                 expect(await names()).toEqual([]);
             });
 
-            it('should keep the transaction usable after a conflict of a joined callback', async () => {
+            it.skipIf(databaseType !== 'postgres')('should reject when the callback swallows a conflict', async () => {
                 await store();
 
-                await records.transaction(async (tx) => {
-                    await expect(tx.transaction((nested) => nested.insert(nested.create({ name: 'foo', scopeId: 'a' }))))
+                const transaction = records.transaction(async (tx) => {
+                    await tx.insert(tx.create({ name: 'a' }));
+
+                    await expect(tx.insert(tx.create({ name: 'foo', scopeId: 'a' })))
                         .rejects.toBeInstanceOf(EntityConflictError);
-
-                    await tx.insert(tx.create({ name: 'bar' }));
                 });
 
-                expect(await names()).toEqual(['bar', 'foo']);
+                await expect(transaction).rejects.toThrow(/not committed/);
+                await expect(transaction).rejects.toMatchObject({ cause: { code: '25P02' } });
+                expect(await names()).toEqual(['foo']);
             });
 
-            it('should store parallel writes and undo only the conflicting one', async () => {
+            it.skipIf(databaseType !== 'postgres')('should store nothing when one of several parallel inserts conflicts', async () => {
                 await store();
 
-                const results = await records.transaction((tx) => Promise.allSettled([
-                    tx.insert(tx.create({ name: 'a' })),
-                    tx.insert(tx.create({ name: 'foo', scopeId: 'a' })),
-                    tx.save(tx.create({ name: 'b' })),
-                    tx.insert(tx.create({ name: 'c' })),
-                ]));
+                const writes: Promise<unknown>[] = [];
 
-                expect(results.map((result) => result.status)).toEqual([
-                    'fulfilled',
-                    'rejected',
-                    'fulfilled',
-                    'fulfilled',
-                ]);
-                expect(await names()).toEqual(['a', 'b', 'c', 'foo']);
-            });
+                await expect(records.transaction((tx) => {
+                    writes.push(
+                        tx.insert(tx.create({ name: 'foo', scopeId: 'a' })),
+                        tx.insert(tx.create({ name: 'b' })),
+                        tx.insert(tx.create({ name: 'c' })),
+                    );
 
-            it('should run a write inside of another write', async () => {
-                await store();
+                    return Promise.all(writes);
+                })).rejects.toBeInstanceOf(EntityConflictError);
 
-                await records.transaction(async (tx) => {
-                    await tx.write(async () => {
-                        await tx.insert(tx.create({ name: 'a' }));
-                        await expect(tx.insert(tx.create({ name: 'foo', scopeId: 'a' })))
-                            .rejects.toBeInstanceOf(EntityConflictError);
-                        await tx.insert(tx.create({ name: 'b' }));
-                    });
-                });
+                // a write that outlived the transaction would have landed by now
+                await Promise.allSettled(writes);
 
-                expect(await names()).toEqual(['a', 'b', 'foo']);
+                expect(await names()).toEqual(['foo']);
             });
         });
 
