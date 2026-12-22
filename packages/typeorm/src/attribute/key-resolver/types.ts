@@ -13,5 +13,5 @@ import type { AttributeStore } from '../store/types';
  */
 export type AttributeKeyResolverInput = AttributeStore | {
     store: AttributeStore,
-    keys?: string[],
+    keys?: readonly string[],
 };

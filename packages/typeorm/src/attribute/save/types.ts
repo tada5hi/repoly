@@ -14,4 +14,9 @@ export type AttributeStoreSaveOptions<T extends ObjectLiteral = ObjectLiteral> =
      * default: `repository.save(entity)`
      */
     write?: (repository: Repository<T>, entity: T) => Promise<T>,
+    /**
+     * The write inserts the entity: there is no stored row to lock or to
+     * compare, also when the entity carries an id. default: false
+     */
+    insert?: boolean,
 };

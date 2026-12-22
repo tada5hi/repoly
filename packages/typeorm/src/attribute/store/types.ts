@@ -11,6 +11,10 @@ import type { EntityTarget } from 'typeorm';
  * The side table holding the attribute rows of an entity (its parent), and
  * what the parent exposes from it: internal rows as `properties` of the
  * parent, custom rows as its `attributes` map.
+ *
+ * A name is compared as the database compares the `name` column: under the
+ * default collation of mysql without regard to case, so writing `department`
+ * where `Department` is stored ends in a conflict there.
  */
 export type AttributeStore = {
     /** The entity of the rows (see `AttributeEntity`). */
@@ -25,7 +29,7 @@ export type AttributeStore = {
      * internal row is one, and every key of a write that is no column or
      * relation of the parent. default: none
      */
-    properties?: string[] | 'all',
+    properties?: readonly string[] | 'all',
     /** Whether the custom rows are served as a map of the parent. default: false */
     attributes?: boolean,
     /**
@@ -39,10 +43,11 @@ export type AttributeStore = {
     unhashed?: readonly string[],
     /**
      * Columns copied from the parent onto each of its rows: the names of
-     * columns both have, or a map of parent column to row column.
-     * default: none
+     * columns both have, or a map of parent column to row column. A save of
+     * the parent that changes one of them sets it on every row of the parent,
+     * and the attribute repository fills them from the parent. default: none
      */
-    scopeColumns?: string[] | Record<string, string>,
+    scopeColumns?: readonly string[] | Readonly<Record<string, string>>,
     /**
      * A parent holds at most this many custom rows.
      * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `@repoly/core`

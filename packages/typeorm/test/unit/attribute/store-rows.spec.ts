@@ -8,7 +8,6 @@
 import { randomUUID } from 'node:crypto';
 import { isEntityValidationError } from '@repoly/core';
 import type { DataSource, Repository } from 'typeorm';
-import { isRowLockSupported } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -28,7 +27,7 @@ import { AccountEntity } from '../../data/account';
 import { AccountAttributeEntity } from '../../data/account-attribute';
 import { ACCOUNT_ATTRIBUTE_STORE, ACCOUNT_CUSTOM_KEYS_MAX, ACCOUNT_OPEN_STORE } from '../../data/account-repository';
 import { GroupEntity } from '../../data/group';
-import { createTestDataSource, databaseType } from '../../data-source';
+import { createTestDataSource } from '../../data-source';
 
 type Account = AccountEntity & Record<string, any>;
 
@@ -135,12 +134,40 @@ describe('attribute/store: rows', () => {
             expect((await readAttributeRows(dataSource, other.id)).map((row) => row.tenantId)).toEqual([null]);
         });
 
-        it('should follow the parent when its scope changes', async () => {
-            const { id } = await create({ locale: 'de' });
+        it('should set a changed scope of the parent on every row of it, also the ones the write does not name', async () => {
+            const { id } = await create({
+                locale: 'de', 
+                theme: 'dark', 
+                attributes: { a: 1 }, 
+            });
+            const other = await create({ locale: 'de' });
+            const scopes = async (accountId: string) => (await readAttributeRows(dataSource, accountId)).map((row) => row.tenantId);
 
-            await save(Object.assign(await load(id), { tenantId: 'b', locale: 'de' }));
+            await save(Object.assign(await load(id), { tenantId: 'b' }));
 
-            expect((await readAttributeRows(dataSource, id)).map((row) => row.tenantId)).toEqual(['b']);
+            expect(await scopes(id)).toEqual(['b', 'b', 'b']);
+
+            await save(Object.assign(await load(id), { tenantId: null, theme: 'light' }));
+
+            expect(await scopes(id)).toEqual([null, null, null]);
+
+            await save(Object.assign(await load(id), { tenantId: 'c' }));
+
+            expect(await scopes(id)).toEqual(['c', 'c', 'c']);
+            expect(await scopes(other.id)).toEqual(['a']);
+        });
+
+        it('should accept the properties and the scope columns of a store as readonly lists', async () => {
+            const properties = ['locale'] as const;
+            const scopeColumns = ['tenantId'] as const;
+            const store: AttributeStore = {
+                ...STORE, 
+                properties, 
+                scopeColumns, 
+            };
+            const { id } = await create({ locale: 'de' }, store);
+
+            expect((await readAttributeRows(dataSource, id)).map((row) => [row.name, row.tenantId])).toEqual([['locale', 'a']]);
         });
 
         it('should copy a column of the parent onto a row column of another name', async () => {
@@ -292,9 +319,21 @@ describe('attribute/store: rows', () => {
 
             await expect(save(entity)).rejects.toSatisfy(isEntityValidationError);
 
-            // a driver without row locks has no transaction to take the parent back
-            expect(await accounts.countBy({ name: 'full' })).toBe(isRowLockSupported(databaseType) ? 0 : 1);
+            // counted before the write: also a driver without a transaction stores no parent
+            expect(await accounts.countBy({ name: 'full' })).toBe(0);
             expect(await dataSource.getRepository(AccountAttributeEntity).count()).toBe(0);
+        });
+
+        it('should not count the keys a new parent deletes or leaves out', async () => {
+            const { id } = await create({
+                attributes: {
+                    ...fill(ACCOUNT_CUSTOM_KEYS_MAX),
+                    gone: null,
+                    left: undefined,
+                },
+            });
+
+            expect(Object.keys(await values(id, 'custom'))).toHaveLength(ACCOUNT_CUSTOM_KEYS_MAX);
         });
 
         it('should hold a parent to 100 custom attributes by default', async () => {
@@ -308,7 +347,69 @@ describe('attribute/store: rows', () => {
         });
     });
 
+    describe('failed write', () => {
+        it('should leave the update date of the entity as it came', async () => {
+            const taken = await create();
+            const { id } = await create({ locale: 'de' });
+            const entity = Object.assign(await load(id), { name: taken.name, locale: 'fr' });
+            const { updatedAt } = entity;
+
+            await expect(save(entity)).rejects.toThrow();
+
+            expect(entity.updatedAt).toBe(updatedAt);
+
+            // an entity that came without one has none afterwards
+            const partial = Object.assign(accounts.create({ id, name: taken.name }), { locale: 'fr' });
+
+            await expect(save(partial)).rejects.toThrow();
+
+            expect(partial.updatedAt).toBeUndefined();
+        });
+    });
+
     describe('validation', () => {
+        it.each(['__proto__', 'constructor', 'prototype'])('should refuse the name %s before anything is written', async (name) => {
+            const attributes = JSON.parse(`{ "${name}": 1 }`);
+
+            await expect(save(Object.assign(accounts.create({ name: 'foo' }), { attributes })))
+                .rejects.toThrow(`An attribute can not be named ${name}.`);
+            await expect(save(Object.defineProperty(accounts.create({ name: 'foo' }), name, { value: 1, enumerable: true }), OPEN))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect(await accounts.count()).toBe(0);
+        });
+
+        it('should load no stored row of such a name onto an entity', async () => {
+            const { id } = await create({ attributes: { a: 1 } });
+
+            await dataSource.getRepository(AccountAttributeEntity).save(['__proto__', 'constructor'].flatMap((name) => [
+                {
+                    accountId: id,
+                    name,
+                    kind: 'custom' as const,
+                    valueType: 'json' as const,
+                    value: '{"polluted":true}',
+                },
+                {
+                    accountId: id,
+                    name,
+                    kind: 'internal' as const,
+                    valueType: 'json' as const,
+                    value: '{"polluted":true}',
+                },
+            ]));
+
+            const entity = await load(id);
+
+            await hydrateAttributeStore(dataSource.manager, { ...OPEN, attributes: true }, [entity], { attributes: true });
+
+            expect(entity.attributes).toEqual({ a: 1 });
+            expect(Object.getPrototypeOf(entity.attributes)).toBe(Object.prototype);
+            expect(Object.getPrototypeOf(entity)).toBe(AccountEntity.prototype);
+            expect(entity.constructor).toBe(AccountEntity);
+            expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+        });
+
         it.each([
             ['null', null],
             ['an array', [1]],

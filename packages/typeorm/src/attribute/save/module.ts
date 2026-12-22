@@ -8,11 +8,11 @@
 import type { EntityManager, ObjectLiteral, Repository } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import { runInTransaction } from '../../transaction/module';
-import { preflightCustomAttributes } from '../capacity/module';
+import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
 import { getAttributeScopeColumns, getAttributesRelation, splitAttributeStoreInput } from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
-import { isAttributeStoreChanged, writeAttributeStore } from '../write/module';
+import { isAttributeStoreChanged, syncAttributeScope, writeAttributeStore } from '../write/module';
 import type { AttributeStoreSaveOptions } from './types';
 
 /**
@@ -68,7 +68,10 @@ function touch(entity: Record<string, unknown>, property: string): void {
  *
  * A write that names custom attributes of a stored entity locks its row
  * first (`lockAttributeParent`): in an open transaction, call it before any
- * read that takes no lock.
+ * read that takes no lock. An entity without an id, and one that is inserted
+ * (`insert`), has no stored row: nothing is locked, and the custom attributes
+ * of the input are counted before the write. A save that changes a scope
+ * column of the entity sets it on every attribute row of it.
  *
  * Does not answer a unique violation with a conflict: call it through
  * `persist` of the repository.
@@ -80,29 +83,41 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     options: AttributeStoreSaveOptions<T> = {},
 ): Promise<T> {
     const { manager } = repository;
-    const { write = (target, row) => target.save(row), replace } = options;
+    const {
+        write = (target, row) => target.save(row), 
+        replace, 
+        insert = false, 
+    } = options;
     const input: Record<string, unknown> = { ...entity };
     const relation = getAttributesRelation(store);
+    // an entity without an id, and one that is inserted, has no stored row to lock, count or compare
+    const isStored = !insert && typeof entity.id === 'string';
+    const updateDate = repository.metadata.updateDateColumn?.propertyName;
+    const untouched = updateDate && Object.getOwnPropertyDescriptor(entity, updateDate);
+    let isTouched = false;
 
     // refuses an invalid input before anything is written
     splitAttributeStoreInput(manager, store, input);
 
+    if (!isStored && store.attributes) {
+        assertNewAttributeCapacity(store, input[relation]);
+    }
+
     const run = async (transaction: EntityManager) => {
-        if (typeof entity.id === 'string' && store.attributes) {
+        const target = transaction === manager ? repository : transaction.withRepository(repository);
+
+        if (isStored && store.attributes) {
             await preflightCustomAttributes(transaction, store, entity.id, input[relation]);
         }
 
-        const target = transaction === manager ? repository : transaction.withRepository(repository);
-
         // a write of the store alone changes no column, and typeorm would issue no UPDATE
-        const { updateDateColumn } = repository.metadata;
-
         if (
-            updateDateColumn &&
-            typeof entity.id === 'string' &&
+            isStored &&
+            updateDate &&
             await isAttributeStoreChanged(transaction, store, await toParent(target, store, input), input, { replace })
         ) {
-            touch(entity, updateDateColumn.propertyName);
+            touch(entity, updateDate);
+            isTouched = true;
         }
 
         const saved = await write(target, entity);
@@ -110,14 +125,33 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         // the scope of what the caller set: typeorm answers null for a column an update left out
         const parent = await toParent(target, store, { ...input, id: saved.id });
 
+        if (isStored) {
+            await syncAttributeScope(transaction, store, parent);
+        }
+
         await writeAttributeStore(transaction, store, parent, input, { replace });
 
         return saved;
     };
 
-    const saved = isRowLockSupported(manager.dataSource) ?
-        await runInTransaction(manager, run) :
-        await run(manager);
+    let saved: T;
+
+    try {
+        saved = isRowLockSupported(manager.dataSource) ?
+            await runInTransaction(manager, run) :
+            await run(manager);
+    } catch (e) {
+        // the entity of a write that failed keeps the update date it came with
+        if (isTouched && updateDate) {
+            if (untouched) {
+                Object.defineProperty(entity, updateDate, untouched);
+            } else {
+                delete (entity as Record<string, unknown>)[updateDate];
+            }
+        }
+
+        throw e;
+    }
 
     await hydrateAttributeStore(manager, store, [saved], { attributes: typeof input[relation] !== 'undefined' });
 

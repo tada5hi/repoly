@@ -344,7 +344,7 @@ export abstract class TypeormEntityRepository<
 
     /** The write of `insert`, run by `persist`. */
     protected async insertRow(entity: T): Promise<T> {
-        return this.writeRow(entity, (repository) => insertEntity(repository, entity));
+        return this.writeRow(entity, (repository) => insertEntity(repository, entity), true);
     }
 
     /**
@@ -437,11 +437,15 @@ export abstract class TypeormEntityRepository<
     }
 
     /** With an attribute store, the row and its attribute rows are written in one transaction. */
-    private async writeRow(entity: T, write: (repository: Repository<T>) => Promise<T>): Promise<T> {
+    private async writeRow(
+        entity: T,
+        write: (repository: Repository<T>) => Promise<T>,
+        insert: boolean = false,
+    ): Promise<T> {
         const { attributes } = this.options;
 
         return attributes ?
-            saveWithAttributeStore<T>(this.repository, attributes, entity, { write }) :
+            saveWithAttributeStore<T>(this.repository, attributes, entity, { write, insert }) :
             write(this.repository);
     }
 

@@ -9,7 +9,12 @@ import { AttributeKind, decodeAttributeValue } from '@repoly/core';
 import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';
 import type { AttributeStoreRow } from '../entity/types';
-import { getAttributeParentMetadata, getAttributesRelation, isAttributePropertyKey } from '../store/helpers';
+import {
+    getAttributeParentMetadata,
+    getAttributesRelation,
+    isAttributeNameReserved,
+    isAttributePropertyKey,
+} from '../store/helpers';
 import type { AttributeStore } from '../store/types';
 
 /**
@@ -55,6 +60,11 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
         const set = new Set<string>();
 
         for (const row of byParent.get(record.id) ?? []) {
+            // set on an object, such a name would reach its prototype
+            if (isAttributeNameReserved(row.name)) {
+                continue;
+            }
+
             const value = decodeAttributeValue(row.valueType, row.value);
 
             if (row.kind === AttributeKind.CUSTOM) {

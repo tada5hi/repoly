@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { defineQuery } from '@rapiq/core';
-import { isEntityConflictError } from '@repoly/core';
+import { isEntityConflictError, isEntityValidationError } from '@repoly/core';
 import type { DataSource } from 'typeorm';
 import {
     afterEach,
@@ -20,7 +20,12 @@ import { defineAttributeKeyResolvers } from '../../../src';
 import { readAttributeValues } from '../../attribute';
 import { AccountEntity } from '../../data/account';
 import { AccountAttributeEntity } from '../../data/account-attribute';
-import { ACCOUNT_OPEN_STORE, AccountRepository, accountSchema } from '../../data/account-repository';
+import {
+    ACCOUNT_CUSTOM_KEYS_MAX,
+    ACCOUNT_OPEN_STORE,
+    AccountRepository,
+    accountSchema,
+} from '../../data/account-repository';
 import { GroupEntity } from '../../data/group';
 import { GroupAttributeEntity } from '../../data/group-attribute';
 import type { Group } from '../../data/group-repository';
@@ -299,6 +304,53 @@ describe('repository/module: attribute store', () => {
 
             expect(isEntityConflictError(error)).toBe(true);
             expect((error as Error).message).toBe('The account already exists.');
+        });
+
+        it('should answer the insert of a stored id with a conflict, also with custom attributes at the bound', async () => {
+            const attributes = Object.fromEntries(Array.from({ length: ACCOUNT_CUSTOM_KEYS_MAX }, (_, i) => [`k${i}`, i]));
+            const { id } = await store({ attributes });
+
+            await expect(accounts.insert(accounts.create({
+                id,
+                name: 'bar',
+                attributes: { extra: 1 },
+            }))).rejects.toSatisfy(isEntityConflictError);
+
+            expect(await values(id, 'custom')).not.toHaveProperty('extra');
+        });
+
+        it('should insert an entity with an id of its own and its attribute rows', async () => {
+            const id = randomUUID();
+
+            const entity = await accounts.insert(accounts.create({
+                id,
+                name: 'own',
+                tenantId: 'a',
+                locale: 'de',
+                attributes: { a: 1 },
+            }));
+
+            expect(entity).toMatchObject({
+                id, 
+                locale: 'de', 
+                attributes: { a: 1 }, 
+            });
+            expect(await values(id)).toEqual({ locale: 'de', a: '1' });
+        });
+
+        it.each(['save', 'insert'] as const)('should store no new row with more custom attributes than the store allows (%s)', async (method) => {
+            const attributes = Object.fromEntries(Array.from({ length: ACCOUNT_CUSTOM_KEYS_MAX + 1 }, (_, i) => [`k${i}`, i]));
+
+            await expect(accounts[method](accounts.create({
+                id: randomUUID(), 
+                name: 'own', 
+                attributes, 
+            })))
+                .rejects.toSatisfy(isEntityValidationError);
+            await expect(accounts[method](accounts.create({ name: 'new', attributes })))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect(await accounts.findManyBy({})).toEqual([]);
         });
 
         it('should not overwrite the attribute rows of a stored row with insert', async () => {

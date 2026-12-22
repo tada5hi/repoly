@@ -30,14 +30,14 @@ function decode(row: AttributeStoreRow): unknown {
  */
 export function buildAttributeKeySources(
     store: AttributeStore,
-    keys?: string[],
+    keys?: readonly string[],
 ): KeyValueSourceOptions<AttributeStoreRow>[] {
     const sources: KeyValueSourceOptions<AttributeStoreRow>[] = [];
     const properties = store.properties === 'all' ? keys : store.properties;
 
     if (properties && properties.length > 0) {
         sources.push({
-            keys: properties,
+            keys: [...properties],
             condition: eq('kind', AttributeKind.INTERNAL),
             filterColumn: 'valueHash',
             decode,
@@ -59,7 +59,7 @@ export function buildAttributeKeySources(
 }
 
 /** The key resolvers that serve a store on the schema of its parent. */
-export function buildAttributeKeyResolvers(store: AttributeStore, keys?: string[]): TypeormKeyResolver[] {
+export function buildAttributeKeyResolvers(store: AttributeStore, keys?: readonly string[]): TypeormKeyResolver[] {
     return buildAttributeKeySources(store, keys).map((source) => new TypeormKeyTableResolver<AttributeStoreRow>({
         ...source,
         target: store.target,

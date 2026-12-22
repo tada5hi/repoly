@@ -130,6 +130,23 @@ describe('attribute/store', () => {
             expect(keys).toEqual(['custom']);
         });
 
+        it('should pick no embedded object of the parent with properties: all', () => {
+            const keys = pickAttributeStoreKeys(dataSource.manager, OPEN, { contact: { email: 'a@b.c' }, foo: 1 });
+
+            expect(keys).toEqual(['foo']);
+        });
+
+        it('should carry no key that would reach the prototype of the entity', () => {
+            const data = JSON.parse('{ "__proto__": { "polluted": true }, "constructor": 1, "prototype": 2, "foo": 3 }');
+            const entity = carryAttributeStoreKeys(dataSource.manager, OPEN, accounts.create({ name: 'foo' }), data);
+
+            expect(entity.foo).toBe(3);
+            expect(Object.getPrototypeOf(entity)).toBe(AccountEntity.prototype);
+            expect(entity.constructor).toBe(AccountEntity);
+            expect(entity).not.toHaveProperty('prototype');
+            expect(entity.polluted).toBeUndefined();
+        });
+
         it('should carry the keys of the store onto an entity, also an undefined or null one', () => {
             const data = {
                 name: 'foo',
@@ -372,6 +389,16 @@ describe('attribute/store', () => {
     });
 
     describe('properties: all', () => {
+        it('should store no embedded object of the parent as a row', async () => {
+            const { id } = await create({ contact: { email: 'a@b.c' }, foo: 1 }, OPEN);
+
+            // a loaded entity carries the embedded object
+            await save(Object.assign(await load(id), { foo: 2 }), OPEN, { replace: true });
+
+            expect(await values(id)).toEqual({ foo: '2' });
+            expect((await load(id)).contact).toEqual({ email: 'a@b.c' });
+        });
+
         it('should hydrate every internal row, never over a column', async () => {
             const account = await create({}, OPEN);
             const attributes = dataSource.getRepository(AccountAttributeEntity);

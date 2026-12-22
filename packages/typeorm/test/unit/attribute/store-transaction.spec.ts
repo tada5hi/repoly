@@ -5,6 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
+import { randomUUID } from 'node:crypto';
 import { isEntityConflictError, isEntityValidationError } from '@repoly/core';
 import type { DataSource, EntitySubscriberInterface, InsertEvent } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
@@ -275,6 +276,33 @@ describe.skipIf(!isRowLockSupported(databaseType))('attribute/save: transaction'
 
             expect(Object.keys(await values(id, 'custom'))).toHaveLength(ACCOUNT_CUSTOM_KEYS_MAX);
             expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+        });
+
+        // a lock on the row of an id that is not stored is a gap lock on mysql, which concurrent inserts deadlock on
+        it('should insert entities with ids of their own and attributes side by side', async () => {
+            const results = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => accounts.insert(accounts.create({
+                id: randomUUID(),
+                name: `own${i}`,
+                locale: 'de',
+                attributes: { a: i },
+            }))));
+
+            expect(results.map((result) => result.status)).toEqual(Array.from({ length: 6 }, () => 'fulfilled'));
+            expect(await dataSource.getRepository(AccountAttributeEntity).count()).toBe(12);
+        });
+
+        it('should lock no row for the insert of an entity with an id of its own', async () => {
+            const { id } = await store();
+
+            await accounts.transaction(async (tx) => {
+                await expect(tx.transaction((nested) => nested.insert(nested.create({
+                    id,
+                    name: 'bar',
+                    attributes: { a: 1 },
+                })), { join: false })).rejects.toSatisfy(isEntityConflictError);
+
+                expect(await isRowLocked(dataSource, AccountEntity, id)).toBe(false);
+            });
         });
 
         it('should not make the writers of different parents wait for each other', async () => {

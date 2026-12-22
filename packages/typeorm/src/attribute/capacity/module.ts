@@ -7,12 +7,12 @@
 
 import { AttributeKind, EntityValidationError } from '@repoly/core';
 import { isObject } from 'smob';
-import type { EntityManager } from 'typeorm';
+import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import { resolveLockMode } from '../../repository/helpers';
-import { getAttributeCustomKeysMax, getAttributeParentMetadata } from '../store/helpers';
-import type { AttributeStore } from '../store/types';
+import { getAttributeCustomKeysMax, getAttributeParentMetadata, getAttributeScopeColumns } from '../store/helpers';
+import type { AttributeStore, AttributeStoreParent } from '../store/types';
 
 /**
  * Lock the parent row of an attribute write before its custom attributes are
@@ -35,18 +35,37 @@ export async function lockAttributeParent(
     store: Pick<AttributeStore, 'target' | 'foreignKey'>,
     parentId: string,
 ): Promise<void> {
-    if (!isRowLockSupported(manager.dataSource)) {
-        return;
+    if (isRowLockSupported(manager.dataSource)) {
+        await readAttributeParent(manager, store, parentId);
+    }
+}
+
+/**
+ * Lock the parent row as `lockAttributeParent` does, and answer its id and
+ * the scope columns of the store, or undefined when it is not stored. A
+ * locking read answers what is committed, also on mysql after a plain read
+ * of the transaction.
+ */
+export async function readAttributeParent(
+    manager: EntityManager,
+    store: Pick<AttributeStore, 'target' | 'foreignKey' | 'scopeColumns'>,
+    parentId: string,
+): Promise<AttributeStoreParent | undefined> {
+    const parent = getAttributeParentMetadata(manager, store);
+    const mode = isRowLockSupported(manager.dataSource) ?
+        resolveLockMode('no-key-update', manager.dataSource.options.type) :
+        undefined;
+    const qb = manager.createQueryBuilder<ObjectLiteral>(parent.target, 'parent')
+        .select(['id', ...getAttributeScopeColumns(store).map(([column]) => column)].map((column) => `parent.${column}`))
+        .where('parent.id = :id', { id: parentId });
+
+    if (mode) {
+        qb.setLock(mode);
     }
 
-    const parent = getAttributeParentMetadata(manager, store);
-    const mode = resolveLockMode('no-key-update', manager.dataSource.options.type);
+    const row = await qb.getOne();
 
-    await manager.createQueryBuilder(parent.target, 'parent')
-        .select('parent.id')
-        .where('parent.id = :id', { id: parentId })
-        .setLock(mode as NonNullable<typeof mode>)
-        .getRawOne();
+    return row ? { ...row, id: row.id } : undefined;
 }
 
 export function createAttributeCapacityError(max: number): EntityValidationError {
@@ -75,6 +94,22 @@ export async function assertAttributeCapacity(
     });
 
     if (count - removed + added > max) {
+        throw createAttributeCapacityError(max);
+    }
+}
+
+/**
+ * The capacity check of the custom attributes of an entity that is not
+ * stored yet, ahead of its write: it holds no row, so the keys of the input
+ * are all there is to count, without a lock.
+ */
+export function assertNewAttributeCapacity(store: AttributeStore, input: unknown): void {
+    const max = getAttributeCustomKeysMax(store);
+    const added = isObject(input) ?
+        Object.values(input).filter((value) => value !== null && typeof value !== 'undefined').length :
+        0;
+
+    if (added > max) {
         throw createAttributeCapacityError(max);
     }
 }

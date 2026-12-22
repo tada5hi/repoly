@@ -8,7 +8,7 @@
 import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from '@repoly/core';
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
-import { ATTRIBUTES_RELATION, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
+import { ATTRIBUTES_RELATION, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
 import type { AttributeStore, AttributeStoreInput, AttributeStoreParent } from './types';
 
 /** The key of the parent its custom attributes are served under. */
@@ -25,8 +25,8 @@ export function getAttributeScopeColumns(store: Pick<AttributeStore, 'scopeColum
     const { scopeColumns = [] } = store;
 
     return Array.isArray(scopeColumns) ?
-        scopeColumns.map((column) => [column, column]) :
-        Object.entries(scopeColumns);
+        (scopeColumns as readonly string[]).map((column) => [column, column]) :
+        Object.entries(scopeColumns as Readonly<Record<string, string>>);
 }
 
 /**
@@ -39,6 +39,7 @@ export function buildAttributeScope(
 ): Record<string, unknown> {
     return Object.fromEntries(getAttributeScopeColumns(store).map(([from, to]) => [to, parent[from] ?? null]));
 }
+
 
 /**
  * The metadata of the entity the rows of a store belong to: the target of
@@ -61,12 +62,21 @@ export function getAttributeParentMetadata(
     return relation.inverseEntityMetadata;
 }
 
+/**
+ * Whether a name can be one of an attribute. The ones that reach the
+ * prototype of an object it is set on are none.
+ */
+export function isAttributeNameReserved(name: string): boolean {
+    return ATTRIBUTE_NAMES_RESERVED.includes(name);
+}
+
 /** Whether a key of the parent is one of the properties of the store. */
 export function isAttributePropertyKey(store: AttributeStore, parent: EntityMetadata, name: string): boolean {
     if (store.properties === 'all') {
         return name !== getAttributesRelation(store) &&
             !parent.findColumnWithPropertyName(name) &&
-            !parent.findRelationWithPropertyPath(name);
+            !parent.findRelationWithPropertyPath(name) &&
+            !parent.findEmbeddedWithPropertyPath(name);
     }
 
     return !!store.properties && store.properties.includes(name);
@@ -100,17 +110,26 @@ export function carryAttributeStoreKeys<T extends ObjectLiteral>(
     data: Partial<T>,
 ): T {
     for (const key of pickAttributeStoreKeys(manager, store, data)) {
-        (entity as Record<string, unknown>)[key] = (data as Record<string, unknown>)[key];
+        if (!isAttributeNameReserved(key)) {
+            (entity as Record<string, unknown>)[key] = (data as Record<string, unknown>)[key];
+        }
     }
 
     return entity;
 }
 
-function assertAttributeNames(names: string[]): void {
+/** Refuse a name no attribute row can have. */
+export function assertAttributeNames(names: string[]): void {
     const invalid = names.find((name) => name.length === 0 || name.length > ATTRIBUTE_NAME_LENGTH_MAX);
 
     if (typeof invalid !== 'undefined') {
         throw new EntityValidationError(`The name of an attribute holds 1 to ${ATTRIBUTE_NAME_LENGTH_MAX} characters.`);
+    }
+
+    const reserved = names.find((name) => isAttributeNameReserved(name));
+
+    if (typeof reserved !== 'undefined') {
+        throw new EntityValidationError(`An attribute can not be named ${reserved}.`);
     }
 }
 

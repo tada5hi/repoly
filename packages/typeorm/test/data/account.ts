@@ -14,6 +14,7 @@ import {
     Unique,
     UpdateDateColumn,
 } from 'typeorm';
+import { AccountContact } from './account-contact';
 
 /** The parent of an attribute store. */
 @Entity({ name: 'account' })
@@ -31,6 +32,9 @@ export class AccountEntity {
         nullable: true,
     })
     tenantId!: string | null;
+
+    @Column(() => AccountContact)
+    contact!: AccountContact;
 
     @CreateDateColumn()
     createdAt!: Date;
