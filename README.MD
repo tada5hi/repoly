@@ -8,10 +8,10 @@
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
 
-**Entity repositories for TypeScript: one contract, a TypeORM and an in-memory implementation.**
+**Entity repositories for TypeScript: one contract, implemented for TypeORM, Drizzle and in memory.**
 
-Services depend on an interface. Run it on TypeORM, with row locks and key-value attributes,<br>
-or in memory, without a database: for tests, prototypes and data that may end with the process.
+Services depend on an interface. Run it on a database, through TypeORM or Drizzle,<br>
+or in memory, without one: for tests, prototypes and data that may end with the process.
 
 [Why](#why-repoly) · [Packages](#packages) · [Installation](#installation) · [Quick start](#quick-start) · [Development](#development)
 
