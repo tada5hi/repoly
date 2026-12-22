@@ -74,7 +74,15 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async findOneById(id: string): Promise<T | null> {
-        return this.findOneBy({ id });
+        const { primaryColumn } = this;
+
+        if (!primaryColumn) {
+            throw new TypeError(
+                `A lookup by id requires a single primary column, the ${this.options.entity ?? 'entity'} has ${this.primaryColumns.length}.`,
+            );
+        }
+
+        return this.findOneBy({ [primaryColumn]: id });
     }
 
     async findOneByName(name: string, options: EntityRepositoryLookupOptions = {}): Promise<T | null> {
@@ -93,7 +101,9 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
         // a name may be shaped like an id
-        return await this.findOneById(idOrName) ?? this.findOneByName(idOrName, options);
+        const entity = this.primaryColumn ? await this.findOneById(idOrName) : null;
+
+        return entity ?? this.findOneByName(idOrName, options);
     }
 
     async findManyBy(where: Record<string, any>): Promise<T[]> {
@@ -126,12 +136,12 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         const stored = this.store[index];
 
         if (!stored) {
-            return this.append(entity, isUnset(entity.id));
+            return this.append(entity, !this.hasPrimaryKey(entity));
         }
 
         const row: T = Object.assign(cloneRow(stored), clone(pickDefined(entity)));
 
-        this.assertIndexed(row, row.id);
+        this.assertIndexed(row, row);
         this.store[index] = row;
 
         return entity;
@@ -142,7 +152,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async remove(entity: T): Promise<void> {
-        if (!this.isMatchableId(entity.id)) {
+        if (!this.isMatchable(entity)) {
             return;
         }
 
@@ -170,7 +180,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         const row = { ...existing, ...pickDefined(data) };
         const keys = this.uniqueKeys.filter((columns) => columns.some((column) => !isUnset(row[column])));
 
-        this.assertKeysFree(keys, row, existing?.id);
+        this.assertKeysFree(keys, row, existing);
     }
 
     /**
@@ -212,7 +222,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     /**
      * Store rows synchronously, completed by the `defaults`.
      *
-     * @throws EntityConflictError when the id or a unique key is already stored.
+     * @throws EntityConflictError when the primary key or a unique key is already stored.
      */
     seed(entities: Partial<T>[]): T[];
 
@@ -239,14 +249,17 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /**
-     * Store a new row, completed as a database does by the defaults and an id,
-     * and set on the entity what it did not carry. `fillNull` is false for a
-     * save under an own id: the entity it answers leaves out a column that is
-     * null, since it can not be told from an update there.
+     * Store a new row, completed as a database does by the defaults and a
+     * generated primary key, and set on the entity what it did not carry.
+     * `fillNull` is false for a save under an own key: the entity it answers
+     * leaves out a column that is null, since it can not be told from an
+     * update there.
      */
     private append(entity: T, fillNull: boolean = true): T {
-        const missing = Object.entries({ ...this.options.defaults, id: randomUUID() })
-            .filter(([column]) => (column === 'id' ? isUnset(entity.id) : typeof entity[column] === 'undefined'));
+        const { primaryColumn } = this;
+        const generated = primaryColumn ? { [primaryColumn]: randomUUID() } : {};
+        const missing = Object.entries({ ...this.options.defaults, ...generated })
+            .filter(([column]) => (column === primaryColumn ? isUnset(entity[column]) : typeof entity[column] === 'undefined'));
         const row: T = Object.assign(cloneRow(entity), clone(Object.fromEntries(missing)));
 
         this.assertInsertable(row);
@@ -259,10 +272,17 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     private findIndex(entity: T): number {
-        return this.store.findIndex((row) => row.id === entity.id);
+        return this.store.findIndex((row) => this.isSameRow(row, entity));
     }
 
     private assertInsertable(entity: T): void {
+        const missing = this.primaryColumns.filter((column) => isUnset(entity[column]));
+
+        // no conflict: a database refuses null in a column of its primary key
+        if (missing.length > 0) {
+            throw new Error(`The primary key of the ${this.options.entity ?? 'entity'} misses ${missing.join(', ')}.`);
+        }
+
         const index = this.findIndex(entity);
 
         if (index !== -1) {
@@ -273,15 +293,15 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /** Check a row as a SQL unique index does: a key with an unset column is not checked. */
-    private assertIndexed(row: ObjectLiteral, ownId?: unknown): void {
+    private assertIndexed(row: ObjectLiteral, own?: ObjectLiteral): void {
         const keys = this.uniqueKeys.filter((columns) => columns.every((column) => !isUnset(row[column])));
 
-        this.assertKeysFree(keys, row, ownId);
+        this.assertKeysFree(keys, row, own);
     }
 
-    /** Check keys of a row against every stored one but `ownId`. Unset columns are equal. */
-    private assertKeysFree(keys: string[][], row: ObjectLiteral, ownId?: unknown): void {
-        const others = this.store.filter((other) => isUnset(ownId) || other.id !== ownId);
+    /** Check keys of a row against every stored one but `own`. Unset columns are equal. */
+    private assertKeysFree(keys: string[][], row: ObjectLiteral, own?: ObjectLiteral): void {
+        const others = this.store.filter((other) => !own || !this.isSameRow(other, own));
         const isTaken = keys.some((columns) => others.some((other) => (
             columns.every((column) => isEqual(other[column] ?? null, row[column] ?? null))
         )));
@@ -289,6 +309,15 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         if (isTaken) {
             throw this.createConflictError();
         }
+    }
+
+    private get primaryColumns(): string[] {
+        return this.options.primaryColumns ?? ['id'];
+    }
+
+    /** The only column of the primary key, undefined when it is composite. */
+    private get primaryColumn(): string | undefined {
+        return this.primaryColumns.length === 1 ? this.primaryColumns[0] : undefined;
     }
 
     private get uniqueKeys(): string[][] {
@@ -307,14 +336,26 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
     }
 
-    private isMatchableId(id: unknown): boolean {
+    /** Whether every column of the primary key is set: without one the entity is a new row. */
+    private hasPrimaryKey(entity: ObjectLiteral): boolean {
+        return this.primaryColumns.length > 0 && this.primaryColumns.every((column) => !isUnset(entity[column]));
+    }
+
+    private isSameRow(row: ObjectLiteral, entity: ObjectLiteral): boolean {
+        return this.hasPrimaryKey(entity) &&
+            this.primaryColumns.every((column) => isEqual(row[column], entity[column]));
+    }
+
+    /** Whether the single primary column holds a value `isId` accepts. */
+    private isMatchable(row: ObjectLiteral): boolean {
         const { isId = isUUID } = this.options;
+        const id = this.primaryColumn && row[this.primaryColumn];
 
         return typeof id !== 'string' || isId(id);
     }
 
     private matchesWhere(row: T, where: Record<string, any>): boolean {
-        if ('id' in where && !this.isMatchableId(row.id)) {
+        if (this.primaryColumn && this.primaryColumn in where && !this.isMatchable(row)) {
             return false;
         }
 

@@ -14,6 +14,12 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      * every column: set a nullable one to `null` here.
      */
     defaults?: Partial<T>,
+    /**
+     * The columns of the primary key, which together identify a row. A single
+     * one that is unset gets a random UUID on a new row; a new row that misses
+     * a column of a composite key is refused. default: ['id']
+     */
+    primaryColumns?: (keyof T & string)[],
     /** The column a lookup by name matches. default: 'name' */
     nameColumn?: keyof T & string,
     /**
@@ -22,9 +28,9 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      */
     scopeColumns?: (keyof T & string)[],
     /**
-     * Whether a value can be an id of the entity. A read by any other string
-     * finds nothing, and a removal does nothing. default: `isUUID` of
-     * `@repoly/core`
+     * Whether a value can be one of the single primary column. A read by any
+     * other string finds nothing, and a removal does nothing. A composite key
+     * is not checked. default: `isUUID` of `@repoly/core`
      */
     isId?: (value: string) => boolean,
     /** The word for the entity in the message of a conflict. default: 'entity' */
