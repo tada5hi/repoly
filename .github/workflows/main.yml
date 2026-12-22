@@ -81,3 +81,50 @@ jobs:
             - name: Run tests
               run: |
                   npm run test
+
+    tests-database:
+        name: Test (${{ matrix.DB_TYPE }})
+        needs: [build]
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - DB_TYPE: postgres
+                      image: postgres:17
+                      port: 5432
+                      health: pg_isready -h 127.0.0.1 -U postgres
+                    - DB_TYPE: mysql
+                      image: mysql:8.4
+                      port: 3306
+                      health: mysqladmin ping -h 127.0.0.1
+        services:
+            database:
+                image: ${{ matrix.image }}
+                env:
+                    POSTGRES_PASSWORD: start123
+                    POSTGRES_DB: app
+                    MYSQL_ROOT_PASSWORD: start123
+                    MYSQL_DATABASE: app
+                ports:
+                    - ${{ matrix.port }}:${{ matrix.port }}
+                options: >-
+                    --health-cmd="${{ matrix.health }}"
+                    --health-interval=5s
+                    --health-timeout=5s
+                    --health-retries=20
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v6
+
+            - name: Install
+              uses: ./.github/actions/install
+              with:
+                  node-version: ${{ env.PRIMARY_NODE_VERSION }}
+
+            - name: Build
+              uses: ./.github/actions/build
+
+            - name: Run tests
+              run: |
+                  npm run test:${{ matrix.DB_TYPE }} -w packages/typeorm
