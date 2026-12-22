@@ -39,7 +39,7 @@ export type TableDescription = {
     /** The columns of the primary key. */
     primaryProperties: string[],
     /** The columns of each unique constraint and unique index. */
-    uniqueKeys: string[][],
+    uniqueProperties: string[][],
     /** The to-one relations whose foreign key is on the table. */
     references: TableReference[],
 };

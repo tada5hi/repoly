@@ -45,7 +45,7 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      *   when all of its properties are unset. It refuses a second row of one name
      *   without a scope, which the index lets through.
      */
-    uniqueKeys?: (keyof T & string)[][],
+    uniqueProperties?: (keyof T & string)[][],
 };
 
 export type MemoryEntityRepositoryRelationsHandler<T extends ObjectLiteral = ObjectLiteral> = (

@@ -140,7 +140,7 @@ import { MemoryEntityRepository } from '@repoly/memory';
 import { expect, it } from 'vitest';
 
 it('should refuse a taken name', async () => {
-    const users = new MemoryEntityRepository<User>({ uniqueKeys: [['name']] });
+    const users = new MemoryEntityRepository<User>({ uniqueProperties: [['name']] });
     users.seed({ name: 'peter' });
 
     await expect(new UserService(users).register('peter')).rejects.toSatisfy(isEntityConflictError);

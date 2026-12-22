@@ -28,7 +28,7 @@ In tests it takes the place of mocks. A mocked repository answers what the test 
 |---|---|---|
 | **Setup** | Stub the answer of every call the service makes | `seed` the rows, every method works on them |
 | **Assertions** | Which methods were called | Which rows are stored afterwards, with `getAll` |
-| **Duplicates** | Stub a rejection by hand | `uniqueKeys` answers with the `EntityConflictError` of the contract |
+| **Duplicates** | Stub a rejection by hand | `uniqueProperties` answers with the `EntityConflictError` of the contract |
 | **Rollback** | Not covered | A `transaction` that throws restores the rows |
 | **Refactoring the service** | Breaks when it calls another method | Keeps passing while the outcome is the same |
 | **Drift from the database** | Goes unnoticed | The same contract suite runs against `@repoly/typeorm` |
@@ -62,7 +62,7 @@ type Note = {
 const notes: IEntityRepository<Note> = new MemoryEntityRepository<Note>({
     entity: 'note',
     defaults: { text: null },
-    uniqueKeys: [['name']],
+    uniqueProperties: [['name']],
 });
 
 const note = await notes.insert(notes.create({ name: 'todo' }));
@@ -100,7 +100,7 @@ describe('UserService', () => {
     const users = new MemoryEntityRepository<User>({
         entity: 'user',
         defaults: { tenantId: null, active: true },
-        uniqueKeys: [['name', 'tenantId']],
+        uniqueProperties: [['name', 'tenantId']],
     });
 
     beforeEach(() => users.clear());
@@ -156,7 +156,7 @@ members.onValidateRelations((data) => {
 |---|---|---|---|
 | `defaults` | `Partial<T>` | none | Property values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable property to `null` here, as a row of a database carries it. `create` does not apply them. |
 | `primaryProperties` | `(keyof T)[]` | `['id']` | The properties of the primary key, which together identify a row. **Set it to the ones of your entity**, `@repoly/typeorm` reads them from its metadata. |
-| `uniqueKeys` | `(keyof T)[][]` | none | The properties of each unique key. Without it only the primary key is unique. |
+| `uniqueProperties` | `(keyof T)[][]` | none | The properties of each unique key. Without it only the primary key is unique. |
 | `nameProperty` | `keyof T` | `'name'` | The property a lookup by name matches. |
 | `scopeProperties` | `(keyof T)[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
 | `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read that requires any other string finds nothing (below an `or` or a `not`, and negated, such a value is refused with an error, see [Limits](#limits)), and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |

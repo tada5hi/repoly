@@ -25,6 +25,7 @@ Change the shared `@tada5hi/*` config rather than adding a local override, unles
 
 - **ESM only**, 4-space indentation (`.editorconfig`), LF, single quotes, semicolons (all enforced by the shared config).
 - `moduleResolution: bundler`: relative imports carry no file extension.
+- **Property, key, column**: a *property* is one field of an entity, and an option that takes field names is named after it (`primaryProperties`, `uniqueProperties`). A *key* is what identifies a row (primary key, unique key) or an entry of the attribute store. *Column* is for database code only, never for an option or for `core`.
 
 ## File Organization
 

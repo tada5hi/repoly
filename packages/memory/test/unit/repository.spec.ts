@@ -87,7 +87,7 @@ describe('src/repository', () => {
         });
 
         it('should check the unique keys of a new row with the defaults', async () => {
-            const repository = build({ defaults: { scopeId: 'x' }, uniqueKeys: [['name', 'scopeId']] });
+            const repository = build({ defaults: { scopeId: 'x' }, uniqueProperties: [['name', 'scopeId']] });
 
             repository.seed({ name: 'a' });
 
@@ -98,7 +98,7 @@ describe('src/repository', () => {
         });
 
         it('should refuse to seed a row that conflicts', () => {
-            const repository = build({ uniqueKeys: [['name']] });
+            const repository = build({ uniqueProperties: [['name']] });
             const { id } = repository.seed({ name: 'a' });
 
             expect(() => repository.seed({ name: 'a' })).toThrow(EntityConflictError);
@@ -161,7 +161,7 @@ describe('src/repository', () => {
         });
 
         it('should match a date by its value', async () => {
-            const repository = build({ uniqueKeys: [['createdAt']] });
+            const repository = build({ uniqueProperties: [['createdAt']] });
             const row = repository.seed({ name: 'a', createdAt: new Date(0) });
 
             expect(await repository.findOneBy({ createdAt: new Date(0) })).toEqual(row);
@@ -239,7 +239,7 @@ describe('src/repository', () => {
         });
 
         it('should name the entity in the conflict message', async () => {
-            const repository = build({ entity: 'role', uniqueKeys: [['name']] });
+            const repository = build({ entity: 'role', uniqueProperties: [['name']] });
 
             repository.seed({ name: 'a' });
 
@@ -247,7 +247,7 @@ describe('src/repository', () => {
         });
 
         it('should insert a partly unset key that checkUniqueness refuses', async () => {
-            const repository = build({ uniqueKeys: [['name', 'scopeId']] });
+            const repository = build({ uniqueProperties: [['name', 'scopeId']] });
 
             repository.seed({ name: 'a', scopeId: null });
 
@@ -261,7 +261,7 @@ describe('src/repository', () => {
         });
 
         it('should check every unique key and skip one that is unset as a whole', async () => {
-            const repository = build({ uniqueKeys: [['name', 'scopeId'], ['createdAt']] });
+            const repository = build({ uniqueProperties: [['name', 'scopeId'], ['createdAt']] });
 
             repository.seed([
                 { name: 'a', createdAt: new Date(0) },

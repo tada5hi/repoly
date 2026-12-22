@@ -228,7 +228,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         const own = existing && this.buildPrimaryCondition(existing) &&
             and(...this.description.primaryProperties.map((property) => eq(property, existing[property])));
 
-        for (const key of this.description.uniqueKeys) {
+        for (const key of this.description.uniqueProperties) {
             const isEmpty = key.every((property) => isUnset(row[property]));
 
             if (isEmpty) {

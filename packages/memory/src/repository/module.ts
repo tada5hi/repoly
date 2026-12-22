@@ -222,7 +222,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      */
     async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
         const row = { ...existing, ...pickDefined(data) };
-        const keys = this.uniqueKeys.filter((properties) => properties.some((property) => !isUnset(row[property])));
+        const keys = this.uniqueProperties.filter((properties) => properties.some((property) => !isUnset(row[property])));
 
         this.assertKeysFree(keys, row, existing);
     }
@@ -338,7 +338,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** Check a row as a SQL unique index does: a key with an unset property is not checked. */
     private assertIndexed(row: ObjectLiteral, own?: ObjectLiteral): void {
-        const keys = this.uniqueKeys.filter((properties) => properties.every((property) => !isUnset(row[property])));
+        const keys = this.uniqueProperties.filter((properties) => properties.every((property) => !isUnset(row[property])));
 
         this.assertKeysFree(keys, row, own);
     }
@@ -364,8 +364,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
     }
 
-    private get uniqueKeys(): string[][] {
-        return this.options.uniqueKeys ?? [];
+    private get uniqueProperties(): string[][] {
+        return this.options.uniqueProperties ?? [];
     }
 
     private createConflictError(): EntityConflictError {

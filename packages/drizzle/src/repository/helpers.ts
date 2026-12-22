@@ -59,7 +59,7 @@ function isSameKey(a: string[], b: string[]): boolean {
 }
 
 /** An index on an expression or on a part of the rows is no key of the entity: the write alone checks it. */
-function getUniqueKeys(table: PgTable): string[][] {
+function getUniqueProperties(table: PgTable): string[][] {
     const {
         columns, 
         indexes, 
@@ -110,7 +110,7 @@ export function describeTable(relations: AnyRelations, name: string): TableDescr
 
     return {
         primaryProperties: getPrimaryProperties(table),
-        uniqueKeys: getUniqueKeys(table),
+        uniqueProperties: getUniqueProperties(table),
         references: getReferences(relations, name),
     };
 }
