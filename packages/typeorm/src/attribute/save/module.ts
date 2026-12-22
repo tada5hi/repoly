@@ -6,7 +6,7 @@
  */
 
 import type { EntityManager, ObjectLiteral, Repository } from 'typeorm';
-import { isRowLockSupported } from 'typeorm-extension';
+import { saveEntity } from '../../repository/helpers';
 import { runInTransaction } from '../../transaction/module';
 import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
@@ -89,7 +89,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
 ): Promise<T> {
     const { manager } = repository;
     const {
-        write = (target, row) => target.save(row), 
+        write = saveEntity,
         replace, 
         insert = false, 
     } = options;
@@ -138,9 +138,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     let saved: T;
 
     try {
-        saved = isRowLockSupported(manager.dataSource) ?
-            await runInTransaction(manager, run) :
-            await run(manager);
+        saved = await runInTransaction(manager, run);
     } catch (e) {
         // the entity of a write that failed keeps the update date it came with
         if (isTouched && updateDate) {

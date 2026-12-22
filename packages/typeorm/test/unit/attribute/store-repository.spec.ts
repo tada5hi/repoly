@@ -61,6 +61,32 @@ describe('repository/module: attribute store', () => {
         await dataSource.destroy();
     });
 
+    it.each([
+        ['save', (entity: AccountEntity) => accounts.save(entity)],
+        ['saveWithAttributeStore', (entity: AccountEntity) => accounts.saveReplacing(entity)],
+    ])('should hand back an entity that %s stores again without a change', async (_label, save) => {
+        const { id } = await store({ contact: { email: 'foo@example.com' }, locale: 'de' });
+
+        const saved = await save(accounts.create({ id, locale: 'fr' }));
+
+        expect(saved).toEqual({
+            id, 
+            locale: 'fr', 
+            updatedAt: expect.any(Date), 
+        });
+        expect(saved).not.toHaveProperty('tenantId');
+        expect(saved).not.toHaveProperty('contact');
+
+        await save(saved);
+
+        expect(await accounts.findOneById(id)).toMatchObject({
+            name: 'foo',
+            tenantId: 'a',
+            contact: { email: 'foo@example.com' },
+            locale: 'fr',
+        });
+    });
+
     describe('reads', () => {
         let id: string;
 

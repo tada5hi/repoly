@@ -20,7 +20,8 @@ import {
 } from '@rapiq/core';
 import { EntityConflictError } from '@repoly/core';
 import type { DataSource, SelectQueryBuilder } from 'typeorm';
-import { EntityRelationLookupError } from 'typeorm-extension';
+import { EntityPropertyNotFoundError } from 'typeorm';
+import { EntityRelationLookupError, isDatabaseUniqueViolationError } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -30,6 +31,8 @@ import {
 } from 'vitest';
 import type { TypeormEntityRepositoryOptions } from '../../src';
 import { GroupEntity } from '../data/group';
+import { MembershipEntity } from '../data/membership';
+import { MembershipRepository } from '../data/membership-repository';
 import { TokenEntity } from '../data/token';
 import { UserEntity } from '../data/user';
 import { UserRepository } from '../data/user-repository';
@@ -59,7 +62,7 @@ describe('repository/module', () => {
     }));
 
     beforeEach(async () => {
-        dataSource = await createTestDataSource([GroupEntity, TokenEntity, UserEntity]);
+        dataSource = await createTestDataSource([GroupEntity, MembershipEntity, TokenEntity, UserEntity]);
         users = build();
     });
 
@@ -135,9 +138,34 @@ describe('repository/module', () => {
 
     describe('name & scope', () => {
         it('should look up the configured name column', async () => {
-            const { id } = await store({ status: 'bar' });
+            const { id } = await store({ secret: 'bar' });
 
-            expect((await build({ nameColumn: 'status' }).findOneByName('bar'))?.id).toBe(id);
+            expect((await build({ nameColumn: 'secret' }).findOneByName('bar'))?.id).toBe(id);
+        });
+
+        it('should refuse a configured name column the entity does not have', async () => {
+            await expect(build({ nameColumn: 'title' }).findOneByName('foo')).rejects.toThrow(EntityPropertyNotFoundError);
+        });
+
+        it('should look up by id only when the entity has no column of the default name', async () => {
+            const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+            const user = await store();
+            const memberships = new MembershipRepository(dataSource.getRepository(MembershipEntity));
+            const { id } = await memberships.insert(memberships.create({ userId: user.id, groupId: group.id }));
+
+            expect(await memberships.findOneByName('foo')).toBeNull();
+            expect(await memberships.findOneByIdOrName('foo')).toBeNull();
+            expect(await memberships.findOneByIdOrName(randomUUID())).toBeNull();
+            expect((await memberships.findOneByIdOrName(id))?.id).toBe(id);
+        });
+
+        it('should apply the scope of the repository to a lookup by name', async () => {
+            const { id } = await store({ status: 'inactive' });
+
+            expect(await users.findOneByName('foo')).toBeNull();
+            expect(await users.findOneByIdOrName('foo')).toBeNull();
+            // a read without a query builder
+            expect((await users.findOneByIdOrName(id))?.id).toBe(id);
         });
 
         it('should look up by id only without a name column', async () => {
@@ -410,6 +438,31 @@ describe('repository/module', () => {
             });
         });
 
+        it('should leave out what a partial save does not carry, a hidden column included', async () => {
+            const { id } = await store({ secret: 'x' });
+
+            const saved = await users.save(users.create({ id, name: 'bar' }));
+
+            expect(saved).toEqual({ id, name: 'bar' });
+            expect(saved).not.toHaveProperty('tenantId');
+            expect(saved).not.toHaveProperty('secret');
+
+            await users.save(saved);
+
+            expect(await dataSource.getRepository(UserEntity).findOneOrFail({
+                where: { id },
+                select: {
+                    name: true,
+                    tenantId: true,
+                    secret: true,
+                },
+            })).toMatchObject({
+                name: 'bar',
+                tenantId: 'a',
+                secret: 'x',
+            });
+        });
+
         it('should answer a duplicate with a conflict that names the entity', async () => {
             const { id } = await store();
 
@@ -417,6 +470,7 @@ describe('repository/module', () => {
 
             await expect(write).rejects.toBeInstanceOf(EntityConflictError);
             await expect(write).rejects.toThrow('The user already exists.');
+            await expect(write).rejects.toSatisfy((e: Error) => isDatabaseUniqueViolationError(e.cause));
             await expect(users.insert(users.create({ id, name: 'bar' }))).rejects.toBeInstanceOf(EntityConflictError);
             await expect(users.checkUniqueness({ name: 'foo', tenantId: 'a' })).rejects.toThrow('The user already exists.');
         });

@@ -10,8 +10,18 @@ import type { DataSourceOptions, ObjectLiteral, Repository } from 'typeorm';
 import { In, IsNull } from 'typeorm';
 import { isPostgresFamily } from '../transaction/helpers';
 
-/** Translate a condition of the repository contract: null is IS NULL, an array is IN. */
+/**
+ * Translate a condition of the repository contract: null is IS NULL, an array
+ * is IN. An `undefined` value throws: typeorm may be configured to drop such a
+ * condition, which would answer any row.
+ */
 export function translateWhereConditions(where: Record<string, any>): Record<string, any> {
+    const missing = Object.keys(where).find((key) => typeof where[key] === 'undefined');
+
+    if (typeof missing !== 'undefined') {
+        throw new TypeError(`The condition on ${missing} is undefined.`);
+    }
+
     return Object.fromEntries(Object.entries(where).map(([key, value]) => {
         if (value === null) {
             return [key, IsNull()];
@@ -44,13 +54,11 @@ export function resolveWhereConditions(
     where: Record<string, any>,
     isId: (value: string) => boolean,
 ): Record<string, any> | undefined {
-    if (hasUnmatchableId(where, isId)) {
-        return undefined;
-    }
-
-    return translateWhereConditions(Array.isArray(where.id) ?
+    const conditions = translateWhereConditions(Array.isArray(where.id) ?
         { ...where, id: where.id.filter((value) => !hasUnmatchableId({ id: value }, isId)) } :
         where);
+
+    return hasUnmatchableId(where, isId) ? undefined : conditions;
 }
 
 /**
@@ -70,8 +78,9 @@ export function resolveLockMode(
 }
 
 /**
- * The number of required parameters of a constructor. A class that declares
- * none has a `length` of 0 and takes the parameters of the one it extends.
+ * The number of parameters a constructor declares before the first one with a
+ * default value or a rest parameter, an optional one (`?`) included. A class
+ * that declares none has a `length` of 0 and takes the parameters of the one it extends.
  */
 export function countConstructorParameters(input: abstract new (...args: any[]) => unknown): number {
     let current = input;
@@ -102,4 +111,41 @@ export async function insertEntity<T extends ObjectLiteral>(repository: Reposito
     }
 
     return entity;
+}
+
+/** Delete a property by its path, and the embedded objects this leaves empty. */
+function deletePath(target: Record<string, any>, [key, ...rest]: string[]): void {
+    if (typeof key === 'undefined') {
+        return;
+    }
+
+    if (rest.length > 0) {
+        deletePath(target[key], rest);
+    }
+
+    if (rest.length === 0 || Object.keys(target[key]).length === 0) {
+        delete target[key];
+    }
+}
+
+/**
+ * Save an entity and hand it back without the null `Repository.save` sets on
+ * it for each nullable column it did not carry: saved again, that would erase
+ * the stored values. An entity without an id is a new row, whose columns are
+ * null indeed, and keeps them.
+ */
+export async function saveEntity<T extends ObjectLiteral>(repository: Repository<T>, entity: T): Promise<T> {
+    const isNew = entity.id === null || typeof entity.id === 'undefined';
+    const missing = isNew ? [] : repository.metadata.columns.filter((column) => (
+        !column.isVirtual && typeof column.getEntityValue(entity) === 'undefined'
+    ));
+    const saved = await repository.save(entity);
+
+    for (const column of missing) {
+        if (column.getEntityValue(saved) === null) {
+            deletePath(saved, column.propertyPath.split('.'));
+        }
+    }
+
+    return saved;
 }

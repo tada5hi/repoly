@@ -20,7 +20,7 @@ export type TypeormEntityRepositoryOptions = {
     /**
      * The column a lookup by name matches. `false`: the entity has no name,
      * `findOneByName` answers null and `findOneByIdOrName` is a lookup by id.
-     * default: 'name'
+     * default: 'name', or `false` when the entity has no such column
      */
     nameColumn?: string | false,
     /**

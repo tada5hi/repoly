@@ -40,6 +40,7 @@ import {
     insertEntity,
     resolveLockMode,
     resolveWhereConditions,
+    saveEntity,
     translateWhereConditions,
 } from './helpers';
 import type { TypeormEntityRepositoryOptions } from './types';
@@ -93,7 +94,13 @@ export abstract class TypeormEntityRepository<
     async findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
         const qb = this.createNameQueryBuilder(name, options);
 
-        return qb ? this.complete(await qb.getOne()) : null;
+        if (!qb) {
+            return null;
+        }
+
+        this.applyScope(qb);
+
+        return this.complete(await qb.getOne());
     }
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
@@ -188,8 +195,9 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * `lock` is taken by `findOneBy` and `findOneById` alone. Every other read
-     * is a query (`findOneByName`, `findManyBy`, `findMany`,
+     * `lock` is taken by `findOneBy` and `findOneById` alone. A nested call
+     * that names none takes the one of the transaction it runs in. Every other
+     * read is a query (`findOneByName`, `findManyBy`, `findMany`,
      * `findOneWithQuery`) and never locks: postgres refuses to lock a joined
      * or grouped one. Make the locking read the first of the transaction: on
      * mysql (REPEATABLE READ) a plain read before it fixes the snapshot later
@@ -223,7 +231,7 @@ export abstract class TypeormEntityRepository<
             return fn(this);
         }
 
-        const { lock = 'none', join } = options;
+        const { lock = this.options.lock ?? 'none', join } = options;
 
         return runInTransaction(
             this.repository.manager,
@@ -241,19 +249,30 @@ export abstract class TypeormEntityRepository<
      * Override it in a class whose constructor takes anything else, set `lock`
      * in the options of the instance, and build every repository it depends on
      * from `manager` as well: one left on the old manager reads and writes
-     * outside of the transaction. A constructor with more required parameters
-     * is refused, an optional one that is not the options goes unnoticed.
+     * outside of the transaction. A constructor that declares more parameters
+     * is refused, an optional one (`?`) included. One with a default value and
+     * a rest parameter go unnoticed: the instance gets the default.
      */
     protected withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
         const Constructor = this.constructor as new (repository: R) => this;
-        const instance = countConstructorParameters(Constructor) === 1 ?
-            new Constructor(manager.withRepository(this.repository)) :
-            undefined;
+        let instance: this | undefined;
+        let cause: unknown;
+
+        if (countConstructorParameters(Constructor) === 1) {
+            try {
+                instance = new Constructor(manager.withRepository(this.repository));
+            } catch (e) {
+                cause = e;
+            }
+        }
 
         // the constructor takes something else, or the typeorm repository is
         // a class `EntityManager.withRepository` can not rebuild
         if (instance?.repository?.manager !== manager) {
-            throw new Error(`${Constructor.name} has to override withManager: its constructor does not take the typeorm repository alone.`);
+            throw new Error(
+                `${Constructor.name} has to override withManager: its constructor does not take the typeorm repository alone.`,
+                cause ? { cause } : undefined,
+            );
         }
 
         instance.options = { ...this.options, lock };
@@ -290,7 +309,8 @@ export abstract class TypeormEntityRepository<
 
     /**
      * Undefined when the lookup matches nothing: the entity has no name, or a
-     * scope value is `undefined` (its owner could not be resolved).
+     * scope value is `undefined` (its owner could not be resolved). The caller
+     * runs `applyScope` on the builder (`fetchOneWithQuery` does).
      */
     protected createNameQueryBuilder(
         name: string,
@@ -298,7 +318,7 @@ export abstract class TypeormEntityRepository<
     ): SelectQueryBuilder<T> | undefined {
         const {
             alias,
-            nameColumn = 'name',
+            nameColumn = this.repository.metadata.findColumnWithPropertyPath('name') ? 'name' : false,
             scopeColumns = [],
         } = this.options;
         const { scope = {} } = options;
@@ -333,13 +353,13 @@ export abstract class TypeormEntityRepository<
         try {
             return await write();
         } catch (e) {
-            throw isDatabaseUniqueViolationError(e) ? this.createConflictError() : e;
+            throw isDatabaseUniqueViolationError(e) ? this.createConflictError(e) : e;
         }
     }
 
     /** The write of `save`, run by `persist`. */
     protected async saveRow(entity: T): Promise<T> {
-        return this.writeRow(entity, (repository) => repository.save(entity));
+        return this.writeRow(entity, (repository) => saveEntity(repository, entity));
     }
 
     /** The write of `insert`, run by `persist`. */
@@ -382,9 +402,14 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * Narrow a query read to the rows the repository serves. The builder of
-     * `findMany` is grouped by the id, but typeorm counts without the
-     * grouping: a HAVING gives a wrong `total` on a full page, a WHERE does not.
+     * Narrow the reads that run a query builder to the rows the repository
+     * serves: `findMany`, `findOneWithQuery` and a lookup by name. It does not
+     * narrow `findOneById`, `findOneBy` and `findManyBy`, which take their
+     * condition from the caller, so it is no tenancy guard by itself.
+     *
+     * The builder of `findMany` is grouped by the id, but typeorm counts
+     * without the grouping: a HAVING gives a wrong `total` on a full page, a
+     * WHERE does not.
      */
     protected applyScope(_qb: SelectQueryBuilder<T>): void {
         // every row by default
@@ -404,10 +429,12 @@ export abstract class TypeormEntityRepository<
         return this.repository.manager.dataSource;
     }
 
+    /** Whether a value can be an id of the entity, by `options.isId`. */
     private get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
     }
 
+    /** Load the keys of a row read by id or name that are stored elsewhere, and extend it. */
     private async complete(entity: T | null): Promise<T | null> {
         if (entity) {
             await this.hydrateKeys(entity);
@@ -417,12 +444,19 @@ export abstract class TypeormEntityRepository<
         return entity;
     }
 
+    /**
+     * Apply a decoded query with the schema, the key resolvers and the
+     * required columns of the options. Fetch the rows with `fetchMany` or
+     * `fetchOne` and hand them `complete`: any other fetch ships what a field
+     * condition denies.
+     */
     private applyQuery(qb: SelectQueryBuilder<T>, query?: IQuery): ApplyQueryOutput {
         const { query: options, requiredColumns } = this.options;
 
         return applyQuery(qb, query, { ...options, requiredColumns });
     }
 
+    /** Narrow a builder by `applyScope`, apply a decoded query to it, and answer its row extended. */
     private async fetchOneWithQuery(qb: SelectQueryBuilder<T>, query?: IQuery): Promise<T | null> {
         this.applyScope(qb);
 
@@ -449,7 +483,7 @@ export abstract class TypeormEntityRepository<
             write(this.repository);
     }
 
-    private createConflictError(): EntityConflictError {
-        return new EntityConflictError({ entity: this.options.entity });
+    private createConflictError(cause?: unknown): EntityConflictError {
+        return new EntityConflictError({ entity: this.options.entity, cause });
     }
 }

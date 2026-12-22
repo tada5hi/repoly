@@ -70,6 +70,27 @@ class WithContext extends TypeormEntityRepository<RecordEntity> {
     }
 }
 
+/** Fails inside of the constructor when it is handed a typeorm repository. */
+class WithSource extends TypeormEntityRepository<RecordEntity> {
+    constructor(source: DataSource) {
+        super(source.getRepository(RecordEntity), {
+            alias: 'record',
+            target: RecordEntity,
+            entity: 'record',
+        });
+    }
+
+    bind(manager: EntityManager): this {
+        return this.withManager(manager, 'none');
+    }
+}
+
+class WithOptionalDependency extends LockingRepository {
+    constructor(repository: Repository<RecordEntity>, readonly dependency?: unknown) {
+        super(repository);
+    }
+}
+
 describe('repository/module: withManager', () => {
     let dataSource: DataSource;
 
@@ -131,5 +152,13 @@ describe('repository/module: withManager', () => {
         expect(() => new WithDependency(repository, {}).bind(dataSource.manager, 'none')).toThrow(/withManager/);
         expect(() => new Inheriting(repository, {}).bind(dataSource.manager, 'none')).toThrow(/withManager/);
         expect(() => new WithContext({ repository }).bind(dataSource.manager)).toThrow(/withManager/);
+        expect(() => new WithOptionalDependency(repository).bind(dataSource.manager, 'none')).toThrow(/withManager/);
+    });
+
+    it('should refuse a class whose constructor fails, with the error as cause', () => {
+        expect(() => new WithSource(dataSource).bind(dataSource.manager)).toThrow(expect.objectContaining({
+            message: expect.stringContaining('withManager'),
+            cause: expect.any(TypeError),
+        }));
     });
 });

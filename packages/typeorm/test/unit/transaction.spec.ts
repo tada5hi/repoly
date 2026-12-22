@@ -218,11 +218,23 @@ describe('repository/module: transaction', () => {
                 });
             });
 
-            it('should not pass the lock of the outer transaction on', async () => {
+            it.each([true, false])('should pass the lock of the outer transaction on (join: %s)', async (join) => {
                 const { id } = await store();
 
                 await records.transaction(async (tx) => {
-                    await tx.transaction((nested) => nested.findOneBy({ id }));
+                    await tx.transaction(async (nested) => {
+                        await nested.findOneBy({ id });
+
+                        expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(true);
+                    }, { join });
+                }, { lock: 'update' });
+            });
+
+            it('should take no lock in a nested transaction that asks for none', async () => {
+                const { id } = await store();
+
+                await records.transaction(async (tx) => {
+                    await tx.transaction((nested) => nested.findOneBy({ id }), { lock: 'none' });
 
                     expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(false);
                 }, { lock: 'update' });
