@@ -30,7 +30,7 @@ import {
 } from 'typeorm-extension';
 import { hydrateAttributeStore } from '../attribute/read/module';
 import { saveWithAttributeStore } from '../attribute/save/module';
-import { carryAttributeStoreKeys } from '../attribute/store/helpers';
+import { carryAttributeStoreKeys, getAttributeParentMetadata } from '../attribute/store/helpers';
 import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
 import { runInTransaction } from '../transaction';
@@ -39,6 +39,7 @@ import {
     hasPrimaryKey,
     hasUnmatchableId,
     insertEntity,
+    rememberPrimaryKey,
     resolveLockMode,
     resolveWhereConditions,
     saveEntity,
@@ -165,21 +166,24 @@ export abstract class TypeormEntityRepository<
     async remove(entity: T): Promise<void> {
         const { metadata } = this.repository;
         const { primaryColumn } = this;
-        const key = metadata.primaryColumns.map((column) => column.getEntityValue(entity));
+        const id = primaryColumn && metadata.primaryColumns[0]?.getEntityValue(entity);
 
         // no row to remove, and typeorm refuses an entity without its key
         if (
             !hasPrimaryKey(metadata, entity) ||
-            (primaryColumn && hasUnmatchableId({ [primaryColumn]: key[0] }, this.isId, primaryColumn))
+            (primaryColumn && hasUnmatchableId({ [primaryColumn]: id }, this.isId, primaryColumn))
         ) {
             return;
         }
 
         await this.beforeRemove(entity);
-        await this.repository.remove(entity);
 
         // typeorm clears it, the contract keeps it
-        metadata.primaryColumns.forEach((column, index) => column.setEntityValue(entity, key[index]));
+        const restore = rememberPrimaryKey(metadata, entity);
+
+        await this.repository.remove(entity);
+
+        restore();
     }
 
     /**
@@ -475,8 +479,11 @@ export abstract class TypeormEntityRepository<
         return this.primaryColumnPaths;
     }
 
-    /** The only primary column, undefined when the entity has a composite key or none. */
-    private get primaryColumn(): string | undefined {
+    /**
+     * The only primary column, undefined when the entity has a composite key or
+     * none: what `resolveWhereConditions` takes for a read of your own.
+     */
+    protected get primaryColumn(): string | undefined {
         return this.primaryColumns.length === 1 ? this.primaryColumns[0] : undefined;
     }
 
@@ -502,7 +509,16 @@ export abstract class TypeormEntityRepository<
      * condition denies.
      */
     protected applyQuery(qb: SelectQueryBuilder<T>, query?: IQuery): ApplyQueryOutput {
-        const { query: options, requiredColumns } = this.options;
+        const {
+            attributes,
+            query: options,
+            requiredColumns,
+        } = this.options;
+
+        if (attributes) {
+            // refuses a parent the store can not serve, also when no key of it is queried
+            getAttributeParentMetadata(this.repository.manager, attributes);
+        }
 
         return applyQuery(qb, query, { ...options, requiredColumns });
     }

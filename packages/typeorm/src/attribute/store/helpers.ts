@@ -47,8 +47,9 @@ export function buildAttributeScope(
 
 /**
  * The metadata of the entity the rows of a store belong to: the target of
- * the relation behind `foreignKey`. Every use of a store gets here, so this
- * refuses a parent the one column of `foreignKey` can not name.
+ * the relation behind `foreignKey`. Refuses a parent the one column of
+ * `foreignKey` can not name: every read and write through the store gets
+ * here, and every query of a repository that has one.
  */
 export function getAttributeParentMetadata(
     manager: EntityManager,

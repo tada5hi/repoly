@@ -46,6 +46,32 @@ export function hasPrimaryKey(metadata: EntityMetadata, entity: ObjectLiteral): 
 }
 
 /**
+ * Remember the primary key of an entity, which typeorm clears on a removal.
+ * The function answered restores the properties as they were: one may hold the
+ * object of a relation, whose key typeorm clears in place.
+ */
+export function rememberPrimaryKey(metadata: EntityMetadata, entity: ObjectLiteral): () => void {
+    const restores = metadata.primaryColumns.map((column) => {
+        const parents = column.propertyPath.split('.').slice(0, -1);
+        const target = parents.reduce((value, name) => value?.[name], entity);
+        const property = target && Object.getOwnPropertyDescriptor(target, column.propertyName);
+        const value = column.getEntityValue(entity);
+
+        return () => {
+            if (target && property) {
+                Object.defineProperty(target, column.propertyName, property);
+            }
+
+            if (column.getEntityValue(entity) !== value) {
+                column.setEntityValue(entity, value);
+            }
+        };
+    });
+
+    return () => restores.forEach((restore) => restore());
+}
+
+/**
  * Whether the condition names an id no row can have, or a list of such ids only. Checked before the query,
  * every database answers the same: postgres refuses to parse a malformed uuid,
  * where sqlite and mysql compare and miss.

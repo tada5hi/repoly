@@ -22,6 +22,7 @@ import { OrderEntity } from '../../data/order';
 import { OrderLabelEntity } from '../../data/order-label';
 import { OrderLineEntity } from '../../data/order-line';
 import { OrderLineAttributeEntity } from '../../data/order-line-attribute';
+import { ORDER_LINE_ATTRIBUTE_STORE, OrderLineAttributeParentRepository } from '../../data/order-line-attribute-parent';
 import { RegionEntity } from '../../data/region';
 import { RegionAttributeEntity } from '../../data/region-attribute';
 import { RegionAttributeRepository } from '../../data/region-attribute-repository';
@@ -186,11 +187,7 @@ describe('attribute (primary key of the parent)', () => {
             OrderLineAttributeEntity,
         ]);
 
-        const store = {
-            target: OrderLineAttributeEntity, 
-            foreignKey: 'orderNumber', 
-            attributes: true, 
-        };
+        const store = ORDER_LINE_ATTRIBUTE_STORE;
         const repository = dataSource.getRepository(OrderLineEntity);
         const line = repository.create({
             orderNumber: '1', 
@@ -202,5 +199,16 @@ describe('attribute (primary key of the parent)', () => {
         await expect(saveWithAttributeStore(repository, store, line)).rejects.toThrow(message);
         await expect(hydrateAttributeStore(dataSource.manager, store, [line], { attributes: true }))
             .rejects.toThrow(message);
+
+        const lines = new OrderLineAttributeParentRepository(repository);
+
+        for (const query of [
+            defineQuery(),
+            defineQuery({ fields: ['name', 'attributes.size'] }),
+            defineQuery({ filters: { 'attributes.size': 3 } }),
+        ]) {
+            await expect(lines.findMany(query)).rejects.toThrow(TypeError);
+            await expect(lines.findMany(query)).rejects.toThrow(message);
+        }
     });
 });

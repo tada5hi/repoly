@@ -23,7 +23,11 @@ import { OrderEntity } from '../data/order';
 import { OrderLabelEntity } from '../data/order-label';
 import { OrderLineEntity } from '../data/order-line';
 import { OrderLineRepository } from '../data/order-line-repository';
+import { OrderNoteEntity } from '../data/order-note';
+import { OrderNoteRepository } from '../data/order-note-repository';
 import { OrderRepository } from '../data/order-repository';
+import { OverviewEntity } from '../data/overview';
+import { OverviewRepository } from '../data/overview-repository';
 import { createTestDataSource } from '../data-source';
 
 describe('repository/module (primary key)', () => {
@@ -32,7 +36,7 @@ describe('repository/module (primary key)', () => {
     let lines: OrderLineRepository;
 
     beforeEach(async () => {
-        dataSource = await createTestDataSource([OrderEntity, OrderLabelEntity, OrderLineEntity]);
+        dataSource = await createTestDataSource([OrderEntity, OrderLabelEntity, OrderLineEntity, OrderNoteEntity, OverviewEntity]);
         orders = new OrderRepository(dataSource.getRepository(OrderEntity));
         lines = new OrderLineRepository(dataSource.getRepository(OrderLineEntity));
 
@@ -54,7 +58,9 @@ describe('repository/module (primary key)', () => {
     });
 
     afterEach(async () => {
-        await dataSource.destroy();
+        if (dataSource.isInitialized) {
+            await dataSource.destroy();
+        }
     });
 
     it('should provide the primary columns of the metadata', () => {
@@ -123,5 +129,31 @@ describe('repository/module (primary key)', () => {
 
         expect(line).toMatchObject({ position: 1, order: { number: '1' } });
         expect(await lines.findManyBy({ orderNumber: '1' })).toHaveLength(1);
+    });
+
+    it('should serve an entity without a primary column', async () => {
+        const overviews = new OverviewRepository(dataSource.getRepository(OverviewEntity));
+
+        expect(await overviews.findOneByIdOrName('a')).toEqual({ name: 'a' });
+        expect(await overviews.findMany(new Query())).toEqual({ data: [{ name: 'a' }], meta: { total: 1 } });
+
+        // a query would fail on a closed connection
+        await dataSource.destroy();
+
+        await expect(overviews.findOneById('a')).rejects.toThrow(TypeError);
+        await expect(overviews.findOneById('a'))
+            .rejects.toThrow('A lookup by id requires a single primary column, the overview has 0.');
+    });
+
+    it('should keep the relation a key column shares its property with on a removal', async () => {
+        const notes = new OrderNoteRepository(dataSource.getRepository(OrderNoteEntity));
+        const order = await orders.findOneBy({ number: '1' });
+        // `create` of typeorm fails on such a mapping
+        const note = await notes.insert({ kind: 'a', order: order! });
+
+        await notes.remove(note);
+
+        expect(note).toEqual({ kind: 'a', order: { number: '1', name: 'order-1' } });
+        expect(await notes.findManyBy({})).toEqual([]);
     });
 });
