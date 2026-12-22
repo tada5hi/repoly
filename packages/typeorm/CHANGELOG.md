@@ -1,0 +1,45 @@
+# Changelog
+
+## 0.1.0 (2026-12-22)
+
+
+### Features
+
+* **typeorm:** add the attribute repository ([448553e](https://github.com/tada5hi/repoly/commit/448553e4da51aba7188f56317a55c290f41e34b7))
+* **typeorm:** add the attribute store ([c389e4f](https://github.com/tada5hi/repoly/commit/c389e4f87780a1468ac09e60b4856841e92d3cc4))
+* **typeorm:** add the entity repository base class ([c176902](https://github.com/tada5hi/repoly/commit/c17690296b39922d2f552bf0648e120f82fe42bd))
+* **typeorm:** add transactions with row locks ([d50386a](https://github.com/tada5hi/repoly/commit/d50386a15998e3bdb5fe9f1c50a1f5528643bf94))
+* **typeorm:** export runInTransaction ([4845cf2](https://github.com/tada5hi/repoly/commit/4845cf251ed58a70853903f0b3b7108a9055ab47))
+* **typeorm:** open the read parts of the repository to subclasses ([344b64d](https://github.com/tada5hi/repoly/commit/344b64d28c30275502534b8e1c2012cd36fb6340))
+* **typeorm:** read by typed records and built conditions ([87348ac](https://github.com/tada5hi/repoly/commit/87348ac95d20483bc661f63d7bec263b54ed8dc3))
+* **typeorm:** take the primary key from the entity metadata ([bbdfa3e](https://github.com/tada5hi/repoly/commit/bbdfa3e6d0e080511492b926435ac7ee0d69b690))
+* validate custom attributes and rename the store options ([#10](https://github.com/tada5hi/repoly/issues/10)) ([753e62b](https://github.com/tada5hi/repoly/commit/753e62baa81ede7c1ab86414aa58f992c49ecbb2))
+
+
+### Bug Fixes
+
+* **typeorm:** answer a missing relation with an entity validation error ([d18375f](https://github.com/tada5hi/repoly/commit/d18375f451c27fc564e58df11bbeb64c3aae48eb))
+* **typeorm:** answer the stored row of a partial attribute update ([6e2f345](https://github.com/tada5hi/repoly/commit/6e2f34565be4aadfe497ed13e6d013ceeb8cff51))
+* **typeorm:** answer the stored row of an attribute write ([0e12d1f](https://github.com/tada5hi/repoly/commit/0e12d1fa4b45a81839cc404fa7559ca88f59be4c))
+* **typeorm:** copy the scope columns onto the written attribute rows only ([c6aac11](https://github.com/tada5hi/repoly/commit/c6aac111348299c13422e0915462b5ce129a6598))
+* **typeorm:** correct checks in a transaction and merged references ([ce16756](https://github.com/tada5hi/repoly/commit/ce167563910fdde40f9cf59f1e0fdc4ff3cd6270))
+* **typeorm:** hand back a partial save without erasing columns ([5ff4f2c](https://github.com/tada5hi/repoly/commit/5ff4f2cbda0e64abefff3f20531c018de0706d69))
+* **typeorm:** harden the writes of the attribute store ([d26f6e1](https://github.com/tada5hi/repoly/commit/d26f6e1e7c677ad622721be294716f3f40ce4ef2))
+* **typeorm:** keep a postgres transaction usable after a conflict and reject when it is aborted ([eebd9cf](https://github.com/tada5hi/repoly/commit/eebd9cf17f3db69d20cff5ac68aa24ddf9464287))
+* **typeorm:** keep options and ids, drop unmatchable ids and declare the rapiq peers ([40e033e](https://github.com/tada5hi/repoly/commit/40e033e73c146c17d8a706ad5dea973c3162404b))
+* **typeorm:** keep the relation of a key on a removal and refuse a composite store parent on a query ([0dbeceb](https://github.com/tada5hi/repoly/commit/0dbeceb86074040fabbffcfa4ea7a780827254db))
+* **typeorm:** leave internal rows alone in the attribute repository ([066ef7c](https://github.com/tada5hi/repoly/commit/066ef7cefe57d790ae7da197120266b9660f45b4))
+* **typeorm:** leave no timestamp expression on a saved entity ([55ad8ff](https://github.com/tada5hi/repoly/commit/55ad8ff41d17649cb27910c548a5fe06ea892cb3))
+* **typeorm:** let a merged reference value win over an attached entity ([56a9950](https://github.com/tada5hi/repoly/commit/56a995031d673a11c7690cbedb3593616c551a07))
+* **typeorm:** let the checks of a transaction see its own writes ([bbd3d51](https://github.com/tada5hi/repoly/commit/bbd3d51b37a2c151b420f7b0f87e13af7c04d8f6))
+* **typeorm:** remove the savepoint around every write of a postgres transaction ([b3e4a7d](https://github.com/tada5hi/repoly/commit/b3e4a7dd552f7a890ae4e5983f157d49dc35cea6))
+* **typeorm:** stamp an attribute-only write with the database clock ([9793386](https://github.com/tada5hi/repoly/commit/9793386c70400455d75cd95c2009647e66496040))
+* **typeorm:** type the read of the stored update date ([d969393](https://github.com/tada5hi/repoly/commit/d969393d5bab4c7cdb53e54ec2ae4e386dc1534a))
+* **typeorm:** write through the store in the attribute repository ([3a79255](https://github.com/tada5hi/repoly/commit/3a79255839c216323e081ff01516a25e24cf9761))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * repoly bumped from ^0.0.0 to ^0.1.0

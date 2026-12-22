@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.1.0 (2026-12-22)
+
+
+### Features
+
+* **memory:** add the in-memory repository and the contract suite ([ecf526f](https://github.com/tada5hi/repoly/commit/ecf526fe446e6dcc28750d0bf0b87add4b7ecb7c))
+* **memory:** evaluate conditions and list queries with the rapiq adapter ([fde1e7c](https://github.com/tada5hi/repoly/commit/fde1e7c964d9b3e5926c0bd03fd95b7ff7da158f))
+* **memory:** identify a row by configurable primary columns ([20b7e16](https://github.com/tada5hi/repoly/commit/20b7e1640413688cd9c86c609d768acee639da1e))
+
+
+### Bug Fixes
+
+* **memory:** keep absent columns on save and compare null keys in checkUniqueness ([c3cebd8](https://github.com/tada5hi/repoly/commit/c3cebd8809cd0f04e9253b85cecb8c531cd47287))
+* **memory:** match the typeorm repository ([917ecb5](https://github.com/tada5hi/repoly/commit/917ecb58f724aa05a0aab67d14131ab25cd4850f))
+* **memory:** refuse grouped queries, misplaced ids and operators in a scope ([75b51e8](https://github.com/tada5hi/repoly/commit/75b51e8bbf58c135d4911f97e1fe40985920a3bd))
+* **memory:** skip undefined values in merge ([18311ee](https://github.com/tada5hi/repoly/commit/18311eecf4170eb9a929a2d5349fccb7055bbab4))
+* **typeorm:** answer a missing relation with an entity validation error ([d18375f](https://github.com/tada5hi/repoly/commit/d18375f451c27fc564e58df11bbeb64c3aae48eb))
+* **typeorm:** leave no timestamp expression on a saved entity ([55ad8ff](https://github.com/tada5hi/repoly/commit/55ad8ff41d17649cb27910c548a5fe06ea892cb3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * repoly bumped from ^0.0.0 to ^0.1.0

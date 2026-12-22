@@ -1,5 +1,6 @@
 {
-    "packages/core": "0.0.0",
-    "packages/typeorm": "0.0.0",
-    "packages/memory": "0.0.0"
+    "packages/core": "0.1.0",
+    "packages/typeorm": "0.1.0",
+    "packages/memory": "0.1.0",
+    "packages/drizzle": "0.1.0"
 }
