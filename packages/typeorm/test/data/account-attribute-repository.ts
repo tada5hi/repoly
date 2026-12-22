@@ -9,7 +9,7 @@ import type { IQuery } from '@rapiq/core';
 import type { EntityManager, Repository } from 'typeorm';
 import { TypeormAttributeRepository } from '../../src';
 import { AccountAttributeEntity } from './account-attribute';
-import { ACCOUNT_CUSTOM_KEYS_MAX } from './account-repository';
+import { ACCOUNT_ATTRIBUTE_STORE } from './account-repository';
 
 export class AccountAttributeRepository extends TypeormAttributeRepository<AccountAttributeEntity> {
     constructor(repository: Repository<AccountAttributeEntity>) {
@@ -17,8 +17,7 @@ export class AccountAttributeRepository extends TypeormAttributeRepository<Accou
             alias: 'accountAttribute',
             target: AccountAttributeEntity,
             entity: 'account attribute',
-            foreignKey: 'accountId',
-            customKeysMax: ACCOUNT_CUSTOM_KEYS_MAX,
+            store: ACCOUNT_ATTRIBUTE_STORE,
         });
     }
 

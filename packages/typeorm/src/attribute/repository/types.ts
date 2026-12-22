@@ -6,16 +6,13 @@
  */
 
 import type { TypeormEntityRepositoryOptions } from '../../repository/types';
+import type { AttributeStore } from '../store/types';
 
 export type TypeormAttributeRepositoryOptions = TypeormEntityRepositoryOptions & {
     /**
-     * The column of a row that names its parent. The row entity declares a
-     * many-to-one relation to the parent over it.
+     * The attribute store the rows belong to, the one the repository of the
+     * parent has as `attributes`: both writers of a row then agree on its
+     * foreign key, its bound, its scope columns and the names without a hash.
      */
-    foreignKey: string,
-    /**
-     * A parent holds at most this many custom rows.
-     * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `@repoly/core`
-     */
-    customKeysMax?: number,
+    store: AttributeStore,
 };

@@ -25,7 +25,7 @@ import { AccountAttributeEntity } from '../../data/account-attribute';
 import { AccountAttributeRepository } from '../../data/account-attribute-repository';
 import { ACCOUNT_CUSTOM_KEYS_MAX, AccountRepository } from '../../data/account-repository';
 import { createTestDataSource, databaseType } from '../../data-source';
-import { waitForBlockedStatement } from '../../lock';
+import { isRowLocked, waitForBlockedStatement } from '../../lock';
 
 describe('attribute/repository', () => {
     let dataSource: DataSource;
@@ -226,6 +226,153 @@ describe('attribute/repository', () => {
         });
     });
 
+    describe('store', () => {
+        const hashes = async () => Object.fromEntries(
+            (await readAttributeRows(dataSource, accountId, 'custom')).map((row) => [row.name, row.valueHash]),
+        );
+
+        it('should store no hash for a name the store lists as unhashed, with every write', async () => {
+            const row = await add('secret', 's3cret');
+
+            await add('level', 3);
+
+            expect(await hashes()).toEqual({ secret: null, level: hashAttributeValue('3') });
+
+            await attributes.save(attributes.merge((await attributes.findOneById(row.id))!, { value: 'changed' }));
+            // the name is the one of the stored row
+            await attributes.save(attributes.create({ id: row.id, value: 'again' }));
+
+            expect(await hashes()).toEqual({ secret: null, level: hashAttributeValue('3') });
+
+            await attributes.insert(attributes.create({
+                accountId: (await accounts.insert(accounts.create({ name: 'bar' }))).id,
+                name: 'secret',
+                value: 's3cret',
+            }));
+
+            expect((await readAttributeRows(dataSource, accountId, 'custom'))[1]).toMatchObject({ value: 'again', valueHash: null });
+        });
+
+        it('should keep the hash of a secret the parent wrote away', async () => {
+            const parent = await accounts.findOneBy({ id: accountId });
+
+            await accounts.save(accounts.merge(parent!, { attributes: { secret: 'a' } }));
+
+            const row = await attributes.findOneBy({ accountId, name: 'secret' });
+
+            await attributes.save(attributes.merge(row!, { value: 'b' }));
+
+            expect(await hashes()).toEqual({ secret: null });
+        });
+
+        it.each(['save', 'insert'] as const)('should set the scope columns of a row to the ones of its parent (%s)', async (method) => {
+            const row = await attributes[method](attributes.create({
+                accountId,
+                name: 'level',
+                value: 3,
+            }));
+            const other = await attributes[method](attributes.create({
+                accountId,
+                name: 'other',
+                value: 4,
+                tenantId: 'foreign',
+            }));
+
+            expect(row.tenantId).toBe('a');
+            expect(other.tenantId).toBe('a');
+            expect((await readAttributeRows(dataSource, accountId, 'custom')).map((entity) => entity.tenantId)).toEqual(['a', 'a']);
+        });
+
+        it('should set the scope columns of an updated row to the ones of its parent', async () => {
+            const { id } = await add('level', 3);
+
+            await dataSource.getRepository(AccountAttributeEntity).update({ id }, { tenantId: 'stale' });
+
+            const saved = await attributes.save(attributes.create({
+                id, 
+                value: 4, 
+                tenantId: 'foreign', 
+            }));
+
+            expect(saved.tenantId).toBe('a');
+            expect((await readAttributeRows(dataSource, accountId, 'custom'))[0]?.tenantId).toBe('a');
+        });
+
+        it.each(['__proto__', 'constructor', 'prototype'])('should refuse a row named %s', async (name) => {
+            await expect(add(name, 1)).rejects.toThrow(`An attribute can not be named ${name}.`);
+
+            expect(await count()).toBe(0);
+        });
+    });
+
+    describe('partial update', () => {
+        it('should keep the stored value of an update that leaves the value out', async () => {
+            const { id } = await add('level', 3);
+
+            const saved = await attributes.save(attributes.create({
+                id, 
+                accountId, 
+                name: 'renamed', 
+            }));
+
+            expect(saved).toMatchObject({
+                id,
+                name: 'renamed',
+                value: 3,
+                valueType: 'number',
+            });
+            expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{
+                name: 'renamed',
+                value: '3',
+                valueType: 'number',
+                valueHash: hashAttributeValue('3'),
+            }]);
+        });
+
+        it('should keep the value of a row a projection read without it', async () => {
+            await add('level', { a: 1 });
+
+            const { data } = await attributes.findMany(defineQuery({ fields: ['name'] }));
+
+            expect(data[0]?.value).toBeUndefined();
+
+            await attributes.save(attributes.merge(data[0]!, { name: 'renamed' }));
+
+            expect((await attributes.findOneBy({ accountId, name: 'renamed' }))?.value).toEqual({ a: 1 });
+        });
+
+        it('should store null for an update that names it', async () => {
+            const { id } = await add('level', 3);
+
+            await attributes.save(attributes.create({ id, value: null }));
+
+            expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{ value: 'null', valueType: 'json' }]);
+        });
+
+        it('should update a row that leaves its parent out, also at the bound', async () => {
+            await fill(ACCOUNT_CUSTOM_KEYS_MAX);
+
+            const current = await attributes.findOneBy({ accountId, name: 'k1' });
+            const saved = await attributes.save(attributes.create({ id: current!.id, value: 'updated' }));
+
+            expect(saved).toMatchObject({
+                accountId,
+                name: 'k1',
+                value: 'updated',
+                tenantId: 'a',
+            });
+            expect((await attributes.findOneById(current!.id))).toMatchObject({ accountId, value: 'updated' });
+            expect(await count()).toBe(ACCOUNT_CUSTOM_KEYS_MAX);
+        });
+
+        it('should refuse the partial update of a row that is not stored', async () => {
+            await expect(attributes.save(attributes.create({ id: randomUUID(), value: 1 })))
+                .rejects.toSatisfy(isEntityNotFoundError);
+
+            expect(await count()).toBe(0);
+        });
+    });
+
     describe('capacity', () => {
         it('should hold a parent to the custom rows of the options', async () => {
             await fill(ACCOUNT_CUSTOM_KEYS_MAX);
@@ -350,6 +497,16 @@ describe('attribute/repository', () => {
             for (const result of refused) {
                 expect(isEntityValidationError(result.reason)).toBe(true);
             }
+        });
+
+        it('should lock the parent of an update that leaves it out', async () => {
+            const { id } = await add('level', 3);
+
+            await attributes.transaction(async (tx) => {
+                await tx.save(tx.create({ id, value: 4 }));
+
+                expect(await isRowLocked(dataSource, AccountEntity, accountId)).toBe(true);
+            });
         });
 
         it('should write in the transaction that is open, on the repository it hands out', async () => {
