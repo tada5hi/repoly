@@ -33,6 +33,32 @@ function assertOperand(field: string, value: unknown): void {
     }
 }
 
+/** Whether a value is a plain object, by the prototype: one of another realm counts. */
+function isRecord(value: unknown): value is ObjectLiteral {
+    if (!isObject(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+
+    return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+/**
+ * Refuse an operand that looks like operators (`{ $ne: 'a' }`), which came
+ * unchecked from outside. No adapter reads it as operators, but each database
+ * does something else with it. Another object is the document of a JSON column.
+ */
+function assertNoOperators(field: string, value: unknown): void {
+    const holdsOperators = [value].flat().some((el) => (
+        isRecord(el) && Object.keys(el).some((key) => key.startsWith('$'))
+    ));
+
+    if (holdsOperators) {
+        throw new TypeError(`The value of the condition on ${field} holds operators.`);
+    }
+}
+
 /**
  * Refuse what rapiq reads as null (an `undefined` operand) or drops (a group
  * without a condition). An empty AND is true, which changes nothing as long as
@@ -68,6 +94,7 @@ function assertCondition(condition: ICondition | undefined, prefix: string = '',
         assertCondition(condition.value, `${field}.`, false);
     } else {
         assertOperand(field, condition.value);
+        assertNoOperators(field, condition.value);
     }
 }
 
@@ -95,9 +122,14 @@ function assertRecord(input: ObjectLiteral, path: string = ''): void {
 /**
  * The filters of a `where` of the contract, for an implementation of it.
  * `defineFilters` of rapiq drops what is `undefined` or empty, which would
- * widen the read: it is refused here.
+ * widen the read: it is refused here. Every `where` of the contract is
+ * normalised here and nowhere else.
  *
- * @throws TypeError when an operand is `undefined`, or a group or an object
+ * Meant for implementers of `IEntityRepository`; a caller passes its `where`
+ * to the repository.
+ *
+ * @throws TypeError when the input is neither a condition nor a plain object,
+ * an operand is `undefined` or looks like operators, or a group or an object
  * holds no condition.
  */
 export function defineEntityFilters<T extends ObjectLiteral = ObjectLiteral>(
@@ -105,23 +137,43 @@ export function defineEntityFilters<T extends ObjectLiteral = ObjectLiteral>(
 ): IFilters {
     if (isCondition(where)) {
         assertCondition(where);
-    } else {
-        assertRecord(where);
+
+        return defineFilters<T>(where);
     }
 
-    return defineFilters<T>(where);
+    // without a key of its own it would match every row: a Map, a promise nobody awaited
+    if (!isRecord(where)) {
+        throw new TypeError('The condition is neither a plain object nor a built condition.');
+    }
+
+    assertRecord(where);
+
+    const filters = defineFilters<T>(where);
+
+    assertCondition(filters);
+
+    return filters;
 }
 
 /**
  * The query of a `findMany` of the contract, for an implementation of it. The
  * filters of a build input are checked by `defineEntityFilters`, a ready query
  * is answered as it is.
+ *
+ * Meant for implementers of `IEntityRepository`; a caller passes its input to
+ * `findMany`.
+ *
+ * @throws TypeError when the input is neither a query nor a plain object.
  */
 export function defineEntityQuery<T extends ObjectLiteral = ObjectLiteral>(
     input: QueryBuildInput<T> | IQuery = {},
 ): IQuery {
     if (isQuery(input)) {
         return input;
+    }
+
+    if (!isRecord(input)) {
+        throw new TypeError('The query is neither a plain object nor a built query.');
     }
 
     const { filters } = input;
@@ -159,9 +211,9 @@ function dropUnmatchable(
     }
 
     const {
-        field, 
-        operator, 
-        value, 
+        field,
+        operator,
+        value,
     } = condition;
 
     if (operator === FilterFieldOperator.EQUAL) {
@@ -192,6 +244,9 @@ function dropUnmatchable(
  * Only what every row has to match is read, the conditions of the root AND and
  * the ANDs in it. `primaryColumn` is the single primary column of the entity;
  * undefined, with a composite key, nothing is dropped.
+ *
+ * Meant for implementers of `IEntityRepository`, on the filters
+ * `defineEntityFilters` answers.
  */
 export function dropUnmatchableIds(
     filters: IFilters,

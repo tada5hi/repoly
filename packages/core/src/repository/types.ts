@@ -102,14 +102,22 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * requires the single primary column to equal a value no row can have
      * matches nothing; below an OR or a NOT such a value may be refused.
      *
-     * @throws TypeError when a value is `undefined`, or a group or an object
-     * holds no condition, before anything is read: dropping it would widen
+     * **Never put an unchecked value from outside into a record**: an object
+     * is read as operators, so `{ secret: body.secret }` with
+     * `{"$ne":"x"}` for the secret matches almost every row. Validate it as a
+     * scalar, or pass it through `eq('secret', value)`, which never reads an
+     * object as operators.
+     *
+     * @throws TypeError when `where` is neither a plain object nor a built
+     * condition, a value is `undefined`, the value of a built condition looks
+     * like operators, or a group or an object holds no condition, before anything is read: dropping it would widen
      * the read. `{}` matches every row.
      */
     findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]>;
 
     /**
-     * Matches like `findManyBy`. With the lock of a transaction it reads the
+     * Matches like `findManyBy`, and takes no unchecked value from outside in a
+     * record either. With the lock of a transaction it reads the
      * row of the entity alone: a condition on a relation may be refused there
      * with a `TypeError`.
      */

@@ -150,6 +150,39 @@ describe('src/repository', () => {
         });
     });
 
+    describe('defineEntityFilters with a value from outside', () => {
+        it('should never read the value of a built condition as operators', () => {
+            for (const where of [
+                eq('name', { $ne: 'a' }),
+                inArray('name', ['a', { $ne: 'a' }]),
+                { name: { $eq: { $ne: 'a' } } },
+            ]) {
+                expect(() => defineEntityFilters(where)).toThrow(TypeError);
+                expect(() => defineEntityFilters(where)).toThrow('The value of the condition on name holds operators.');
+            }
+
+            // the document of a JSON column
+            expect(() => defineEntityFilters(eq('name', { a: 1 }))).not.toThrow();
+        });
+
+        it('should refuse what is neither a record nor a condition', () => {
+            for (const where of [
+                new Date(),
+                new Map([['name', 'a']]),
+                Promise.resolve({ name: 'a' }),
+                [],
+                'name',
+                null,
+                undefined,
+            ]) {
+                expect(() => defineEntityFilters(where as Record<string, any>)).toThrow(TypeError);
+            }
+
+            expect(() => defineEntityQuery(Promise.resolve(new Query()) as Record<string, any>)).toThrow(TypeError);
+            expect(defineEntityFilters(Object.assign(Object.create(null), { name: 'a' }))).toEqual(and(eq('name', 'a')));
+        });
+    });
+
     describe('defineEntityQuery', () => {
         it('should pass a ready query on and build one from an input', () => {
             const query = new Query();
