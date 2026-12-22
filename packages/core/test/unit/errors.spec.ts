@@ -12,9 +12,11 @@ import {
     EntityError,
     EntityErrorCode,
     EntityNotFoundError,
+    EntityValidationError,
     isEntityConflictError,
     isEntityError,
     isEntityNotFoundError,
+    isEntityValidationError,
 } from '../../src';
 
 describe('src/errors', () => {
@@ -27,6 +29,10 @@ describe('src/errors', () => {
         [new EntityNotFoundError({ entity: 'role' }), 'The role could not be found.'],
         [new EntityNotFoundError({ entity: 'role', message: 'Gone.' }), 'Gone.'],
         [new EntityNotFoundError('Gone.'), 'Gone.'],
+        [new EntityValidationError(), 'The entity is not valid.'],
+        [new EntityValidationError({ entity: 'role' }), 'The role is not valid.'],
+        [new EntityValidationError({ entity: 'role', message: 'Too many.' }), 'Too many.'],
+        [new EntityValidationError('Too many.'), 'Too many.'],
     ])('should build the message of %s', (error, message) => {
         expect(error.message).toEqual(message);
     });
@@ -36,6 +42,8 @@ describe('src/errors', () => {
         expect(new EntityNotFoundError().code).toEqual('ENTITY_NOT_FOUND');
         expect(EntityErrorCode.CONFLICT).toEqual('ENTITY_CONFLICT');
         expect(EntityErrorCode.NOT_FOUND).toEqual('ENTITY_NOT_FOUND');
+        expect(new EntityValidationError().code).toEqual('ENTITY_VALIDATION');
+        expect(EntityErrorCode.VALIDATION).toEqual('ENTITY_VALIDATION');
     });
 
     it('should keep the cause', () => {
@@ -43,11 +51,13 @@ describe('src/errors', () => {
 
         expect(new EntityConflictError({ cause }).cause).toBe(cause);
         expect(new EntityNotFoundError({ cause }).cause).toBe(cause);
+        expect(new EntityValidationError({ cause }).cause).toBe(cause);
     });
 
     it.each([
         ['EntityConflictError', new EntityConflictError()],
         ['EntityNotFoundError', new EntityNotFoundError()],
+        ['EntityValidationError', new EntityValidationError()],
     ])('should keep the instanceof chain and name of %s', (name, error) => {
         expect(error).toBeInstanceOf(EntityError);
         expect(error).toBeInstanceOf(BaseError);
@@ -66,6 +76,19 @@ describe('src/errors', () => {
         expect(isEntityNotFoundError(conflict)).toBe(false);
         expect(isEntityError(conflict)).toBe(true);
         expect(isEntityError(notFound)).toBe(true);
+    });
+
+    it('should tell a validation error from the others', () => {
+        const validation = new EntityValidationError();
+
+        expect(isEntityValidationError(validation)).toBe(true);
+        expect(isEntityValidationError(new EntityConflictError())).toBe(false);
+        expect(isEntityValidationError(new EntityNotFoundError())).toBe(false);
+        expect(isEntityConflictError(validation)).toBe(false);
+        expect(isEntityNotFoundError(validation)).toBe(false);
+        expect(isEntityError(validation)).toBe(true);
+        expect(isEntityValidationError({ code: 'ENTITY_VALIDATION' })).toBe(true);
+        expect(isEntityError({ code: 'ENTITY_VALIDATION' })).toBe(true);
     });
 
     it('should recognise an error of another copy by its code', () => {
@@ -103,5 +126,6 @@ describe('src/errors', () => {
         expect(isEntityError(input)).toBe(false);
         expect(isEntityConflictError(input)).toBe(false);
         expect(isEntityNotFoundError(input)).toBe(false);
+        expect(isEntityValidationError(input)).toBe(false);
     });
 });

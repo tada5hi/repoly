@@ -10,6 +10,7 @@ import type { EntityError } from './base';
 import type { EntityConflictError } from './conflict';
 import { ENTITY_ERROR_INSTANCE, EntityErrorCode } from './constants';
 import type { EntityNotFoundError } from './not-found';
+import type { EntityValidationError } from './validation';
 
 // by code and not by `instanceof`: an error of a second copy of this package,
 // or one read back from JSON, has to match as well
@@ -25,11 +26,16 @@ export function isEntityNotFoundError(input: unknown): input is EntityNotFoundEr
     return hasCode(input, EntityErrorCode.NOT_FOUND);
 }
 
+export function isEntityValidationError(input: unknown): input is EntityValidationError {
+    return hasCode(input, EntityErrorCode.VALIDATION);
+}
+
 /**
  * Matches every subclass of `EntityError`, one with a code of its own included.
  */
 export function isEntityError(input: unknown): input is EntityError {
     return matchesInstanceof(input, ENTITY_ERROR_INSTANCE) ||
         isEntityConflictError(input) ||
-        isEntityNotFoundError(input);
+        isEntityNotFoundError(input) ||
+        isEntityValidationError(input);
 }

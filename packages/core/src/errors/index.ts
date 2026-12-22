@@ -11,3 +11,4 @@ export * from './constants';
 export * from './helpers';
 export * from './not-found';
 export * from './types';
+export * from './validation';
