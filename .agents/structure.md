@@ -1,6 +1,6 @@
 # Project Structure
 
-npm workspace, one published package per folder under `packages/`. The private root (`@repoly/root`) holds only tooling.
+npm workspace, one package per folder (published, except `drizzle`) under `packages/`. The private root (`@repoly/root`) holds only tooling.
 
 ## Packages
 
@@ -9,6 +9,7 @@ npm workspace, one published package per folder under `packages/`. The private r
 | `@repoly/core` | `packages/core` | The contract: the repository interface, result types, errors and the attribute value codec. No database dependency. |
 | `@repoly/typeorm` | `packages/typeorm` | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
 | `@repoly/memory` | `packages/memory` | An in-memory implementation of the contract, used as the fake in consumers' service tests. |
+| `@repoly/drizzle` | `packages/drizzle` | A Drizzle (postgres) implementation. Private: it proves that the contract holds on a second ORM. Not in `release-please-config.json`, so it is never released. |
 
 A `@repoly/provisioning` package (declarative seeding over the contract) may follow once its generic part is clear; it would depend on `@repoly/core` only.
 
@@ -18,6 +19,7 @@ A `@repoly/provisioning` package (declarative seeding over the contract) may fol
 Layer 0:  core
 Layer 1:  typeorm → core
           memory  → core
+          drizzle → core
 ```
 
 - **`core` imports no database library and no driver.** Anything that needs TypeORM belongs in `typeorm`; `memory` and future implementations must build on `core` alone.
