@@ -1,6 +1,6 @@
 # repoly: Agent Guide
 
-Entity repositories for TypeScript: one repository contract (`@repoly/core`), a TypeORM implementation with transactions and attribute stores (`@repoly/typeorm`), and an in-memory implementation for tests (`@repoly/memory`). The code is extracted from authup's entity repository adapter and attribute store, so that authup, privateaim hub, skrivo, chamvi and auctaria share one implementation instead of five.
+Entity repositories for TypeScript: one repository contract (`@repoly/core`), a TypeORM implementation with transactions and attribute stores (`@repoly/typeorm`), a Drizzle implementation (`@repoly/drizzle`), and an in-memory implementation for tests (`@repoly/memory`). The code is extracted from authup's entity repository adapter and attribute store, so that authup, privateaim hub, skrivo, chamvi and auctaria share one implementation instead of five.
 
 **repoly knows nothing about its consumers.** No package depends on `@authup/*` or any consumer package. Realms, permissions and consumer error classes stay in the consumer, which configures or extends repoly (a realm becomes a generic scope property, a consumer error is mapped from repoly's own).
 

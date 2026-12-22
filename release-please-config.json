@@ -12,6 +12,9 @@
         },
         "packages/memory": {
             "component": "memory"
+        },
+        "packages/drizzle": {
+            "component": "drizzle"
         }
     },
     "plugins": [

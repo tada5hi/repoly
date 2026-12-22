@@ -1,9 +1,18 @@
 {
     "name": "@repoly/drizzle",
     "version": "0.0.0",
-    "private": true,
     "type": "module",
     "description": "A Drizzle implementation of the repoly repository contract, on postgres.",
+    "author": {
+        "name": "Peter Placzek",
+        "email": "contact@tada5hi.net",
+        "url": "https://github.com/tada5hi"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/tada5hi/repoly.git",
+        "directory": "packages/drizzle"
+    },
     "main": "dist/index.mjs",
     "types": "dist/index.d.mts",
     "exports": {
@@ -17,6 +26,9 @@
         "assets",
         "dist"
     ],
+    "engines": {
+        "node": ">=24.0.0"
+    },
     "scripts": {
         "build:types": "tsc --noEmit -p tsconfig.build.json && tsc --noEmit -p tsconfig.json",
         "build:js": "tsdown",
@@ -25,6 +37,13 @@
         "test:postgres": "cross-env TZ=America/New_York DB_TYPE=postgres DB_HOST=127.0.0.1 DB_USERNAME=postgres DB_PASSWORD=start123 DB_DATABASE=app vitest --config test/vitest.config.ts --run",
         "test:coverage": "vitest --config test/vitest.config.ts --run --coverage"
     },
+    "keywords": [
+        "repoly",
+        "repository",
+        "entity",
+        "drizzle",
+        "postgres"
+    ],
     "license": "MIT",
     "dependencies": {
         "@rapiq/adapter-drizzle": "^2.12.0",
@@ -33,14 +52,17 @@
         "@rapiq/core": "^2.12.0",
         "@repoly/core": "^0.0.0"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "peerDependencies": {
-        "drizzle-orm": "1.0.0-rc.5"
+        "drizzle-orm": "^1.0.0-rc.5"
     },
     "devDependencies": {
         "@electric-sql/pglite": "^0.6.4",
         "@types/pg": "^8.23.1",
         "cross-env": "^10.1.0",
-        "drizzle-orm": "1.0.0-rc.5",
+        "drizzle-orm": "1.0.0-rc.6",
         "pg": "^8.23.1"
     }
 }

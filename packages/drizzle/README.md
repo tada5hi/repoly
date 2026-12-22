@@ -4,12 +4,13 @@
 
 <h1>@repoly/drizzle</h1>
 
+[![npm version](https://img.shields.io/npm/v/@repoly/drizzle)](https://www.npmjs.com/package/@repoly/drizzle)
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 
 **A Drizzle implementation of the repoly repository contract, on postgres.**
 
-It keeps the contract honest: the same contract suite as for<br>
-[@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) and [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) runs on a second ORM.
+Describe a table once and get conflicts, row locks and list queries from it. It passes the same<br>
+contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) and [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory).
 
 [Why](#why-repolydrizzle) · [Installation](#installation) · [Usage](#usage) · [Options](#options) · [Transactions](#transactions) · [Limits](#limits) · [API](#api)
 
@@ -18,13 +19,11 @@ It keeps the contract honest: the same contract suite as for<br>
 ---
 
 > [!IMPORTANT]
-> This package is private and not published to npm. It is a proof of the contract, not a supported way to run repoly on Drizzle.
+> It needs Drizzle v1, which is a release candidate so far: a new one can break this package. It runs on postgres only, see [Limits](#limits).
 
 ## Why @repoly/drizzle?
 
-A contract with one database implementation tends to describe that implementation. An assumption of TypeORM in [@repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core) fails a spec here, before a consumer depends on it.
-
-It also shows what the contract adds to Drizzle:
+A service written against the contract of [@repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core) does not know which ORM stores its rows. This package runs it on Drizzle, and adds what each service would write itself:
 
 | Concern | Drizzle in each service | @repoly/drizzle |
 |---|---|---|
@@ -36,9 +35,11 @@ It also shows what the contract adds to Drizzle:
 
 ## Installation
 
-There is nothing to install from npm. In this repository, `npm ci` links the package into the workspace.
+```bash
+npm install @repoly/drizzle @repoly/core drizzle-orm@rc --save
+```
 
-It is ESM only and needs Node.js 24 or later. `drizzle-orm` is a peer dependency, pinned to `1.0.0-rc.5`: the package needs the relations of Drizzle v1.
+ESM only, Node.js 24 or later. `drizzle-orm` (`^1.0.0-rc.5`) is a peer dependency: the package needs the relations of Drizzle v1, and the tag `latest` is still a version before it. The specs run on `1.0.0-rc.6`. Add the driver of your database, e.g. `pg`.
 
 ## Usage
 
