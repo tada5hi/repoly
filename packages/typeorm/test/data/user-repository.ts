@@ -45,7 +45,7 @@ export class UserRepository extends TypeormEntityRepository<UserEntity> {
         return this.persist(fn);
     }
 
-    protected override applyScope(qb: SelectQueryBuilder<UserEntity>): void {
+    protected override restrictQuery(qb: SelectQueryBuilder<UserEntity>): void {
         qb.andWhere('user.status = :status', { status: 'active' });
     }
 

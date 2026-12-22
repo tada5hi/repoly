@@ -17,7 +17,7 @@ export const GROUP_CUSTOM_KEYS_MAX = 3;
 export const GROUP_ATTRIBUTE_STORE: AttributeStore = {
     target: GroupAttributeEntity,
     foreignKey: 'groupId',
-    attributes: true,
+    custom: true,
     customKeysMax: GROUP_CUSTOM_KEYS_MAX,
 };
 

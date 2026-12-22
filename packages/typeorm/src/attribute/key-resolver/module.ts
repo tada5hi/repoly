@@ -12,7 +12,7 @@ import type { KeyResolverMap } from '@rapiq/core';
 import { defineKeyResolvers, eq } from '@rapiq/core';
 import { AttributeKind, decodeAttributeValue } from 'repoly';
 import type { AttributeStoreRow } from '../entity/types';
-import { getAttributesProperty } from '../store/helpers';
+import { getAttributeCustomProperty } from '../store/helpers';
 import type { AttributeStore } from '../store/types';
 import { encodeAttributeFilterOperand } from './helpers';
 import type { AttributeKeyResolverInput } from './types';
@@ -24,7 +24,7 @@ function decode(row: AttributeStoreRow): unknown {
 /**
  * The key-value sources that serve a store on the schema of its parent:
  * each property as a flat field, the custom rows as a map under the
- * `attributesProperty` of the store (`attributes.*`). A store of `properties: 'all'` serves the
+ * `customProperty` of the store (`attributes.*`). A store of `properties: 'all'` serves the
  * `keys` named. Independent of the backend, so that an in-memory adapter
  * serves the keys like the SQL read.
  */
@@ -45,9 +45,9 @@ export function buildAttributeKeySources(
         });
     }
 
-    if (store.attributes) {
+    if (store.custom) {
         sources.push({
-            prefix: getAttributesProperty(store),
+            prefix: getAttributeCustomProperty(store),
             condition: eq('kind', AttributeKind.CUSTOM),
             filterColumn: 'valueHash',
             decode,

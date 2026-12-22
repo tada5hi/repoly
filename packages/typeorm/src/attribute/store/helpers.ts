@@ -5,10 +5,18 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from 'repoly';
+import {
+    ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT,
+    ATTRIBUTE_NAMES_RESERVED,
+    ATTRIBUTE_NAME_LENGTH_MAX,
+    ATTRIBUTE_VALUE_LENGTH_MAX,
+    EntityValidationError,
+    isAttributeKeyValid,
+    isAttributeValueValid,
+} from 'repoly';
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
-import { ATTRIBUTES_PROPERTY, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
+import { ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT } from '../constants';
 import type {
     AttributeParentId,
     AttributeStore,
@@ -17,8 +25,8 @@ import type {
 } from './types';
 
 /** The property of the parent its custom attributes are served as. */
-export function getAttributesProperty(store: Pick<AttributeStore, 'attributesProperty'>): string {
-    return store.attributesProperty ?? ATTRIBUTES_PROPERTY;
+export function getAttributeCustomProperty(store: Pick<AttributeStore, 'customProperty'>): string {
+    return store.customProperty ?? ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT;
 }
 
 export function getAttributeCustomKeysMax(store: Pick<AttributeStore, 'customKeysMax'>): number {
@@ -114,7 +122,7 @@ export function isAttributeNameReserved(name: string): boolean {
 /** Whether a key of the parent is one of the properties of the store. */
 export function isAttributePropertyKey(store: AttributeStore, parent: EntityMetadata, name: string): boolean {
     if (store.properties === 'all') {
-        return name !== getAttributesProperty(store) &&
+        return name !== getAttributeCustomProperty(store) &&
             !parent.findColumnWithPropertyName(name) &&
             !parent.findRelationWithPropertyPath(name) &&
             !parent.findEmbeddedWithPropertyPath(name);
@@ -133,10 +141,10 @@ export function pickAttributeStoreKeys(
     input: Record<string, any>,
 ): string[] {
     const parent = getAttributeParentMetadata(manager, store);
-    const attributesProperty = getAttributesProperty(store);
+    const customProperty = getAttributeCustomProperty(store);
 
-    return Object.keys(input).filter((name) => (name === attributesProperty ?
-        !!store.attributes :
+    return Object.keys(input).filter((name) => (name === customProperty ?
+        !!store.custom :
         isAttributePropertyKey(store, parent, name)));
 }
 
@@ -174,10 +182,32 @@ export function assertAttributeNames(names: string[]): void {
     }
 }
 
+/** Refuse a name no custom attribute can have, also one no filter could reach. */
+export function assertAttributeCustomKey(key: string): void {
+    assertAttributeNames([key]);
+
+    if (!isAttributeKeyValid(key)) {
+        throw new EntityValidationError(
+            'The key of a custom attribute consists of dot-separated segments of letters, digits and _, with - and : inside a segment.',
+        );
+    }
+}
+
+/** Refuse a value without an encoded text (a function), and one whose text is longer than the store allows. */
+export function assertAttributeCustomValue(store: Pick<AttributeStore, 'customValueLengthMax'>, value: unknown): void {
+    const max = store.customValueLengthMax ?? ATTRIBUTE_VALUE_LENGTH_MAX;
+
+    if (!isAttributeValueValid(value, max)) {
+        throw new EntityValidationError(`The value of a custom attribute has to be stored as a text of at most ${max} characters.`);
+    }
+}
+
 /**
  * The keys of a write the store owns, by the kind of row they are stored as.
- * Refuses what no row can hold: a name out of bounds, and a map of custom
- * attributes that is no object.
+ * Refuses what no row can hold: a name out of bounds, a map of custom
+ * attributes that is no object, and a key or value in it that is invalid. A
+ * custom key that is deleted (null) may have any form: a stored row with an
+ * invalid one can be removed.
  */
 export function splitAttributeStoreInput(
     manager: EntityManager,
@@ -196,17 +226,22 @@ export function splitAttributeStoreInput(
         assertAttributeNames(Object.keys(output.properties));
     }
 
-    const attributesProperty = getAttributesProperty(store);
-    const attributes = store.attributes ? input[attributesProperty] : undefined;
+    const customProperty = getAttributeCustomProperty(store);
+    const custom = store.custom ? input[customProperty] : undefined;
 
-    if (typeof attributes !== 'undefined') {
-        if (!isObject(attributes)) {
-            throw new EntityValidationError(`The ${attributesProperty} have to be an object of names and values.`);
+    if (typeof custom !== 'undefined') {
+        if (!isObject(custom)) {
+            throw new EntityValidationError(`The ${customProperty} have to be an object of names and values.`);
         }
 
-        assertAttributeNames(Object.keys(attributes));
+        for (const [key, value] of Object.entries(custom)) {
+            if (value !== null && typeof value !== 'undefined') {
+                assertAttributeCustomKey(key);
+                assertAttributeCustomValue(store, value);
+            }
+        }
 
-        output.attributes = attributes;
+        output.custom = custom;
     }
 
     return output;

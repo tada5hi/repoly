@@ -272,6 +272,26 @@ decodeAttributeRow({ valueType: 'json', value: '["a"]' });
 - The type `legacy` marks a row stored without a type: decoding infers it from the text. Encoding never produces it.
 - **Decode a row once.** A decoded text read as its stored form again can change: a `json` row holding `"5"` decodes to the string `5`, and a second time to the number.
 
+## Custom attribute checks
+
+Keys and values your users make up need a check before they are stored. The attribute store of `@repoly/typeorm` runs these on every custom write; call them in your own validator to answer the user earlier.
+
+```typescript
+import { isAttributeKeyValid, isAttributeValueValid } from 'repoly';
+
+isAttributeKeyValid('app.theme'); // true
+isAttributeKeyValid('oidc:sub'); // true
+isAttributeKeyValid('my key'); // false
+
+isAttributeValueValid({ a: 1 }); // true
+isAttributeValueValid(null); // false, null deletes a key
+isAttributeValueValid('x'.repeat(5000)); // false
+isAttributeValueValid('x'.repeat(5000), 8192); // true
+```
+
+- A key consists of dot-separated segments of letters, digits and `_`, with `-` and `:` inside a segment, and has at most 255 characters. No segment is `__proto__`, `constructor` or `prototype`. These are the keys a query can filter by (`filter[attributes.<key>]`).
+- The length of a value is the one of its encoded text, at most 4096 characters by default. A value without one (a function, a symbol) is invalid.
+
 ## API
 
 | Export | Kind | Purpose |
@@ -288,7 +308,10 @@ decodeAttributeRow({ valueType: 'json', value: '["a"]' });
 | `encodeAttributeValue`, `decodeAttributeValue`, `decodeAttributeRow` | functions | See [Attribute value codec](#attribute-value-codec). |
 | `AttributeValue`, `AttributeStoredValue`, `AttributeValueType` | types, enum | A value, its stored form, and the types it is stored as. |
 | `AttributeKind` | enum | `internal` (a property the application defines) or `custom` (free-form data). |
+| `isAttributeKeyValid`, `isAttributeValueValid` | functions | See [Custom attribute checks](#custom-attribute-checks). |
 | `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` | constant | `100`, the default bound of custom attributes per entity. |
+| `ATTRIBUTE_VALUE_LENGTH_MAX` | constant | `4096`, the default bound of the encoded text of a custom value. |
+| `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants | `255`, the bound of the name of an attribute, and the names none can have. |
 | `isUUID` | function | Whether a value is a UUID of any version and variant. |
 
 ## License

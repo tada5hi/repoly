@@ -52,10 +52,10 @@ describe('attribute/store: rows', () => {
     /** The row as a write loads it: its columns only. */
     const load = (id: string) => accounts.findOneByOrFail({ id });
 
-    const hydrate = async (id: string, store: AttributeStore = STORE, attributes = true) => {
+    const hydrate = async (id: string, store: AttributeStore = STORE, custom = true) => {
         const entity = await load(id);
 
-        await hydrateAttributeStore(dataSource.manager, store, [entity], { attributes });
+        await hydrateAttributeStore(dataSource.manager, store, [entity], { custom });
 
         return entity;
     };
@@ -448,7 +448,7 @@ describe('attribute/store: rows', () => {
 
             const entity = await load(id);
 
-            await hydrateAttributeStore(dataSource.manager, { ...OPEN, attributes: true }, [entity], { attributes: true });
+            await hydrateAttributeStore(dataSource.manager, { ...OPEN, custom: true }, [entity], { custom: true });
 
             expect(entity.attributes).toEqual({ a: 1 });
             expect(Object.getPrototypeOf(entity.attributes)).toBe(Object.prototype);
@@ -487,8 +487,72 @@ describe('attribute/store: rows', () => {
             expect(await values(id)).toEqual({ [name]: '1' });
         });
 
+        it.each(['a b', 'a..b', '-a', 'a.constructor'])('should refuse the custom key %j and leave the parent as it is', async (key) => {
+            const { id, name } = await create({ attributes: { a: 1 } });
+
+            await expect(save(Object.assign(accounts.create({ name: 'foo' }), { attributes: { [key]: 1 } })))
+                .rejects.toSatisfy(isEntityValidationError);
+            await expect(save(Object.assign(await load(id), { name: 'refused', attributes: { [key]: 1 } })))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect(await accounts.count()).toBe(1);
+            expect((await load(id)).name).toBe(name);
+            expect(await values(id, 'custom')).toEqual({ a: '1' });
+        });
+
+        it('should delete a stored row whose key is invalid, and ignore an undefined one', async () => {
+            const { id } = await create({ attributes: { a: 1 } });
+
+            await dataSource.getRepository(AccountAttributeEntity).save({
+                accountId: id,
+                name: 'a b',
+                kind: 'custom',
+                valueType: 'number',
+                value: '1',
+            });
+
+            await save(Object.assign(await load(id), { attributes: { 'a b': undefined } }));
+
+            expect(await values(id, 'custom')).toEqual({ a: '1', 'a b': '1' });
+
+            // a save that carries the stored key is refused until it is deleted
+            const { attributes } = await hydrate(id);
+
+            await expect(save(Object.assign(await load(id), { attributes }))).rejects.toSatisfy(isEntityValidationError);
+
+            await save(Object.assign(await load(id), { attributes: { 'a b': null } }));
+
+            expect(await values(id, 'custom')).toEqual({ a: '1' });
+        });
+
+        it('should hold a custom value to 4096 characters by default', async () => {
+            const { id, name } = await create({ attributes: { a: 'x'.repeat(4096) } });
+
+            await expect(save(Object.assign(await load(id), { name: 'refused', attributes: { a: 'x'.repeat(4097) } })))
+                .rejects.toThrow('The value of a custom attribute has to be stored as a text of at most 4096 characters.');
+
+            expect((await load(id)).name).toBe(name);
+            expect(await values(id, 'custom')).toEqual({ a: 'x'.repeat(4096) });
+        });
+
+        it('should hold the encoded text of a custom value to the bound of the store', async () => {
+            const store: AttributeStore = { ...STORE, customValueLengthMax: 5 };
+            const { id } = await create({ attributes: { a: ['a'] } }, store);
+
+            await expect(save(Object.assign(await load(id), { attributes: { a: ['ab'] } }), store))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect(await values(id, 'custom')).toEqual({ a: '["a"]' });
+        });
+
+        it('should check neither the key grammar nor the value of a property', async () => {
+            const { id } = await create({ 'a b': 'x'.repeat(4097) }, OPEN);
+
+            expect(await values(id, 'internal')).toEqual({ 'a b': 'x'.repeat(4097) });
+        });
+
         it('should ignore the custom attributes of a store that serves none', async () => {
-            const store: AttributeStore = { ...STORE, attributes: false };
+            const store: AttributeStore = { ...STORE, custom: false };
             const { id } = await create({ locale: 'de', attributes: 'ignored' }, store);
 
             expect(await values(id)).toEqual({ locale: 'de' });

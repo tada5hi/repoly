@@ -119,7 +119,7 @@ export async function writeAttributeStore(
     input: Record<string, unknown>,
     options: AttributeStoreWriteOptions = {},
 ): Promise<void> {
-    const { properties, attributes } = splitAttributeStoreInput(manager, store, input);
+    const { properties, custom } = splitAttributeStoreInput(manager, store, input);
 
     if (properties) {
         await writeKind(manager, store, parent, AttributeKind.INTERNAL, properties);
@@ -129,8 +129,8 @@ export async function writeAttributeStore(
         }
     }
 
-    if (attributes) {
-        await writeKind(manager, store, parent, AttributeKind.CUSTOM, attributes);
+    if (custom) {
+        await writeKind(manager, store, parent, AttributeKind.CUSTOM, custom);
     }
 }
 
@@ -142,7 +142,7 @@ export async function isAttributeStoreChanged(
     input: Record<string, unknown>,
     options: AttributeStoreWriteOptions = {},
 ): Promise<boolean> {
-    const { properties, attributes } = splitAttributeStoreInput(manager, store, input);
+    const { properties, custom } = splitAttributeStoreInput(manager, store, input);
     const repository = manager.getRepository<AttributeStoreRow>(store.target);
     const parentId = getAttributeParentId(manager, store, parent);
     const scope = buildAttributeScope(store, parent);
@@ -179,8 +179,8 @@ export async function isAttributeStoreChanged(
         }
     }
 
-    if (attributes) {
-        const names = Object.keys(attributes);
+    if (custom) {
+        const names = Object.keys(custom);
         const rows = names.length > 0 ?
             await findAttributeRows(repository, {
                 [store.foreignKey]: parentId,
@@ -189,7 +189,7 @@ export async function isAttributeStoreChanged(
             }) :
             [];
 
-        return isKindChanged(rows, attributes);
+        return isKindChanged(rows, custom);
     }
 
     return false;

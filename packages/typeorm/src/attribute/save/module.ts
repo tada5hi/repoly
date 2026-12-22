@@ -18,9 +18,9 @@ import { runInTransaction } from '../../transaction/module';
 import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
 import {
+    getAttributeCustomProperty,
     getAttributeParentColumn,
     getAttributeScopeProperties,
-    getAttributesProperty,
     splitAttributeStoreInput,
 } from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
@@ -127,7 +127,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         insert = false,
     } = options;
     const input: Record<string, unknown> = { ...entity };
-    const attributesProperty = getAttributesProperty(store);
+    const customProperty = getAttributeCustomProperty(store);
     // an entity without an id, and one that is inserted, has no stored row to lock, count or compare
     const primaryColumn = getAttributeParentColumn(manager, store);
     const isStored = !insert && hasPrimaryKey(repository.metadata, entity);
@@ -139,15 +139,15 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     // refuses an invalid input before anything is written
     splitAttributeStoreInput(manager, store, input);
 
-    if (!isStored && store.attributes) {
-        assertNewAttributeCapacity(store, input[attributesProperty]);
+    if (!isStored && store.custom) {
+        assertNewAttributeCapacity(store, input[customProperty]);
     }
 
     const run = async (transaction: EntityManager) => {
         const target = transaction === manager ? repository : transaction.withRepository(repository);
 
-        if (isStored && store.attributes) {
-            await preflightCustomAttributes(transaction, store, primaryColumn.getEntityValue(entity), input[attributesProperty]);
+        if (isStored && store.custom) {
+            await preflightCustomAttributes(transaction, store, primaryColumn.getEntityValue(entity), input[customProperty]);
         }
 
         // a write of the store alone changes no column, and typeorm would issue no UPDATE
@@ -207,7 +207,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         throw e;
     }
 
-    await hydrateAttributeStore(manager, store, [saved], { attributes: typeof input[attributesProperty] !== 'undefined' });
+    await hydrateAttributeStore(manager, store, [saved], { custom: typeof input[customProperty] !== 'undefined' });
 
     return saved;
 }

@@ -15,7 +15,7 @@ import { OrderLineAttributeEntity } from './order-line-attribute';
 export const ORDER_LINE_ATTRIBUTE_STORE: AttributeStore = {
     target: OrderLineAttributeEntity,
     foreignKey: 'orderNumber',
-    attributes: true,
+    custom: true,
 };
 
 /** Misconfigured: its key is composite, which an attribute store can not serve. */

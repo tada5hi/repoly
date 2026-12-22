@@ -29,7 +29,12 @@ import { createAttributeCapacityError, readAttributeParent } from '../capacity/m
 import { encodeAttributeColumns } from '../columns/helpers';
 import type { AttributeColumns } from '../columns/types';
 import type { AttributeRow } from '../entity/types';
-import { assertAttributeNames, buildAttributeScope, getAttributeCustomKeysMax } from '../store/helpers';
+import {
+    assertAttributeCustomKey,
+    assertAttributeCustomValue,
+    buildAttributeScope,
+    getAttributeCustomKeysMax,
+} from '../store/helpers';
 import type { TypeormAttributeRepositoryOptions } from './types';
 
 /**
@@ -60,7 +65,7 @@ const decoded = new WeakSet<object>();
  * stores a row with an id of its own. The row a write answers is the stored
  * one, read back in the transaction.
  *
- * A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to
+ * A subclass that overrides `restrictQuery`, `extendOne` or `extendMany` has to
  * call `super`. A lookup by name answers null unless `nameProperty` is set: a
  * name is unique per parent only.
  */
@@ -124,7 +129,7 @@ export abstract class TypeormAttributeRepository<
         }
     }
 
-    protected override applyScope(qb: SelectQueryBuilder<T>): void {
+    protected override restrictQuery(qb: SelectQueryBuilder<T>): void {
         qb.andWhere(`${this.options.alias}.kind = :attributeKind`, { attributeKind: AttributeKind.CUSTOM });
     }
 
@@ -152,7 +157,12 @@ export abstract class TypeormAttributeRepository<
         const hasParent = typeof record[foreignKey] !== 'undefined' && record[foreignKey] !== null;
 
         if (typeof entity.name !== 'undefined') {
-            assertAttributeNames([entity.name]);
+            assertAttributeCustomKey(entity.name);
+        }
+
+        // a row can hold null, unlike a key of the map, where it deletes
+        if (typeof entity.value !== 'undefined' && entity.value !== null) {
+            assertAttributeCustomValue(store, entity.value);
         }
 
         if (!isUpdate && !hasParent) {

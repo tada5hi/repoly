@@ -6,7 +6,7 @@
  */
 
 import type { AttributeValue } from 'repoly';
-import { AttributeKind, AttributeValueType } from 'repoly';
+import { ATTRIBUTE_NAME_LENGTH_MAX, AttributeKind, AttributeValueType } from 'repoly';
 import {
     Column,
     CreateDateColumn,
@@ -14,7 +14,6 @@ import {
     PrimaryGeneratedColumn,
     UpdateDateColumn,
 } from 'typeorm';
-import { ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
 import type { AttributeRow } from './types';
 
 /**
