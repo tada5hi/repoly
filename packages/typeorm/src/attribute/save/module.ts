@@ -12,7 +12,7 @@ import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capaci
 import { hydrateAttributeStore } from '../read/module';
 import { getAttributeScopeColumns, getAttributesRelation, splitAttributeStoreInput } from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
-import { isAttributeStoreChanged, syncAttributeScope, writeAttributeStore } from '../write/module';
+import { isAttributeStoreChanged, writeAttributeStore } from '../write/module';
 import type { AttributeStoreSaveOptions } from './types';
 
 /**
@@ -70,8 +70,13 @@ function touch(entity: Record<string, unknown>, property: string): void {
  * first (`lockAttributeParent`): in an open transaction, call it before any
  * read that takes no lock. An entity without an id, and one that is inserted
  * (`insert`), has no stored row: nothing is locked, and the custom attributes
- * of the input are counted before the write. A save that changes a scope
- * column of the entity sets it on every attribute row of it.
+ * of the input are counted before the write. `save` of an entity with an id
+ * of its own that is not stored takes the path of an update and locks the
+ * missing row, a gap lock on mysql that concurrent ones can deadlock on:
+ * store a new entity with an id of its own through `insert`.
+ *
+ * The scope columns of the entity are copied onto the rows the write stores;
+ * a row it does not name keeps the ones it has.
  *
  * Does not answer a unique violation with a conflict: call it through
  * `persist` of the repository.
@@ -124,10 +129,6 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
 
         // the scope of what the caller set: typeorm answers null for a column an update left out
         const parent = await toParent(target, store, { ...input, id: saved.id });
-
-        if (isStored) {
-            await syncAttributeScope(transaction, store, parent);
-        }
 
         await writeAttributeStore(transaction, store, parent, input, { replace });
 

@@ -7,7 +7,7 @@
 
 import { AttributeKind } from '@repoly/core';
 import type { EntityManager } from 'typeorm';
-import { In, IsNull, Not } from 'typeorm';
+import { In } from 'typeorm';
 import { assertAttributeCapacity } from '../capacity/module';
 import type { AttributeStoreRow } from '../entity/types';
 import { buildAttributeScope, splitAttributeStoreInput } from '../store/helpers';
@@ -99,48 +99,6 @@ async function replaceProperties(
 
     if (removals.length > 0) {
         await repository.remove(removals);
-    }
-}
-
-/**
- * Set the scope columns of every attribute row of the parent that holds
- * another value: the rows follow the parent, also the ones a write does not
- * name. Nothing is written when every row is current.
- */
-export async function syncAttributeScope(
-    manager: EntityManager,
-    store: AttributeStore,
-    parent: AttributeStoreParent,
-): Promise<void> {
-    const scope = buildAttributeScope(store, parent);
-    const where: Record<string, unknown>[] = [];
-
-    for (const [column, value] of Object.entries(scope)) {
-        const base = { [store.foreignKey]: parent.id };
-
-        // a comparison never matches a row holding null
-        where.push(value === null ? { ...base, [column]: Not(IsNull()) } : { ...base, [column]: Not(value) });
-
-        if (value !== null) {
-            where.push({ ...base, [column]: IsNull() });
-        }
-    }
-
-    if (where.length === 0) {
-        return;
-    }
-
-    // read first, then update by id: an UPDATE over the condition locks the
-    // rows it scans, on mysql also the ones of other parents
-    const repository = manager.getRepository<AttributeStoreRow>(store.target);
-    const rows = await repository.find({
-        where,
-        select: { id: true },
-        loadEagerRelations: false,
-    });
-
-    if (rows.length > 0) {
-        await repository.update({ id: In(rows.map((row) => row.id)) }, scope);
     }
 }
 

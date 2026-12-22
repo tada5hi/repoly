@@ -42,10 +42,11 @@ export type AttributeStore = {
      */
     unhashed?: readonly string[],
     /**
-     * Columns copied from the parent onto each of its rows: the names of
-     * columns both have, or a map of parent column to row column. A save of
-     * the parent that changes one of them sets it on every row of the parent,
-     * and the attribute repository fills them from the parent. default: none
+     * Columns copied from the parent onto each row a write stores: the names
+     * of columns both have, or a map of parent column to row column. A row a
+     * write does not name keeps the values it has: a consumer whose parent
+     * can change such a column rewrites its rows itself. The attribute
+     * repository fills them from the parent. default: none
      */
     scopeColumns?: readonly string[] | Readonly<Record<string, string>>,
     /**

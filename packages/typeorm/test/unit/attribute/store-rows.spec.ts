@@ -134,27 +134,21 @@ describe('attribute/store: rows', () => {
             expect((await readAttributeRows(dataSource, other.id)).map((row) => row.tenantId)).toEqual([null]);
         });
 
-        it('should set a changed scope of the parent on every row of it, also the ones the write does not name', async () => {
+        it('should set a changed scope of the parent on the rows a write names, and leave the others', async () => {
             const { id } = await create({
-                locale: 'de', 
-                theme: 'dark', 
-                attributes: { a: 1 }, 
+                locale: 'de',
+                theme: 'dark',
+                attributes: { a: 1 },
             });
-            const other = await create({ locale: 'de' });
-            const scopes = async (accountId: string) => (await readAttributeRows(dataSource, accountId)).map((row) => row.tenantId);
 
-            await save(Object.assign(await load(id), { tenantId: 'b' }));
+            // the same value: the row is written again for its scope alone
+            await save(Object.assign(await load(id), { tenantId: 'b', locale: 'de' }));
 
-            expect(await scopes(id)).toEqual(['b', 'b', 'b']);
-
-            await save(Object.assign(await load(id), { tenantId: null, theme: 'light' }));
-
-            expect(await scopes(id)).toEqual([null, null, null]);
-
-            await save(Object.assign(await load(id), { tenantId: 'c' }));
-
-            expect(await scopes(id)).toEqual(['c', 'c', 'c']);
-            expect(await scopes(other.id)).toEqual(['a']);
+            expect((await readAttributeRows(dataSource, id)).map((row) => [row.name, row.tenantId])).toEqual([
+                ['a', 'a'],
+                ['locale', 'b'],
+                ['theme', 'a'],
+            ]);
         });
 
         it('should accept the properties and the scope columns of a store as readonly lists', async () => {
