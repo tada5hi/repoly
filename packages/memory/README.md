@@ -82,7 +82,7 @@ Rows are copied on every write and read, as a database does: changing an object 
 
 | Method | Description |
 |---|---|
-| `seed(data)`, `seed([...])` | Store one or many rows synchronously, completed by `defaults`, and answer them. Throws `EntityConflictError` when the id or a unique key is taken. |
+| `seed(data)`, `seed([...])` | Store one or many rows synchronously, completed by `defaults`, and answer them. Throws `EntityConflictError` when the primary key or a unique key is taken. |
 | `getAll()` | Copies of every stored row, in insertion order. |
 | `clear()` | Remove every row. |
 | `onValidateJoinColumns(handler)` | Set what `validateJoinColumns` runs. It accepts everything by default. |
@@ -104,11 +104,14 @@ members.onValidateJoinColumns((data) => {
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `defaults` | `Partial<T>` | none | Column values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable column to `null` here, as a row of a database carries it. `create` does not apply them. |
-| `uniqueKeys` | `(keyof T)[][]` | none | The columns of each unique key. Without it only the id is unique. |
+| `primaryColumns` | `(keyof T)[]` | `['id']` | The columns of the primary key, which together identify a row. **Set it to the ones of your entity**, `@repoly/typeorm` reads them from its metadata. |
+| `uniqueKeys` | `(keyof T)[][]` | none | The columns of each unique key. Without it only the primary key is unique. |
 | `nameColumn` | `keyof T` | `'name'` | The column a lookup by name matches. |
 | `scopeColumns` | `(keyof T)[]` | `[]` | The columns the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
-| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be an id. A read by any other string finds nothing, and `remove` does nothing. **Set it when your rows have ids like `'1'`.** |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary column. A read by any other string finds nothing, and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
 | `entity` | `string` | `'entity'` | The word for the entity in the message of a conflict. |
+
+With a composite key (`primaryColumns: ['accountId', 'roleId']`), `findOneById` throws a `TypeError`, `findOneByIdOrName` looks up the name only, and a new row has to carry every column of the key: none is generated.
 
 An unset (`null` or `undefined`) column of a unique key is read in two ways, as with `@repoly/typeorm`:
 
@@ -126,7 +129,7 @@ An unset (`null` or `undefined`) column of a unique key is read in two ways, as 
 ## Limits
 
 - **`findMany` applies the pagination only.** Filters, sorts, fields and relations of the query are ignored: rows come back whole, in insertion order, and `total` counts every row. Test query behaviour on a database.
-- **It knows the columns you name only.** A column that is neither in the row nor in `defaults` is absent, where a database answers `null`. A generated id is always a random UUID, assigned by the write and not by `create`.
+- **It knows the columns you name only.** A column that is neither in the row nor in `defaults` is absent, where a database answers `null`. A generated key is always a random UUID in a single primary column, assigned by the write and not by `create`.
 - **There is no attribute store.** Properties and an `attributes` map are plain keys of the row: a save replaces the whole map and keeps a `null` value, where `@repoly/typeorm` merges the keys and deletes an attribute that is `null`.
 
 ## API

@@ -100,6 +100,8 @@ const { data, meta } = await articles.findMany(defineQuery<Article>({
 
 The methods and their semantics (`save` versus `insert`, `null` for a missing row, conflicts) are those of the [contract in @repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core#the-contract).
 
+The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary column and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
+
 `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
 
 ## Options
@@ -114,10 +116,10 @@ The methods and their semantics (`save` versus `insert`, `null` for a missing ro
 | `requiredColumns` | `string[]` | `[]` | Columns `findMany` and `findOneWithQuery` always select and leave on the row, whatever the query projects. |
 | `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. |
 | `attributes` | `AttributeStore` | none | The [attribute store](#attribute-store) of the entity. |
-| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be an id. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. **Set it when your ids are no UUIDs.** |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary column. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
 | `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. |
 
-**Put `id` into `requiredColumns`.** Without a required column, a projection that names only fields of a relation loses the row. Add the columns your permission checks read. A field condition of the query still hides its value.
+**Put the primary columns into `requiredColumns`.** Without a required column, a projection that names only fields of a relation loses the row. Add the columns your permission checks read. A field condition of the query still hides its value.
 
 A `scope` value of `undefined` (an owner that could not be resolved) answers `null` instead of an open lookup.
 
@@ -142,6 +144,7 @@ Protected methods to override or call in a subclass:
 | `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `applyScope`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
 | `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
+| `primaryColumns` | call | The property names of the primary columns, from the metadata of the entity. A getter. |
 
 ```typescript
 import type { IQuery } from '@rapiq/core';
@@ -304,7 +307,7 @@ Values keep their type (string, number, boolean, JSON). The entity and its attri
 
 ### Define a store
 
-Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent:
+Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary column, of any name: with another key the first use of the store throws a `TypeError`.
 
 ```typescript
 import type { AttributeValue } from '@repoly/core';
@@ -530,8 +533,9 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
-| `resolveWhereConditions` | function | A condition of the contract as a TypeORM one, for a read of your own: `null` is IS NULL, an array is IN, `undefined` throws. It drops the ids no row can have, and answers `undefined` when none is left. |
+| `resolveWhereConditions` | function | A condition of the contract as a TypeORM one, for a read of your own: `null` is IS NULL, an array is IN, `undefined` throws. It drops the ids no row can have, and answers `undefined` when none is left. Takes `isId` and the single primary column, `undefined` for a composite key, which is not checked. |
 | `translateWhereConditions`, `hasUnmatchableId` | functions | Its two parts. |
+| `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |
 | `insertEntity`, `saveEntity` | functions | The writes behind `insert` and `save`, for a write of your own: `Repository.insert` that sets null for a missing nullable column, and `Repository.save` that does not. Call them through `persist`. |
 | `runInTransaction` | function | Run several statements in a transaction, see [Transactions](#transactions). |
 | `resolveLockMode` | function | The TypeORM lock of a lock mode on a database type. |
@@ -543,7 +547,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | Export | Purpose |
 |---|---|
 | `saveWithAttributeStore` | Write an entity and its attribute rows in one transaction. Options: `replace`, `write`, `insert`. Call it through `persist`. |
-| `writeAttributeStore`, `isAttributeStoreChanged` | Write the attribute rows alone, or tell whether that would change one. Runs on the manager as it is: call it in a transaction, after `lockAttributeParent` for custom attributes. |
+| `writeAttributeStore`, `isAttributeStoreChanged` | Write the attribute rows alone, or tell whether that would change one. The parent is an object holding its primary column and the scope columns. Runs on the manager as it is: call it in a transaction, after `lockAttributeParent` for custom attributes. |
 | `lockAttributeParent`, `assertAttributeCapacity` | Lock the parent, then check the bound of custom attributes under that lock. The lock has to be the first read of the transaction. |
 | `hydrateAttributeStore` | Load the store onto entities. |
 | `carryAttributeStoreKeys`, `pickAttributeStoreKeys`, `getAttributesRelation` | The keys of an object the store owns. |
@@ -555,7 +559,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | Export | Kind |
 |---|---|
 | `AttributeEntity`, `TypeormAttributeRepository` | abstract classes |
-| `AttributeStore`, `AttributeStoreParent`, `AttributeStoreInput`, `AttributeStoreWriteOptions`, `AttributeStoreSaveOptions`, `AttributeKeyResolverInput`, `TypeormAttributeRepositoryOptions` | types |
+| `AttributeStore`, `AttributeStoreParent`, `AttributeParentId`, `AttributeStoreInput`, `AttributeStoreWriteOptions`, `AttributeStoreSaveOptions`, `AttributeKeyResolverInput`, `TypeormAttributeRepositoryOptions` | types |
 | `AttributeRow` (decoded), `AttributeStoreRow` (stored), `AttributeColumns` | types |
 | `ATTRIBUTES_RELATION`, `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants |
 

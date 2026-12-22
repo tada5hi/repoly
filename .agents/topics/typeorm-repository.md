@@ -2,6 +2,8 @@
 
 Invariants of `TypeormEntityRepository` (`packages/typeorm/src/repository/`).
 
+- **The primary key comes from the entity metadata, never from a property named `id`**: `primaryColumns` for a query, `hasPrimaryKey` for new versus stored. `findMany` and every join of it group by all primary columns; one left out drops children on sqlite and is refused by postgres. An option for the id column was rejected: it can contradict the metadata.
+- **The `isId` guard covers a single primary column only**; a composite key goes to the database as it is.
 - **Every write goes through `persist`**, which answers a unique violation with `EntityConflictError`; a write that skips it surfaces the driver error.
 - **On postgres a failed write aborts the transaction**, which then rejects even when the callback caught the error; recover with a nested `join: false`, one at a time. No automatic savepoint per write: parallel writes would overlap them, and queued ones outlive the rollback and commit.
 - **Extension (`extendOne`, `extendMany`) never runs on `findOneBy` / `findManyBy`**: a write loads through them and would save what was added.

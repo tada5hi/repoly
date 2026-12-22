@@ -67,17 +67,21 @@ class ArticleService {
 | Method | Behaviour |
 |---|---|
 | `findMany(query)` | The page a decoded [rapiq](https://github.com/tada5hi/rapiq) query (`IQuery` of `@rapiq/core`) asks for: `{ data, meta: { total, limit?, offset? } }`. `total` ignores the pagination. |
-| `findOneById(id)` | The entity, or `null`. |
+| `findOneById(id)` | The entity of that primary key, or `null`. Throws a `TypeError` for an entity without a single primary column. |
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
-| `findOneByIdOrName(idOrName, { scope }?)` | By id first, then by name. `scope` narrows the lookup by name only. |
+| `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary column by name only. `scope` narrows the lookup by name only. |
 | `findOneBy(where)`, `findManyBy(where)` | By column values: `null` matches IS NULL, an array matches any of its values, `undefined` throws a `TypeError`. |
-| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no id, the write does. `merge` skips a column that is `undefined` in `data`. |
-| `save(entity)` | Insert, or update by id. |
+| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a column that is `undefined` in `data`. |
+| `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. |
 | `remove(entity)` | Delete the row. |
 | `validateJoinColumns(data)` | Check that the entities the join columns of `data` point to exist. |
 | `checkUniqueness(data, existing?)` | Check the unique keys before a write. |
 | `transaction(fn, options?)` | Run `fn` with a repository of the same class, bound to a transaction. |
+
+### Primary key
+
+The primary key is the one of the entity: a column of any name, or several (a junction of `accountId` and `roleId`). An entity that misses a column of it is a new row for `save`, and nothing to do for `remove`. Read a row with a composite key by its columns: `findOneBy({ accountId, roleId })`.
 
 ### Reads
 
@@ -99,9 +103,9 @@ A scope value of `undefined` (an owner that could not be resolved) matches nothi
 ### Writes
 
 - **`save` merges onto the stored row.** An update leaves a column alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
-- **`save` hands back the entity you passed**, plus what the database generated. A nullable column it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without an id carries every column, as after `insert`.
-- **`insert` never overwrites.** It throws `EntityConflictError` when the id or a unique key is already stored. Use it for new entities, above all for ones with an id of their own.
-- **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its id.
+- **`save` hands back the entity you passed**, plus what the database generated. A nullable column it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without a primary key carries every column, as after `insert`.
+- **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
+- **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
 
 ### Uniqueness
 
