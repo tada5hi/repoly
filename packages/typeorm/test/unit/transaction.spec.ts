@@ -373,32 +373,52 @@ describe('repository/module: transaction', () => {
         });
 
         describe('checks', () => {
-            it('should check the unique keys of committed rows, without waiting for a lock', async () => {
+            it('should check the unique keys without waiting for a lock', async () => {
                 const { id } = await store();
 
-                await expect(records.transaction(async (tx) => {
+                await records.transaction(async (tx) => {
                     await tx.findOneBy({ id });
-                    await tx.insert(tx.create({ name: 'own', scopeId: 'a' }));
 
-                    await expect(tx.checkUniqueness({ name: 'foo', scopeId: 'a' }))
-                        .rejects.toBeInstanceOf(EntityConflictError);
-                    await expect(tx.checkUniqueness({ name: 'own', scopeId: 'a' })).resolves.toBeUndefined();
-
-                    // the unique index answers for the row of the transaction
-                    await tx.insert(tx.create({ name: 'own', scopeId: 'a' }));
-                }, { lock: 'write' })).rejects.toBeInstanceOf(EntityConflictError);
-
-                expect(await names()).toEqual(['foo']);
+                    // another transaction reads past the lock
+                    await records.transaction((other) => expect(other.checkUniqueness({ name: 'foo', scopeId: 'a' }))
+                        .rejects.toBeInstanceOf(EntityConflictError));
+                }, { lock: 'write' });
             });
 
-            it('should look up a relation among the committed rows', async () => {
+            it('should look up a relation among its own writes', async () => {
                 await users.transaction(async (tx) => {
                     const id = randomUUID();
 
                     await tx.manager.getRepository(GroupEntity).insert({ id, name: 'staff' });
 
-                    await expect(tx.validateRelations({ groupId: id })).rejects.toBeInstanceOf(EntityValidationError);
+                    const data: Partial<UserEntity> = { groupId: id };
+
+                    await tx.validateRelations(data);
+
+                    expect(data.group).toMatchObject({ id, name: 'staff' });
+                    // the row is not committed: only the transaction has it
+                    await expect(users.validateRelations({ groupId: id })).rejects.toBeInstanceOf(EntityValidationError);
                 });
+            });
+
+            it('should check on the connection of the transaction', async () => {
+                const size = 15;
+                let open = 0;
+                const full = Promise.withResolvers<void>();
+
+                // the pool has 10 connections, all taken here: a check on another one would wait forever
+                await Promise.all(Array.from({ length: size }, (_, index) => records.transaction(async (tx) => {
+                    open += 1;
+
+                    if (open === 10) {
+                        full.resolve();
+                    }
+
+                    await full.promise;
+                    await tx.checkUniqueness({ name: `name-${index}`, scopeId: 'a' });
+                })));
+
+                expect(open).toBe(size);
             });
         });
     });

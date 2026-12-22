@@ -185,6 +185,18 @@ describe('repository/module', () => {
             expect(await records.findManyBy({})).toHaveLength(1);
         });
 
+        it('should look up a relation among its own writes', async () => {
+            await context.db.transaction(async (db) => {
+                const group = await new DrizzleEntityRepository<Group>(db, { table: 'groups', entity: 'group' })
+                    .insert({ id: randomUUID(), name: 'staff' });
+                const data: Partial<Member> = { groupId: group.id };
+
+                await new DrizzleEntityRepository<Member>(db, { table: 'members', entity: 'member' }).validateRelations(data);
+
+                expect(data.group).toEqual(group);
+            });
+        });
+
         it('should read by the same conditions with a lock', async () => {
             const group = await groups.insert(groups.create({ name: 'staff' }));
             const { id } = await members.insert(members.create({ name: 'foo', groupId: group.id }));

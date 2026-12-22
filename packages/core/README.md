@@ -158,6 +158,8 @@ eq<Article>('tenantId', 'a');
 
 It is stricter than a SQL unique index about null: two null properties are equal here, unless the whole key is null. With a unique key over `name` and `tenantId`, `checkUniqueness` refuses a second `intro` without a tenant, while `save` and `insert` let it through, as the index does. Call it before the write when that matters; the write itself still reports a conflict that appears in between.
 
+Inside a transaction, `checkUniqueness` and `validateRelations` see what the transaction has written and removed.
+
 ### Transactions
 
 When `fn` throws, its writes are discarded and `transaction` rejects with the same error.

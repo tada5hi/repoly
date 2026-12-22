@@ -7,7 +7,9 @@
 
 import type { EntityRepositoryLockMode } from '@repoly/core';
 import type {
+    DataSource,
     DataSourceOptions,
+    EntityManager,
     EntityMetadata,
     ObjectLiteral,
     Repository,
@@ -34,6 +36,17 @@ export function translateWhereConditions(where: Record<string, any>): Record<str
 
         return [key, Array.isArray(value) ? In(value) : value];
     }));
+}
+
+/**
+ * The data source of a manager, whose repositories are the ones of the manager.
+ * The checks of typeorm-extension take a data source only, and would read on
+ * another connection than the transaction of the manager.
+ */
+export function bindDataSource(manager: EntityManager): DataSource {
+    const getRepository: DataSource['getRepository'] = (target) => manager.getRepository(target);
+
+    return Object.create(manager.dataSource, { getRepository: { value: getRepository } });
 }
 
 /** Whether every primary column of the entity is set. Without one of them it is a new row. */

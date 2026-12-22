@@ -51,6 +51,7 @@ import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
 import { runInTransaction } from '../transaction';
 import {
+    bindDataSource,
     countConstructorParameters,
     hasPrimaryKey,
     insertEntity,
@@ -196,14 +197,14 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * Reads on a connection of its own, also in a transaction: a row the
-     * transaction has not committed yet counts as missing. See
-     * `checkUniqueness` on the connection pool.
+     * Reads on the connection of the repository. In a transaction on postgres a
+     * malformed reference id fails the statement, which aborts the
+     * transaction: validate the shape of an id before.
      */
     async validateRelations(data: Partial<T>): Promise<void> {
         try {
             await validateEntityJoinColumns(data, {
-                dataSource: this.dataSource,
+                dataSource: bindDataSource(this.repository.manager),
                 entityTarget: this.options.target,
             });
         } catch (e) {
@@ -219,16 +220,13 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * Reads on a connection of its own, also in a transaction: it does not see
-     * what the transaction has not committed yet, for which the unique index
-     * still answers on the write. On postgres and mysql it never waits for a
-     * row lock, but for a free connection: when as many transactions as the
-     * pool has connections call it at once, all of them wait forever. Call it
-     * before the transaction, or give the pool a connection timeout.
+     * Reads on the connection of the repository, and never waits for a row lock.
+     * On mysql (REPEATABLE READ) a transaction reads from its snapshot: a key
+     * another one committed since is reported by the write alone.
      */
     async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
         const isUnique = await isEntityUnique({
-            dataSource: this.dataSource,
+            dataSource: bindDataSource(this.repository.manager),
             entityTarget: this.options.target,
             entity: data,
             entityExisting: existing,
