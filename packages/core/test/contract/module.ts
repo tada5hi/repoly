@@ -1,0 +1,418 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { randomUUID } from 'node:crypto';
+import type { IEntityRepository } from '@repoly/core';
+import { EntityConflictError } from '@repoly/core';
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
+import type {
+    ContractEntity,
+    EntityRepositoryContractContext,
+    EntityRepositoryContractSuiteOptions,
+} from './types';
+
+function buildData(data: Partial<ContractEntity> = {}): ContractEntity {
+    return {
+        id: randomUUID(),
+        name: 'foo',
+        scopeId: null,
+        value: null,
+        ...data,
+    };
+}
+
+/**
+ * Specify the behaviour `IEntityRepository` promises, for one implementation.
+ */
+export function defineEntityRepositoryContractSuite(options: EntityRepositoryContractSuiteOptions): void {
+    const { rollback = true } = options.capabilities ?? {};
+
+    describe(`entity repository contract: ${options.name}`, () => {
+        let context: EntityRepositoryContractContext | undefined;
+        let repository: IEntityRepository<ContractEntity>;
+
+        const store = async (data?: Partial<ContractEntity>): Promise<ContractEntity> => {
+            const entity = buildData(data);
+
+            await repository.save(repository.create(entity));
+
+            return entity;
+        };
+
+        const ids = (entities: ContractEntity[]) => entities.map((entity) => entity.id).sort();
+
+        beforeEach(async () => {
+            context = await options.setup();
+            repository = context.repository;
+        });
+
+        afterEach(async () => {
+            await context?.teardown?.();
+            context = undefined;
+        });
+
+        describe('create & merge', () => {
+            it('should create an entity without storing it', async () => {
+                const data = buildData();
+                const entity = repository.create(data);
+
+                expect(entity).toEqual(data);
+                expect(await repository.findOneById(data.id)).toBeNull();
+            });
+
+            it('should merge data into an entity without storing it', async () => {
+                const data = await store({ value: 'old' });
+                const entity = await repository.findOneById(data.id);
+
+                const merged = repository.merge(entity!, { value: 'new' });
+
+                expect(merged).toEqual({ ...data, value: 'new' });
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+        });
+
+        describe('save', () => {
+            it('should insert an entity that is not stored', async () => {
+                const data = buildData({ value: 'bar' });
+
+                const saved = await repository.save(repository.create(data));
+
+                expect(saved).toEqual(data);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should update a stored entity by id', async () => {
+                const data = await store({ value: 'old' });
+                const other = await store({ name: 'other' });
+
+                const entity = await repository.findOneById(data.id);
+
+                await repository.save(repository.merge(entity!, { name: 'bar', value: 'new' }));
+
+                expect(await repository.findOneById(data.id)).toEqual({
+                    ...data,
+                    name: 'bar',
+                    value: 'new',
+                });
+                expect(await repository.findOneById(other.id)).toEqual(other);
+                expect(await repository.findManyBy({})).toHaveLength(2);
+            });
+
+            it('should throw when an insert violates the unique key', async () => {
+                const data = await store({ scopeId: 'a' });
+
+                await expect(repository.save(repository.create(buildData({ scopeId: 'a' }))))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should throw when an update violates the unique key', async () => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({ name: 'bar', scopeId: 'a' });
+
+                const entity = await repository.findOneById(data.id);
+
+                await expect(repository.save(repository.merge(entity!, { name: 'foo' })))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+        });
+
+        describe('insert', () => {
+            it('should store an entity', async () => {
+                const data = buildData({ value: 'bar' });
+
+                const inserted = await repository.insert(repository.create(data));
+
+                expect(inserted).toEqual(data);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should throw on a stored id and leave the row unchanged', async () => {
+                const data = await store({ value: 'old' });
+
+                await expect(repository.insert(repository.create({
+                    ...data,
+                    name: 'bar',
+                    value: 'new',
+                }))).rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should throw when it violates the unique key', async () => {
+                const data = await store({ scopeId: 'a' });
+
+                await expect(repository.insert(repository.create(buildData({ scopeId: 'a' }))))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should store equal keys when a column of the unique key is null', async () => {
+                await store({ scopeId: null });
+                await repository.insert(repository.create(buildData({ scopeId: null })));
+
+                expect(await repository.findManyBy({ name: 'foo' })).toHaveLength(2);
+            });
+        });
+
+        describe('checkUniqueness', () => {
+            it('should pass for a new row with a free key', async () => {
+                await store({ scopeId: 'a' });
+
+                await expect(repository.checkUniqueness({ name: 'foo', scopeId: 'b' }))
+                    .resolves.toBeUndefined();
+            });
+
+            it('should throw for a new row with a taken key', async () => {
+                await store({ scopeId: 'a' });
+
+                await expect(repository.checkUniqueness({ name: 'foo', scopeId: 'a' }))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+            });
+
+            it('should pass for an update that keeps its own key', async () => {
+                const data = await store({ scopeId: 'a' });
+                const existing = await repository.findOneById(data.id);
+
+                await expect(repository.checkUniqueness({ name: 'foo', value: 'new' }, existing!))
+                    .resolves.toBeUndefined();
+            });
+
+            it('should throw for an update that takes the key of another row', async () => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({ name: 'bar', scopeId: 'a' });
+                const existing = await repository.findOneById(data.id);
+
+                // scopeId is taken from the existing row
+                await expect(repository.checkUniqueness({ name: 'foo' }, existing!))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+            });
+        });
+
+        describe('find', () => {
+            it('should answer null for a missing row', async () => {
+                await store();
+
+                expect(await repository.findOneById(randomUUID())).toBeNull();
+                expect(await repository.findOneByName('missing')).toBeNull();
+                expect(await repository.findOneByIdOrName(randomUUID())).toBeNull();
+                expect(await repository.findOneByIdOrName('missing')).toBeNull();
+                expect(await repository.findOneBy({ name: 'missing' })).toBeNull();
+            });
+
+            it('should find by name without a scope', async () => {
+                const data = await store({ scopeId: 'a' });
+
+                await store({ name: 'bar' });
+
+                expect(await repository.findOneByName('foo')).toEqual(data);
+            });
+
+            it('should narrow a lookup by name to the scope', async () => {
+                const open = await store({ scopeId: null });
+                const a = await store({ scopeId: 'a' });
+                const b = await store({ scopeId: 'b' });
+
+                expect(await repository.findOneByName('foo', { scope: { scopeId: 'a' } })).toEqual(a);
+                expect(await repository.findOneByName('foo', { scope: { scopeId: 'b' } })).toEqual(b);
+                expect(await repository.findOneByName('foo', { scope: { scopeId: null } })).toEqual(open);
+                expect(await repository.findOneByName('foo', { scope: { scopeId: 'c' } })).toBeNull();
+            });
+
+            it('should find by id or name', async () => {
+                const data = await store({ scopeId: 'a' });
+
+                expect(await repository.findOneByIdOrName(data.id)).toEqual(data);
+                expect(await repository.findOneByIdOrName('foo')).toEqual(data);
+            });
+
+            it('should apply the scope to the name and not to the id', async () => {
+                const data = await store({ scopeId: 'a' });
+
+                expect(await repository.findOneByIdOrName(data.id, { scope: { scopeId: 'b' } })).toEqual(data);
+                expect(await repository.findOneByIdOrName('foo', { scope: { scopeId: 'b' } })).toBeNull();
+                expect(await repository.findOneByIdOrName('foo', { scope: { scopeId: 'a' } })).toEqual(data);
+            });
+
+            it('should fall back to the name when it is shaped like a uuid', async () => {
+                const name = randomUUID();
+                const data = await store({ name, scopeId: 'a' });
+
+                expect(await repository.findOneByIdOrName(name)).toEqual(data);
+                expect(await repository.findOneByIdOrName(name, { scope: { scopeId: 'b' } })).toBeNull();
+            });
+
+            it('should prefer the id over a name of the same value', async () => {
+                const data = await store();
+
+                await store({ name: data.id });
+
+                expect(await repository.findOneByIdOrName(data.id)).toEqual(data);
+            });
+
+            it('should find by every column of the condition', async () => {
+                const data = await store({ scopeId: 'a', value: '1' });
+
+                await store({ scopeId: 'b', value: '1' });
+
+                expect(await repository.findOneBy({ scopeId: 'a', value: '1' })).toEqual(data);
+                expect(await repository.findManyBy({ scopeId: 'a', value: '1' })).toEqual([data]);
+                expect(await repository.findOneBy({ scopeId: 'a', value: '2' })).toBeNull();
+                expect(await repository.findManyBy({ scopeId: 'a', value: '2' })).toEqual([]);
+            });
+
+            it('should match an unset column with null', async () => {
+                const data = await store({ scopeId: null });
+
+                await store({ scopeId: 'a' });
+
+                expect(await repository.findManyBy({ scopeId: null })).toEqual([data]);
+                expect(await repository.findOneBy({ scopeId: null })).toEqual(data);
+            });
+
+            it('should match any value of an array', async () => {
+                const a = await store({ name: 'a' });
+                const b = await store({ name: 'b' });
+
+                await store({ name: 'c' });
+
+                expect(ids(await repository.findManyBy({ name: ['a', 'b', 'd'] }))).toEqual(ids([a, b]));
+                expect(await repository.findManyBy({ name: [] })).toEqual([]);
+            });
+        });
+
+        describe('remove', () => {
+            it('should remove a stored entity', async () => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+
+                const entity = await repository.findOneById(data.id);
+
+                await repository.remove(entity!);
+
+                expect(await repository.findOneById(data.id)).toBeNull();
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it('should ignore an entity that is not stored', async () => {
+                const data = await store();
+
+                await expect(repository.remove(repository.create(buildData({ name: 'bar' }))))
+                    .resolves.toBeUndefined();
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+        });
+
+        describe('transaction', () => {
+            it('should commit the writes and return the result of the callback', async () => {
+                const updated = await store({ name: 'updated' });
+                const removed = await store({ name: 'removed' });
+                const data = buildData();
+
+                const result = await repository.transaction(async (tx) => {
+                    await tx.insert(tx.create(data));
+
+                    const entity = await tx.findOneById(updated.id);
+
+                    await tx.save(tx.merge(entity!, { value: 'new' }));
+                    await tx.remove((await tx.findOneById(removed.id))!);
+
+                    return 'done';
+                });
+
+                expect(result).toEqual('done');
+                expect(await repository.findOneById(data.id)).toEqual(data);
+                expect(await repository.findOneById(updated.id)).toEqual({ ...updated, value: 'new' });
+                expect(await repository.findOneById(removed.id)).toBeNull();
+            });
+
+            it('should rethrow the error of the callback', async () => {
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async () => {
+                    throw error;
+                })).rejects.toBe(error);
+            });
+
+            it.runIf(rollback)('should undo every write when the callback throws', async () => {
+                const updated = await store({ name: 'updated' });
+                const removed = await store({ name: 'removed' });
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.insert(tx.create(buildData({ name: 'inserted' })));
+                    await tx.save(tx.create(buildData({ name: 'saved' })));
+
+                    const entity = await tx.findOneById(updated.id);
+
+                    await tx.save(tx.merge(entity!, { value: 'new' }));
+                    await tx.remove((await tx.findOneById(removed.id))!);
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(ids(await repository.findManyBy({}))).toEqual(ids([updated, removed]));
+                expect(await repository.findOneById(updated.id)).toEqual(updated);
+                expect(await repository.findOneById(removed.id)).toEqual(removed);
+            });
+
+            it('should pass a repository of the same class that reads its own writes', async () => {
+                const data = buildData();
+
+                await repository.transaction(async (tx) => {
+                    expect(tx.constructor).toBe(repository.constructor);
+
+                    await tx.save(tx.create(data));
+
+                    expect(await tx.findOneById(data.id)).toEqual(data);
+                    expect(await tx.findOneByName('foo')).toEqual(data);
+                });
+            });
+
+            it('should share the writes of a nested transaction', async () => {
+                const outer = buildData({ name: 'outer' });
+                const inner = buildData({ name: 'inner' });
+
+                await repository.transaction(async (tx) => {
+                    await tx.save(tx.create(outer));
+
+                    await tx.transaction(async (nested) => {
+                        expect(await nested.findOneById(outer.id)).toEqual(outer);
+
+                        await nested.save(nested.create(inner));
+                    });
+
+                    expect(await tx.findOneById(inner.id)).toEqual(inner);
+                });
+
+                expect(ids(await repository.findManyBy({}))).toEqual(ids([outer, inner]));
+            });
+
+            it.runIf(rollback)('should undo a nested transaction with the outer one', async () => {
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.transaction(async (nested) => {
+                        await nested.save(nested.create(buildData()));
+                    });
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findManyBy({})).toEqual([]);
+            });
+        });
+    });
+}

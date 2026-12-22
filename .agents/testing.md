@@ -20,5 +20,5 @@ npm run test:coverage -w packages/core         # v8 coverage over src/
 
 - Assert the contract, not what the implementation happens to do; a failing spec may be a real bug.
 - **Fakes over mocks.** `@repoly/memory` is the fake of the repository contract. Consumers and repoly's own specs use it instead of `vi.fn()` / `vi.mock()`.
-- **One contract suite, every implementation.** Behaviour the contract promises (save versus insert, conflicts, not-found, transactions) is specified once and run against both `memory` and `typeorm`, so the fake cannot drift from the real implementation.
+- **One contract suite, every implementation.** Behaviour the contract promises (save versus insert, conflicts, not-found, transactions) is specified once and run against both `memory` and `typeorm`, so the fake cannot drift from the real implementation. The suite is `packages/core/test/contract/`, imported by relative path from each implementation's specs (under `core` so that nx reruns them when it changes); it is not published.
 - Behaviour that differs per database (row locks, unique-violation codes) must be tested on that database; a green sqlite run proves nothing about postgres or mysql locking.

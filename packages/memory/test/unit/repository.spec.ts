@@ -1,0 +1,273 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { EntityConflictError, isUUID } from '@repoly/core';
+import { defineQuery } from '@rapiq/core';
+import { describe, expect, it } from 'vitest';
+import type { MemoryEntityRepositoryOptions } from '../../src';
+import { MemoryEntityRepository } from '../../src';
+import { User } from '../data/user';
+
+type Entity = {
+    id: string,
+    name: string,
+    scopeId?: string | null,
+    tags?: string[],
+    createdAt?: Date,
+};
+
+function build(options?: MemoryEntityRepositoryOptions<Entity>) {
+    return new MemoryEntityRepository<Entity>(options);
+}
+
+describe('src/repository', () => {
+    describe('seed, getAll & clear', () => {
+        it('should seed one or many rows', () => {
+            const repository = build();
+
+            const one = repository.seed({ name: 'a' });
+            const many = repository.seed([{ name: 'b' }, { name: 'c' }]);
+
+            expect(isUUID(one.id)).toBeTruthy();
+            expect(repository.getAll()).toEqual([one, ...many]);
+        });
+
+        it('should apply the defaults to a seeded row unless it names the column', () => {
+            const repository = build({ defaults: { scopeId: null } });
+
+            expect(repository.seed({ name: 'a' }).scopeId).toBeNull();
+            expect(repository.seed({ name: 'b', scopeId: 'x' }).scopeId).toEqual('x');
+        });
+
+        it('should refuse to seed a row that conflicts', () => {
+            const repository = build({ uniqueKeys: [['name']] });
+            const { id } = repository.seed({ name: 'a' });
+
+            expect(() => repository.seed({ name: 'a' })).toThrow(EntityConflictError);
+            expect(() => repository.seed({ id, name: 'b' })).toThrow(EntityConflictError);
+            expect(repository.getAll()).toHaveLength(1);
+        });
+
+        it('should remove every row', async () => {
+            const repository = build();
+
+            repository.seed([{ name: 'a' }, { name: 'b' }]);
+
+            repository.clear();
+
+            expect(repository.getAll()).toEqual([]);
+        });
+    });
+
+    describe('stored rows', () => {
+        it('should not change with an object the caller holds', async () => {
+            const repository = build();
+            const seeded = repository.seed({ name: 'a', tags: ['x'] });
+            const saved = await repository.save(repository.create({ name: 'b', tags: ['x'] }));
+
+            for (const entity of [
+                seeded,
+                saved,
+                ...repository.getAll(),
+                await repository.findOneById(seeded.id),
+                ...await repository.findManyBy({}),
+            ]) {
+                entity!.name = 'changed';
+                entity!.tags!.push('y');
+            }
+
+            expect(repository.getAll()).toEqual([
+                {
+                    id: seeded.id, 
+                    name: 'a', 
+                    tags: ['x'], 
+                },
+                {
+                    id: saved.id, 
+                    name: 'b', 
+                    tags: ['x'], 
+                },
+            ]);
+        });
+
+        it('should keep the class of an entity', async () => {
+            const repository = new MemoryEntityRepository<User>();
+            const user = Object.assign(new User(), { name: 'a' });
+
+            await repository.save(user);
+
+            const found = await repository.findOneById(user.id);
+
+            expect(found).toBeInstanceOf(User);
+            expect(found!.label()).toEqual('user:a');
+        });
+
+        it('should match a date by its value', async () => {
+            const repository = build({ uniqueKeys: [['createdAt']] });
+            const row = repository.seed({ name: 'a', createdAt: new Date(0) });
+
+            expect(await repository.findOneBy({ createdAt: new Date(0) })).toEqual(row);
+            expect(await repository.findOneBy({ createdAt: [new Date(0)] })).toEqual(row);
+            await expect(repository.checkUniqueness({ createdAt: new Date(0) }))
+                .rejects.toBeInstanceOf(EntityConflictError);
+        });
+    });
+
+    describe('id', () => {
+        it.each([
+            ['save' as const],
+            ['insert' as const],
+        ])('should %s an entity without an id under a new one', async (method) => {
+            const repository = build();
+
+            const entity = await repository[method]({ name: 'a' } as Entity);
+
+            expect(isUUID(entity.id)).toBeTruthy();
+            expect(await repository.findOneById(entity.id)).toEqual(entity);
+        });
+
+        it('should create an id when the data has it undefined', () => {
+            expect(isUUID(build().create({ id: undefined, name: 'a' }).id)).toBeTruthy();
+        });
+    });
+
+    describe('options', () => {
+        it('should look up the configured name column', async () => {
+            const repository = new MemoryEntityRepository<{ id: string, slug: string }>({ nameColumn: 'slug' });
+            const row = repository.seed({ slug: 'a' });
+
+            expect(await repository.findOneByName('a')).toEqual(row);
+            expect(await repository.findOneByIdOrName('a')).toEqual(row);
+        });
+
+        it('should name the entity in the conflict message', async () => {
+            const repository = build({ entity: 'role', uniqueKeys: [['name']] });
+
+            repository.seed({ name: 'a' });
+
+            await expect(repository.checkUniqueness({ name: 'a' })).rejects.toThrow('The role already exists.');
+        });
+
+        it('should check every unique key and skip one with an unset column', async () => {
+            const repository = build({ uniqueKeys: [['name', 'scopeId'], ['createdAt']] });
+
+            repository.seed([
+                { name: 'a', createdAt: new Date(0) },
+                { name: 'b', scopeId: null },
+            ]);
+
+            await expect(repository.checkUniqueness({ name: 'a' })).resolves.toBeUndefined();
+            await expect(repository.checkUniqueness({ name: 'b', scopeId: null })).resolves.toBeUndefined();
+            await expect(repository.checkUniqueness({ name: 'c', createdAt: new Date(0) }))
+                .rejects.toBeInstanceOf(EntityConflictError);
+        });
+    });
+
+    describe('validateJoinColumns', () => {
+        it('should accept everything without a handler', async () => {
+            await expect(build().validateJoinColumns({ scopeId: 'x' })).resolves.toBeUndefined();
+        });
+
+        it('should run the handler', async () => {
+            const repository = build();
+            const error = new Error('missing');
+
+            repository.onValidateJoinColumns(async (data) => {
+                if (data.scopeId === 'missing') {
+                    throw error;
+                }
+            });
+
+            await expect(repository.validateJoinColumns({ scopeId: 'missing' })).rejects.toBe(error);
+            await expect(repository.validateJoinColumns({ scopeId: 'x' })).resolves.toBeUndefined();
+        });
+    });
+
+    describe('findMany', () => {
+        it('should return every row with the total', async () => {
+            const repository = build();
+            const rows = repository.seed([{ name: 'a' }, { name: 'b' }]);
+
+            expect(await repository.findMany(defineQuery())).toEqual({ data: rows, meta: { total: 2 } });
+        });
+
+        it('should apply the pagination only', async () => {
+            const repository = build();
+            const rows = repository.seed([{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
+
+            expect(await repository.findMany(defineQuery({ pagination: { limit: 1, offset: 1 } }))).toEqual({
+                data: [rows[1]],
+                meta: {
+                    total: 3, 
+                    limit: 1, 
+                    offset: 1, 
+                },
+            });
+            expect((await repository.findMany(defineQuery({ pagination: { offset: 1 } }))).data)
+                .toEqual([rows[1], rows[2]]);
+        });
+    });
+
+    describe('transaction', () => {
+        it('should undo only the nested writes with join: false', async () => {
+            const repository = build();
+
+            await repository.transaction(async (tx) => {
+                await tx.save(tx.create({ name: 'outer' }));
+
+                await expect(tx.transaction(async (nested) => {
+                    await nested.save(nested.create({ name: 'inner' }));
+
+                    throw new Error('foo');
+                }, { join: false })).rejects.toThrow('foo');
+            });
+
+            expect(repository.getAll().map((row) => row.name)).toEqual(['outer']);
+        });
+
+        it('should undo a nested transaction with join: false when the outer one throws', async () => {
+            const repository = build();
+
+            await expect(repository.transaction(async (tx) => {
+                await tx.transaction((nested) => nested.save(nested.create({ name: 'inner' })), { join: false });
+
+                throw new Error('foo');
+            })).rejects.toThrow('foo');
+
+            expect(repository.getAll()).toEqual([]);
+        });
+
+        it('should run concurrent transactions one after the other', async () => {
+            const repository = build();
+            const run = (name: string, fail: boolean) => repository.transaction(async (tx) => {
+                await tx.save(tx.create({ name }));
+                await Promise.resolve();
+
+                if (fail) {
+                    throw new Error(name);
+                }
+            });
+
+            const results = await Promise.allSettled([run('a', true), run('b', false), run('c', true)]);
+
+            expect(results.map((result) => result.status)).toEqual(['rejected', 'fulfilled', 'rejected']);
+            expect(repository.getAll().map((row) => row.name)).toEqual(['b']);
+        });
+
+        it('should pass a subclass to the callback and accept a lock', async () => {
+            class RoleRepository extends MemoryEntityRepository<Entity> {
+                findRole() {
+                    return this.findOneByName('role');
+                }
+            }
+            const repository = new RoleRepository();
+            const row = repository.seed({ name: 'role' });
+
+            expect(await repository.transaction((tx) => tx.findRole(), { lock: 'update' })).toEqual(row);
+        });
+    });
+});
