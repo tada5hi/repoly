@@ -60,6 +60,7 @@ export type EntityRepositoryTransactionOptions = {
 export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>>;
 
+    /** @throws TypeError when the id is `undefined`, a programming error as for `findOneBy`. */
     findOneById(id: string): Promise<T | null>;
 
     findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;

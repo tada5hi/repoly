@@ -153,7 +153,7 @@ How far an implementation keeps these guarantees depends on its database: see [t
 | `EntityNotFoundError` | `ENTITY_NOT_FOUND` | `isEntityNotFoundError` | `The entity could not be found.` |
 | `EntityValidationError` | `ENTITY_VALIDATION` | `isEntityValidationError` | `The entity is not valid.` |
 
-All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). The constructors of these three take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed.
+All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). The constructors of these three take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed. `cause` stays on the error for your logs, but `toJSON` and `JSON.stringify` leave it out: the message of a driver can hold stored values.
 
 Use the guards, not `instanceof`: they compare the code, so an error of a second copy of the package matches too. `isEntityError` matches every subclass of `EntityError`, your own included. That makes it the place to map repoly's errors to yours:
 

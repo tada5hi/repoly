@@ -63,7 +63,7 @@ class CustomReadRepository extends RecordRepository {
         const qb = this.repository.createQueryBuilder('record')
             .where(this.isId(input) ? { id: input } : { value: input });
 
-        return this.complete(await this.fetchOneWithQuery(qb, query));
+        return this.fetchOneWithQuery(qb, query);
     }
 }
 

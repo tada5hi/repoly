@@ -423,7 +423,8 @@ export abstract class TypeormEntityRepository<
      *
      * The builder of `findMany` is grouped by the id, but typeorm counts
      * without the grouping: a HAVING gives a wrong `total` on a full page, a
-     * WHERE does not.
+     * WHERE does not. The single-row reads (`findOneWithQuery` and a lookup by
+     * name) are not grouped at all: a HAVING breaks them.
      */
     protected applyScope(_qb: SelectQueryBuilder<T>): void {
         // every row by default

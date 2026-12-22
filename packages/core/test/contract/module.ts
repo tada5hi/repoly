@@ -367,6 +367,12 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 }
             });
 
+            it('should refuse an undefined id', async () => {
+                await store();
+
+                await expect(repository.findOneById(undefined as unknown as string)).rejects.toThrow(TypeError);
+            });
+
             it('should match nothing with an id no row can have', async () => {
                 const data = await store();
 

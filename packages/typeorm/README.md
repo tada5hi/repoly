@@ -127,7 +127,7 @@ Protected methods to override or call in a subclass:
 
 | Method | Kind | Purpose |
 |---|---|---|
-| `applyScope(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total`. |
+| `applyScope(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
 | `beforeRemove(entity)` | override | Runs before a row is removed, e.g. to remove the rows that depend on it. |
@@ -174,7 +174,7 @@ class PublicArticleRepository extends ArticleRepository {
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
 - **`applyScope` is no tenancy guard by itself.** It narrows the reads that run a query builder: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
-- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`.
+- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
 
@@ -223,7 +223,7 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 
 | `lock` | postgres, cockroachdb | Other databases with row locks |
 |---|---|---|
-| `'none'` (default outside of a transaction) | no lock | no lock |
+| `'none'` (default, in a nested call the lock of the outer one) | no lock | no lock |
 | `'update'` | `FOR UPDATE` | write lock |
 | `'no-key-update'` | `FOR NO KEY UPDATE`: writers wait for each other, the insert of a row referencing the locked one does not | write lock, as `'update'` |
 
