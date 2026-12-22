@@ -483,6 +483,24 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 });
             });
 
+            it('should go on after a conflict the callback catches', async () => {
+                const first = buildData({ name: 'first', scopeId: 'a' });
+                const last = buildData({ name: 'last', scopeId: 'a' });
+
+                await repository.transaction(async (tx) => {
+                    await tx.insert(tx.create(first));
+
+                    await expect(tx.insert(tx.create(buildData({ name: 'first', scopeId: 'a' }))))
+                        .rejects.toBeInstanceOf(EntityConflictError);
+                    await expect(tx.save(tx.create(buildData({ name: 'first', scopeId: 'a' }))))
+                        .rejects.toBeInstanceOf(EntityConflictError);
+
+                    await tx.insert(tx.create(last));
+                });
+
+                expect(ids(await repository.findManyBy({}))).toEqual(ids([first, last]));
+            });
+
             it('should share the writes of a nested transaction', async () => {
                 const outer = buildData({ name: 'outer' });
                 const inner = buildData({ name: 'inner' });
