@@ -198,7 +198,8 @@ describe('filters', () => {
         const row = await users.findOneBy({ id: a.id });
         const createdAt = new Date('2024-07-01T12:00:00.123Z');
 
-        // as the driver wrote it, whatever the time zone of the process is
+        // as the driver wrote it, in the time zone of the process: the scripts of
+        // postgres and mysql set one that is not UTC, where the two would agree
         await users.save(users.merge(row!, { createdAt: new Date('2024-07-01T12:00:00.000Z') }));
 
         expect(names(await users.findManyBy({ createdAt: new Date('2024-07-01T12:00:00.000Z') }))).toEqual(['a']);

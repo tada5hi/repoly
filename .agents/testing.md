@@ -15,7 +15,7 @@ npm run test -w packages/core -- test/unit/attribute.spec.ts   # one file
 npm run test:coverage -w packages/core         # v8 coverage over src/
 ```
 
-The lock and rollback specs of `typeorm` run on a server only. The scripts set every `DB_*` variable except `DB_PORT` (default: the port of the database); CI runs both.
+The lock and rollback specs of `typeorm` run on a server only. The scripts set every `DB_*` variable except `DB_PORT` (default: the port of the database); CI runs both. They also set a `TZ` that is not UTC: in UTC a date bound in the wrong zone goes unnoticed.
 
 ```bash
 docker run -d --rm --name repoly-pg -e POSTGRES_PASSWORD=start123 -e POSTGRES_DB=app -p 55432:5432 postgres:17
