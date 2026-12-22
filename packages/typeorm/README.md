@@ -144,7 +144,7 @@ Protected methods to override or call in a subclass:
 | `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `applyScope`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
 | `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
-| `primaryColumns` | call | The property names of the primary columns, from the metadata of the entity. A getter. |
+| `primaryColumns`, `primaryColumn` | call | The property names of the primary columns, from the metadata of the entity, and the only one of them (`undefined` for a composite key). Getters. |
 
 ```typescript
 import type { IQuery } from '@rapiq/core';
@@ -307,7 +307,7 @@ Values keep their type (string, number, boolean, JSON). The entity and its attri
 
 ### Define a store
 
-Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary column, of any name: with another key the first use of the store throws a `TypeError`.
+Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary column, of any name: with another key, a query, a write, and a read by name that finds a row throw a `TypeError`.
 
 ```typescript
 import type { AttributeValue } from '@repoly/core';
@@ -508,6 +508,8 @@ await accountAttributes.save(accountAttributes.create({
 | cockroachdb, mariadb, mssql, oracle | yes | no |
 | any other | no, as better-sqlite3 | no |
 
+On sqlite, TypeORM counts the composite key of a joined `findMany` by concatenating its columns with `|;|`: keys containing that text can miscount `total`.
+
 Without transactions, an entity whose attribute rows are refused by the database stays stored, and concurrent writers can exceed `customKeysMax`.
 
 ## Running the specs on postgres and mysql
@@ -533,7 +535,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
-| `resolveWhereConditions` | function | A condition of the contract as a TypeORM one, for a read of your own: `null` is IS NULL, an array is IN, `undefined` throws. It drops the ids no row can have, and answers `undefined` when none is left. Takes `isId` and the single primary column, `undefined` for a composite key, which is not checked. |
+| `resolveWhereConditions` | function | A condition of the contract as a TypeORM one, for a read of your own: `null` is IS NULL, an array is IN, `undefined` throws. It drops the ids no row can have, and answers `undefined` when none is left. Call it in a subclass as `resolveWhereConditions(where, this.isId, this.primaryColumn)`: a composite key is not checked. |
 | `translateWhereConditions`, `hasUnmatchableId` | functions | Its two parts. |
 | `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |
 | `insertEntity`, `saveEntity` | functions | The writes behind `insert` and `save`, for a write of your own: `Repository.insert` that sets null for a missing nullable column, and `Repository.save` that does not. Call them through `persist`. |
