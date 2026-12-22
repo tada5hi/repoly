@@ -5,7 +5,12 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { EntityManager, ObjectLiteral, Repository } from 'typeorm';
+import type {
+    EntityManager,
+    EntityMetadata,
+    ObjectLiteral,
+    Repository,
+} from 'typeorm';
 import { hasPrimaryKey, saveEntity } from '../../repository/helpers';
 import { runInTransaction } from '../../transaction/module';
 import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
@@ -19,6 +24,8 @@ import {
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
 import { isAttributeStoreChanged, writeAttributeStore } from '../write/module';
 import type { AttributeStoreSaveOptions } from './types';
+
+type ColumnMetadata = EntityMetadata['columns'][number];
 
 /**
  * The parent of the rows of an entity. A scope column the entity does not
@@ -49,16 +56,28 @@ async function toParent(
 }
 
 /**
- * Set the update date of an entity to a time later than the stored one,
- * also within one millisecond, in the type it holds.
+ * The current timestamp of the database, as the column of an update date takes
+ * it: the expression typeorm declares for it, with its precision. The one of
+ * sqlite has whole seconds, which would set a date back that holds
+ * milliseconds.
  */
-function touch(entity: Record<string, unknown>, property: string): void {
-    const current = entity[property];
-    const stored = current instanceof Date ? current.getTime() : Date.parse(String(current ?? ''));
-    const now = Date.now();
-    const next = new Date(Number.isNaN(stored) ? now : Math.max(now, stored + 1));
+function getTimestampExpression(repository: Repository<ObjectLiteral>, column: ColumnMetadata): string {
+    const { type } = repository.manager.dataSource.options;
 
-    entity[property] = typeof current === 'string' ? next.toISOString() : next;
+    return type === 'better-sqlite3' ?
+        'strftime(\'%Y-%m-%d %H:%M:%f\', \'now\')' :
+        column.onUpdate ?? 'CURRENT_TIMESTAMP';
+}
+
+/**
+ * Make the write of an entity stamp its update date, also when no column of it
+ * changed, by the clock of the database as every other write of the row. A
+ * date of this process is stored in its own time zone, hours off in a column
+ * without one. Typeorm writes a function as the expression it answers, in the
+ * one UPDATE of the row, and sets the stored date on the entity after it.
+ */
+function touch(repository: Repository<ObjectLiteral>, entity: Record<string, unknown>, column: ColumnMetadata): void {
+    entity[column.propertyName] = () => getTimestampExpression(repository, column);
 }
 
 /**
@@ -105,7 +124,8 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     // an entity without an id, and one that is inserted, has no stored row to lock, count or compare
     const primaryColumn = getAttributeParentColumn(manager, store);
     const isStored = !insert && hasPrimaryKey(repository.metadata, entity);
-    const updateDate = repository.metadata.updateDateColumn?.propertyName;
+    const { updateDateColumn } = repository.metadata;
+    const updateDate = updateDateColumn?.propertyName;
     const untouched = updateDate && Object.getOwnPropertyDescriptor(entity, updateDate);
     let isTouched = false;
 
@@ -126,10 +146,10 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         // a write of the store alone changes no column, and typeorm would issue no UPDATE
         if (
             isStored &&
-            updateDate &&
+            updateDateColumn &&
             await isAttributeStoreChanged(transaction, store, await toParent(target, store, input), input, { replace })
         ) {
-            touch(entity, updateDate);
+            touch(target, entity, updateDateColumn);
             isTouched = true;
         }
 

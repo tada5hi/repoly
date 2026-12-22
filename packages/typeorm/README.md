@@ -455,7 +455,7 @@ await accounts.save(accounts.merge(stored!, {
 - **Nothing is deleted by leaving it out**, unless you call `saveWithAttributeStore` with `replace`: `true` deletes every property the write does not carry, a predicate `(name) => boolean` the ones it names. It never deletes custom attributes. Call it through `persist`.
 - **Scope columns are copied onto the rows a write names only.** When a scope column of a parent changes, its other rows keep the old value: rewrite them yourself.
 - `EntityValidationError` is thrown for more custom attributes than `customKeysMax`, a map that is no object, a name that is empty or longer than 255 characters, and the names `__proto__`, `constructor` and `prototype`.
-- A write that changes attribute rows only sets the update date of the parent. One that changes nothing does not.
+- A write that changes attribute rows only sets the update date of the parent, by the clock of the database. One that changes nothing does not. A `beforeUpdate` subscriber finds a function there, the SQL expression, and `afterUpdate` the stored date.
 - **Store a new entity with an id of its own through `insert`.** `save` treats it as an update and locks a row that does not exist, on which concurrent writers can deadlock on mysql.
 - Inside your own transaction, a write of custom attributes should come before any plain read: it locks the parent before it counts, and an older snapshot on mysql would miss rows.
 - mysql compares names without regard to case under its default collation: writing `department` where `Department` is stored ends in a conflict there.

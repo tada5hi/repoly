@@ -27,7 +27,7 @@ import { AccountEntity } from '../../data/account';
 import { AccountAttributeEntity } from '../../data/account-attribute';
 import { ACCOUNT_ATTRIBUTE_STORE, ACCOUNT_CUSTOM_KEYS_MAX, ACCOUNT_OPEN_STORE } from '../../data/account-repository';
 import { GroupEntity } from '../../data/group';
-import { createTestDataSource } from '../../data-source';
+import { createTestDataSource, databaseType } from '../../data-source';
 
 type Account = AccountEntity & Record<string, any>;
 
@@ -226,6 +226,35 @@ describe('attribute/store: rows', () => {
             expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
             expect(saved.updatedAt).toBeInstanceOf(Date);
             expect(after.createdAt).toEqual(before.createdAt);
+        });
+
+        /** The seconds since the stored update date, by the clock of the database. */
+        const readAge = async (id: string): Promise<number> => {
+            const age = {
+                postgres: 'EXTRACT(EPOCH FROM now()::timestamp - account."updatedAt")',
+                mysql: 'TIMESTAMPDIFF(MICROSECOND, account.updatedAt, CURRENT_TIMESTAMP(6)) / 1000000',
+            }[databaseType as string] ?? '(julianday(\'now\') - julianday(account.updatedAt)) * 86400';
+            const row = await accounts.createQueryBuilder('account')
+                .select(age, 'age')
+                .where({ id })
+                .getRawOne();
+
+            return Number(row.age);
+        };
+
+        it('should stamp a write of the store alone with the clock of the database and answer what is stored', async () => {
+            const { id } = await create({ locale: 'de' });
+
+            // of a stale entity, which must not take the date back
+            const stale = Object.assign(await load(id), { locale: 'fr', updatedAt: new Date(0) });
+            const saved = await save(stale);
+            const stored = await load(id);
+            const age = await readAge(id);
+
+            expect(age).toBeGreaterThan(-1);
+            expect(age).toBeLessThan(5);
+            expect(stored.updatedAt.getTime()).toBeGreaterThanOrEqual(stored.createdAt.getTime());
+            expect(saved.updatedAt).toEqual(stored.updatedAt);
         });
 
         it('should set the update date for a write that only replaces a row away', async () => {
