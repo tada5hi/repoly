@@ -4,6 +4,7 @@
  * For the full copyright and license information,
  * view the LICENSE file that was distributed with this source code.
  */
+// Upstream: tada5hi/typeorm-extension#1542 (runInTransaction, local until typeorm-extension ships it)
 import type { EntityManager } from 'typeorm';
 import { isRowLockSupported, readDatabaseErrorCode } from 'typeorm-extension';
 import { isPostgresFamily } from './helpers';
