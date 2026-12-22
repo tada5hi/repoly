@@ -13,6 +13,10 @@
             "import": "./dist/index.mjs"
         }
     },
+    "files": [
+        "assets",
+        "dist"
+    ],
     "scripts": {
         "build:types": "tsc --noEmit -p tsconfig.build.json && tsc --noEmit -p tsconfig.json",
         "build:js": "tsdown",

@@ -10,7 +10,8 @@
     },
     "repository": {
         "type": "git",
-        "url": "https://github.com/tada5hi/repoly.git"
+        "url": "https://github.com/tada5hi/repoly.git",
+        "directory": "packages/core"
     },
     "main": "dist/index.mjs",
     "types": "dist/index.d.mts",
@@ -22,6 +23,7 @@
         }
     },
     "files": [
+        "assets",
         "dist"
     ],
     "engines": {

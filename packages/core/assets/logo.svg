@@ -1,0 +1,19 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rjc-title">
+    <title id="rjc-title">@repoly/core logo: a blue chameleon on a branch</title>
+    <defs>
+        <linearGradient id="rjc-skin" x1="40" y1="0" x2="220" y2="0" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#5BA5DF"/>
+            <stop offset="1" stop-color="#2F76B3"/>
+        </linearGradient>
+    </defs>
+    <path d="M84 208 H240" stroke="#8296A3" stroke-width="16" stroke-linecap="round"/>
+    <g stroke="url(#rjc-skin)" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M70 142 C22 146 10 214 58 222 C96 226 100 178 68 176 C50 176 46 198 62 200" stroke-width="16"/>
+        <path d="M104 150 L92 176 L108 200 M158 144 L174 170 L160 200" stroke-width="17"/>
+    </g>
+    <path d="M56 144 C60 84 104 58 146 68 C150 46 160 34 174 28 C184 44 204 58 222 84 C236 104 240 112 230 120 C212 130 192 128 180 134 C160 170 92 176 56 144 Z" fill="url(#rjc-skin)"/>
+    <path d="M190 116 C204 116 218 114 230 108" stroke="#163E62" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="184" cy="84" r="20" fill="#B9DBF5"/>
+    <circle cx="188" cy="83" r="9" fill="#1B2A33"/>
+    <path d="M92 96 V136 M116 86 V144 M140 86 V142" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="8" stroke-linecap="round"/>
+</svg>

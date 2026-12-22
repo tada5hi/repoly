@@ -38,11 +38,12 @@ packages/<name>/
 ├── tsconfig.json          # editor, lint and build:types with test/ (extends the root, which maps @repoly/* to source)
 ├── tsconfig.build.json    # build:types, src only
 ├── tsdown.config.ts       # build:js: ESM + .d.mts + sourcemaps into dist/
+├── assets/logo.svg        # copy of .github/assets/logo-<name>.svg, change both
 ├── README.md, LICENSE
 └── package.json
 ```
 
-- **ESM only.** `exports` has `types` and `import` conditions for `.`, and `./package.json`; only `dist/` is published.
+- **ESM only.** `exports` has `types` and `import` conditions for `.`, and `./package.json`; only `dist/` and `assets/` are published. The README loads its logo by relative path, which npm resolves through `repository.directory`.
 - `build` is `build:types` (type check of `src/` against the built packages, then of `src/` and `test/` through the path mapping) followed by `build:js` (tsdown, which emits the declarations).
 - The root `tsconfig.json` maps every `@repoly/*` name to its `src/index.ts`, so the editor and type check see source; a new package needs its entry there.
 
@@ -54,5 +55,5 @@ packages/<name>/
 | `tsconfig.build.json` | Shared compiler options (decorators on, for TypeORM entities) |
 | `eslint.config.js` | `@tada5hi/eslint-config`, ignores `dist` and `.d.ts` |
 | `release-please-config.json`, `.release-please-manifest.json` | One release component per package |
-| `.github/assets/` | Logo (one variant per package) and README diagrams; the READMEs of published packages pin them to a commit, so change the hash there after changing an image |
+| `.github/assets/` | Logo (one variant per package) and README diagrams; the READMEs of published packages pin the diagrams to a commit, so change the hash there after changing one |
 | `.github/workflows/` | `main.yml` (CI), `release.yml` (release-please + publish) |

@@ -1,0 +1,19 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rjm-title">
+    <title id="rjm-title">@repoly/memory logo: an amber chameleon on a dashed branch</title>
+    <defs>
+        <linearGradient id="rjm-skin" x1="40" y1="0" x2="220" y2="0" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#FBB95A"/>
+            <stop offset="1" stop-color="#E07F1C"/>
+        </linearGradient>
+    </defs>
+    <path d="M84 208 H240" stroke="#2F76B3" stroke-width="16" stroke-linecap="round" stroke-dasharray="20 28"/>
+    <g stroke="url(#rjm-skin)" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M70 142 C22 146 10 214 58 222 C96 226 100 178 68 176 C50 176 46 198 62 200" stroke-width="16"/>
+        <path d="M104 150 L92 176 L108 200 M158 144 L174 170 L160 200" stroke-width="17"/>
+    </g>
+    <path d="M56 144 C60 84 104 58 146 68 C150 46 160 34 174 28 C184 44 204 58 222 84 C236 104 240 112 230 120 C212 130 192 128 180 134 C160 170 92 176 56 144 Z" fill="url(#rjm-skin)"/>
+    <path d="M190 116 C204 116 218 114 230 108" stroke="#7A3D0C" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="184" cy="84" r="20" fill="#FFE3B3"/>
+    <circle cx="188" cy="83" r="9" fill="#1B2A33"/>
+    <path d="M92 96 V136 M116 86 V144 M140 86 V142" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="8" stroke-linecap="round"/>
+</svg>

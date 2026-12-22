@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../../.github/assets/logo-drizzle.svg" alt="@repoly/drizzle logo: a violet chameleon on a branch in light rain" width="128" height="128" />
+<img src="./assets/logo.svg" alt="@repoly/drizzle logo: a violet chameleon on a branch in light rain" width="128" height="128" />
 
 <h1>@repoly/drizzle</h1>
 

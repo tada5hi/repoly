@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/logo-core.svg" alt="@repoly/core logo: a blue chameleon" width="128" height="128" />
+<img src="./assets/logo.svg" alt="@repoly/core logo: a blue chameleon" width="128" height="128" />
 
 <h1>@repoly/core</h1>
 
