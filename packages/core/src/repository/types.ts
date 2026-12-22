@@ -55,17 +55,26 @@ export type EntityRepositoryTransactionOptions = {
 };
 
 /**
- * A read that finds nothing answers `null`, it never throws.
+ * A read that finds nothing answers `null`, it never throws. The primary key
+ * is the one of the entity: a single column of any name, or several.
  */
 export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>>;
 
-    /** @throws TypeError when the id is `undefined`, a programming error as for `findOneBy`. */
+    /**
+     * Find by the primary key, which has to be a single column.
+     *
+     * @throws TypeError when the entity has no single primary column, or when
+     * the id is `undefined`, a programming error as for `findOneBy`.
+     */
     findOneById(id: string): Promise<T | null>;
 
     findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
 
-    /** `options` narrow the lookup by name only. */
+    /**
+     * By the primary key first, then by name. By name only when the entity has
+     * no single primary column. `options` narrow the lookup by name only.
+     */
     findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
 
     /**
@@ -79,20 +88,21 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** Matches like `findManyBy`. */
     findOneBy(where: Record<string, any>): Promise<T | null>;
 
-    /** Build an entity without storing it. It gets no id: a write generates a missing one. */
+    /** Build an entity without storing it. It gets no primary key: a write may generate a missing one. */
     create(data: Partial<T>): T;
 
     /** Apply data to an entity without storing it. A column that is `undefined` in `data` is left alone. */
     merge(entity: T, data: Partial<T>): T;
 
     /**
-     * Insert or update by id. An update leaves a column alone that is absent
-     * or `undefined` in the entity; `null` sets it to null.
+     * Insert or update by primary key: an entity that misses a column of it is
+     * a new row. An update leaves a column alone that is absent or `undefined`
+     * in the entity; `null` sets it to null.
      *
      * Answers the entity as passed plus what the database generated (e.g. an
      * update date). A nullable column it did not carry stays absent, so that
-     * saving it again changes nothing. A new entity without an id carries
-     * every column as it is stored.
+     * saving it again changes nothing. A new entity without a primary
+     * key carries every column as it is stored.
      *
      * @throws EntityConflictError when a unique key is already stored.
      */
@@ -102,11 +112,11 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * Insert, never overwrite. The entity answered carries every column as it
      * is stored: a nullable one it did not carry is null.
      *
-     * @throws EntityConflictError when the id or a unique key is already stored.
+     * @throws EntityConflictError when the primary key or a unique key is already stored.
      */
     insert(entity: T): Promise<T>;
 
-    /** Removing an entity that is not stored is a no-op. The entity passed keeps its id. */
+    /** Removing an entity that is not stored is a no-op. The entity passed keeps its primary key. */
     remove(entity: T): Promise<void>;
 
     /** Check that the entities the join columns of `data` point to exist. */

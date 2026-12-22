@@ -10,7 +10,7 @@ import { EntityErrorCode } from './constants';
 import type { EntityErrorOptions } from './types';
 
 /**
- * A write collides with a stored entity: its id or a unique key is taken.
+ * A write collides with a stored entity: its primary key or a unique key is taken.
  */
 export class EntityConflictError extends EntityError {
     constructor(input: string | EntityErrorOptions = {}) {
