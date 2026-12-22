@@ -118,11 +118,13 @@ await articles.findManyBy(and(gte('views', 10), or(eq('tenantId', 'a'), eq('tena
 eq<Article>('tenantId', 'a');
 ```
 
-- **Every condition is applied or refused, none is dropped.** An `undefined` value, an empty object (`{ name: {} }`) and an empty group (`or()`) throw a `TypeError` before anything is read. `{}` matches every row.
+- **Never put an unchecked value from outside into a record.** An object is read as operators: `findOneBy({ name: body.name, secret: body.secret })` with the body `{"name":"peter","secret":{"$ne":"x"}}` finds the row of someone who does not know the secret. Validate the value as a scalar, or pass it through `eq('secret', body.secret)`, which never reads an object as operators and throws a `TypeError` for one that looks like them.
+- **Every condition is applied or refused, none is dropped.** An `undefined` value, an empty object (`{ name: {} }`), an empty group (`or()`), and a `where` that is neither a plain object nor a built condition (a `Map`, a promise nobody awaited) throw a `TypeError` before anything is read. `{}` matches every row.
 - A negated condition (`ne`, `not`) matches an unset column too.
-- A condition that requires the primary key to equal a value no row can have matches nothing. Below an `or` or a `not`, a database may refuse such a value.
+- A condition that requires the primary key to equal a value no row can have matches nothing. Below an `or` or a `not`, and in a negated condition, such a value may be refused.
 - Text equality is the one of the column. `findMany` folds the case instead, as rapiq does by default.
 - With the lock of a transaction, `findOneBy` may refuse a condition on a relation.
+- In generic code (`<T extends { id: string }>`) a record does not type-check: use `eq('id', id)`.
 
 `findMany` takes the same record or condition as `filters`, and refuses an `undefined` value of it as well. A query that is already decoded is taken as it is.
 

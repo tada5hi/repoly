@@ -11,6 +11,11 @@ import { FiltersAdapter } from '@rapiq/adapter-typeorm';
  * The filters adapter of rapiq, binding a value as typeorm does in its find
  * options: in the form its transformer stores, and else as it is, so that the
  * driver writes it like the value of an entity.
+ *
+ * Upstream: `FiltersAdapter` of `@rapiq/adapter-typeorm` could replace this
+ * class, once its `child()` builds from `this.constructor` and it has options
+ * to apply a column transformer, to bind a `Date` as it is, and to keep the
+ * case of a uuid.
  */
 export class WhereFiltersAdapter extends FiltersAdapter {
     override bindValue(field: string, value: unknown): unknown {
@@ -32,6 +37,7 @@ export class WhereFiltersAdapter extends FiltersAdapter {
         return column?.type === 'uuid' ? value : bound;
     }
 
+    /** The body of the parent class, which names its own constructor. */
     override child(): this {
         const child = new WhereFiltersAdapter(this.queryBuilder, this.relations);
 

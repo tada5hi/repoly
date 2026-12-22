@@ -114,10 +114,17 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 ```
 
 - **The fields are the columns of the entity and of its relations.** Any other one throws the `EntityPropertyNotFoundError` of TypeORM. The `query` options take no part, so a key of the [attribute store](#attribute-store) is no field here: filter by it with `findMany`.
-- A condition on a relation joins it without loading it. In a transaction with a `lock`, `findOneBy` throws a `TypeError` for one: a locking read must not join.
-- Text is compared by the collation of the column. The filters of `findMany` ignore the case.
+- A condition on a relation joins it without loading it. In a transaction with a `lock`, `findOneBy` throws a `TypeError` for one: a locking read must not join. On better-sqlite3 `transaction` takes no lock, so the same condition is joined there: run such code on your server too.
 - A malformed uuid on a uuid column throws the `AdapterError` of rapiq (`keyValueInvalid`) before the query, on every database. The primary key required to equal one matches nothing instead.
-- A date is written as the driver writes one of an entity. `findMany` compares with its UTC digits: in a column without a time zone these are the stored ones only when the connection runs in UTC.
+- **`findMany` compares some values differently**, since rapiq binds them there:
+
+  | Value | `findOneBy`, `findManyBy` | `findMany` |
+  |---|---|---|
+  | Text | by the collation of the column | without regard to case |
+  | `Date` in a column without a time zone | as the driver writes one of an entity | by its UTC digits, which are the stored ones only when the process runs in UTC |
+  | Column with a `transformer` | in the form it stores | as given, untransformed |
+  | uuid | as given | in lower case, which misses an upper case one on better-sqlite3 |
+
 - A binary value needs `eq('hash', buffer)`: in a record it reads as an object of fields.
 
 ## Options
