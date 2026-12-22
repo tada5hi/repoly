@@ -155,7 +155,7 @@ describe('attribute (primary key of the parent)', () => {
         const store = {
             target: CounterAttributeEntity, 
             foreignKey: 'counterId', 
-            attributes: true, 
+            custom: true, 
         };
         const repository = dataSource.getRepository<CounterEntity>(CounterEntity);
         const counter = await saveWithAttributeStore(
@@ -174,7 +174,7 @@ describe('attribute (primary key of the parent)', () => {
 
         const stored = await repository.findOneByOrFail({ no: counter.no });
 
-        await hydrateAttributeStore(dataSource.manager, store, [stored], { attributes: true });
+        await hydrateAttributeStore(dataSource.manager, store, [stored], { custom: true });
 
         expect(stored).toMatchObject({ name: 'b', attributes: { size: 1, color: 'red' } });
     });
@@ -197,7 +197,7 @@ describe('attribute (primary key of the parent)', () => {
         const message = 'The parent of an attribute store requires a single primary column, OrderLineEntity has 2.';
 
         await expect(saveWithAttributeStore(repository, store, line)).rejects.toThrow(message);
-        await expect(hydrateAttributeStore(dataSource.manager, store, [line], { attributes: true }))
+        await expect(hydrateAttributeStore(dataSource.manager, store, [line], { custom: true }))
             .rejects.toThrow(message);
 
         const lines = new OrderLineAttributeParentRepository(repository);

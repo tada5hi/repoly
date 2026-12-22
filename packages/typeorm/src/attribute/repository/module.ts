@@ -60,7 +60,7 @@ const decoded = new WeakSet<object>();
  * stores a row with an id of its own. The row a write answers is the stored
  * one, read back in the transaction.
  *
- * A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to
+ * A subclass that overrides `restrictQuery`, `extendOne` or `extendMany` has to
  * call `super`. A lookup by name answers null unless `nameProperty` is set: a
  * name is unique per parent only.
  */
@@ -124,7 +124,7 @@ export abstract class TypeormAttributeRepository<
         }
     }
 
-    protected override applyScope(qb: SelectQueryBuilder<T>): void {
+    protected override restrictQuery(qb: SelectQueryBuilder<T>): void {
         qb.andWhere(`${this.options.alias}.kind = :attributeKind`, { attributeKind: AttributeKind.CUSTOM });
     }
 

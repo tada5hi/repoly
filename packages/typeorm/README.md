@@ -173,7 +173,7 @@ Protected methods to override or call in a subclass:
 
 | Method | Kind | Purpose |
 |---|---|---|
-| `applyScope(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
+| `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
 | `beforeRemove(entity)` | override | Runs before a row is removed, e.g. to remove the rows that depend on it. |
@@ -183,10 +183,10 @@ Protected methods to override or call in a subclass:
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
-| `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `applyScope`. |
-| `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `applyScope`. |
+| `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `restrictQuery`. |
+| `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `restrictQuery`. |
 | `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredProperties` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
-| `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `applyScope`, applies the query, and extends the row. |
+| `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `restrictQuery`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
 | `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
 | `primaryProperties`, `primaryProperty` | call | The names of the primary properties, from the metadata of the entity, and the only one of them (`undefined` for a composite key). Getters. |
@@ -204,7 +204,7 @@ class PublicArticleRepository extends ArticleRepository {
         await this.persist(() => this.repository.update({ name: from }, { name: to }));
     }
 
-    protected override applyScope(qb: SelectQueryBuilder<Article>): void {
+    protected override restrictQuery(qb: SelectQueryBuilder<Article>): void {
         qb.andWhere('article.tenantId IS NULL');
     }
 
@@ -221,7 +221,7 @@ class PublicArticleRepository extends ArticleRepository {
 ```
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
-- **`applyScope` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
+- **`restrictQuery` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
 - **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
@@ -404,7 +404,7 @@ const accountStore: AttributeStore = {
     target: AccountAttribute,
     foreignKey: 'accountId',
     properties: ['locale', 'apiKey'],
-    attributes: true,
+    custom: true,
     unhashed: ['apiKey'],
     scopeProperties: ['tenantId'],
 };
@@ -445,8 +445,8 @@ class AccountRepository extends TypeormEntityRepository<Account> {
 | `target` | `EntityTarget` | required | The entity of the rows. |
 | `foreignKey` | `string` | required | The property of a row that names its parent. |
 | `properties` | `string[] \| 'all'` | none | The names served as properties. `'all'`: every internal row, and every key of a write that is no column, relation or embedded object of the parent. |
-| `attributes` | `boolean` | `false` | Whether the custom rows are served as a map. |
-| `attributesProperty` | `string` | `'attributes'` | The property of the parent that holds this map. |
+| `custom` | `boolean` | `false` | Whether the custom rows are served as a map. |
+| `customProperty` | `string` | `'attributes'` | The property of the parent that holds this map. |
 | `unhashed` | `string[]` | none | Names stored without a hash. List every secret: filters compare an unsalted hash, which would let an attacker with the table guess the value offline. |
 | `scopeProperties` | `string[] \| Record<string, string>` | none | Properties copied from the parent onto the rows, by name or as a map of parent property to row property. |
 | `customKeysMax` | `number` | `100` | A parent holds at most this many custom rows. |
@@ -545,7 +545,7 @@ await accountAttributes.save(accountAttributes.create({
 - A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.
 - A lookup by name answers `null` unless you set `nameProperty`: a name is unique per parent only, so it answers any one of the custom rows of that name.
-- A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to call `super`.
+- A subclass that overrides `restrictQuery`, `extendOne` or `extendMany` has to call `super`.
 
 ## Databases
 
@@ -600,7 +600,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `writeAttributeStore`, `isAttributeStoreChanged` | Write the attribute rows alone, or tell whether that would change one. The parent is an object holding its primary property and the scope properties. Runs on the manager as it is: call it in a transaction, after `lockAttributeParent` for custom attributes. |
 | `lockAttributeParent`, `assertAttributeCapacity` | Lock the parent, then check the bound of custom attributes under that lock. The lock has to be the first read of the transaction. |
 | `hydrateAttributeStore` | Load the store onto entities. |
-| `carryAttributeStoreKeys`, `pickAttributeStoreKeys`, `getAttributesProperty` | The keys of an object the store owns. |
+| `carryAttributeStoreKeys`, `pickAttributeStoreKeys`, `getAttributeCustomProperty` | The keys of an object the store owns. |
 | `defineAttributeKeyResolvers`, `buildAttributeKeyResolvers`, `buildAttributeKeySources`, `encodeAttributeFilterOperand` | The key resolvers of a query, and their parts. |
 | `encodeAttributeColumns`, `hashAttributeValue` | The value columns of a row, for a write of your own. |
 
@@ -611,7 +611,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `AttributeEntity`, `TypeormAttributeRepository` | abstract classes |
 | `AttributeStore`, `AttributeStoreParent`, `AttributeParentId`, `AttributeStoreInput`, `AttributeStoreWriteOptions`, `AttributeStoreSaveOptions`, `AttributeKeyResolverInput`, `TypeormAttributeRepositoryOptions` | types |
 | `AttributeRow` (decoded), `AttributeStoreRow` (stored), `AttributeColumns` | types |
-| `ATTRIBUTES_PROPERTY`, `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants |
+| `ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT`, `ATTRIBUTE_NAME_LENGTH_MAX`, `ATTRIBUTE_NAMES_RESERVED` | constants |
 
 ## License
 

@@ -12,7 +12,7 @@ import type { AttributeStoreRow } from '../entity/types';
 import {
     getAttributeParentColumn,
     getAttributeParentMetadata,
-    getAttributesProperty,
+    getAttributeCustomProperty,
     isAttributeNameReserved,
     isAttributePropertyKey,
 } from '../store/helpers';
@@ -27,10 +27,10 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
     manager: EntityManager,
     store: AttributeStore,
     entities: T[],
-    options: { attributes?: boolean } = {},
+    options: { custom?: boolean } = {},
 ): Promise<void> {
     const hasProperties = store.properties === 'all' || (!!store.properties && store.properties.length > 0);
-    const attributes = !!options.attributes && !!store.attributes;
+    const hasCustom = !!options.custom && !!store.custom;
     const column = getAttributeParentColumn(manager, store);
     // a projection may leave the id out: nothing to load for such a row
     const targets = entities.filter((entity) => {
@@ -39,7 +39,7 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
         return id !== null && typeof id !== 'undefined';
     });
 
-    if (targets.length === 0 || (!attributes && !hasProperties)) {
+    if (targets.length === 0 || (!hasCustom && !hasProperties)) {
         return;
     }
 
@@ -48,7 +48,7 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
         [store.foreignKey]: In(targets.map((entity) => column.getEntityValue(entity))),
         kind: In([
             ...(hasProperties ? [AttributeKind.INTERNAL] : []),
-            ...(attributes ? [AttributeKind.CUSTOM] : []),
+            ...(hasCustom ? [AttributeKind.CUSTOM] : []),
         ]),
     });
 
@@ -92,8 +92,8 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
             }
         }
 
-        if (attributes) {
-            record[getAttributesProperty(store)] = map;
+        if (hasCustom) {
+            record[getAttributeCustomProperty(store)] = map;
         }
     }
 }

@@ -102,7 +102,7 @@ describe('filters', () => {
         }
     });
 
-    it('should not narrow by applyScope and not extend', async () => {
+    it('should not narrow by restrictQuery and not extend', async () => {
         const row = await users.findOneBy(eq('name', 'b'));
 
         expect(row).toMatchObject({ id: b.id, status: 'inactive' });

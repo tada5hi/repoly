@@ -54,10 +54,10 @@ describe('attribute/store', () => {
     /** The row as a write loads it: its columns only. */
     const load = (id: string) => accounts.findOneByOrFail({ id });
 
-    const hydrate = async (id: string, store: AttributeStore = STORE, attributes = true) => {
+    const hydrate = async (id: string, store: AttributeStore = STORE, custom = true) => {
         const entity = await load(id);
 
-        await hydrateAttributeStore(dataSource.manager, store, [entity], { attributes });
+        await hydrateAttributeStore(dataSource.manager, store, [entity], { custom });
 
         return entity;
     };
@@ -126,8 +126,8 @@ describe('attribute/store', () => {
             expect(keys.sort()).toEqual(['bar', 'foo']);
         });
 
-        it('should pick the custom attributes under the attributes property of the store', () => {
-            const store: AttributeStore = { ...STORE, attributesProperty: 'custom' };
+        it('should pick the custom attributes under the custom property of the store', () => {
+            const store: AttributeStore = { ...STORE, customProperty: 'custom' };
             const keys = pickAttributeStoreKeys(dataSource.manager, store, { attributes: { a: 1 }, custom: { a: 1 } });
 
             expect(keys).toEqual(['custom']);
@@ -177,11 +177,11 @@ describe('attribute/store', () => {
                 { keys: ['locale', 'theme', 'secret'], filterColumn: 'valueHash' },
                 { prefix: 'attributes', filterColumn: 'valueHash' },
             ]);
-            expect(buildAttributeKeySources({ ...STORE, attributesProperty: 'custom' })[1]).toMatchObject({ prefix: 'custom' });
+            expect(buildAttributeKeySources({ ...STORE, customProperty: 'custom' })[1]).toMatchObject({ prefix: 'custom' });
             expect(buildAttributeKeySources({
                 ...STORE, 
                 properties: undefined, 
-                attributes: false, 
+                custom: false, 
             })).toEqual([]);
         });
 
@@ -465,7 +465,7 @@ describe('attribute/store', () => {
             const second = await create({ locale: 'fr' });
             const entities = [await load(first.id), await load(second.id), accounts.create({ name: 'new' })];
 
-            await hydrateAttributeStore(dataSource.manager, STORE, entities, { attributes: true });
+            await hydrateAttributeStore(dataSource.manager, STORE, entities, { custom: true });
 
             expect(entities.map((entity) => [entity.locale, entity.attributes])).toEqual([
                 ['de', { a: 1 }],
@@ -474,8 +474,8 @@ describe('attribute/store', () => {
             ]);
         });
 
-        it('should load the custom attributes under the attributes property of the store', async () => {
-            const store: AttributeStore = { ...STORE, attributesProperty: 'custom' };
+        it('should load the custom attributes under the custom property of the store', async () => {
+            const store: AttributeStore = { ...STORE, customProperty: 'custom' };
             const { id } = await create({ custom: { a: 1 }, attributes: { ignored: 1 } }, store);
 
             const entity = await hydrate(id, store);

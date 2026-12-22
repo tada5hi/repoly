@@ -16,7 +16,7 @@ export const REGION_ATTRIBUTE_STORE: AttributeStore = {
     target: RegionAttributeEntity,
     foreignKey: 'regionCode',
     properties: ['locale'],
-    attributes: true,
+    custom: true,
     scopeProperties: ['tenantId'],
     customKeysMax: 2,
 };

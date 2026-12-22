@@ -52,10 +52,10 @@ describe('attribute/store: rows', () => {
     /** The row as a write loads it: its columns only. */
     const load = (id: string) => accounts.findOneByOrFail({ id });
 
-    const hydrate = async (id: string, store: AttributeStore = STORE, attributes = true) => {
+    const hydrate = async (id: string, store: AttributeStore = STORE, custom = true) => {
         const entity = await load(id);
 
-        await hydrateAttributeStore(dataSource.manager, store, [entity], { attributes });
+        await hydrateAttributeStore(dataSource.manager, store, [entity], { custom });
 
         return entity;
     };
@@ -448,7 +448,7 @@ describe('attribute/store: rows', () => {
 
             const entity = await load(id);
 
-            await hydrateAttributeStore(dataSource.manager, { ...OPEN, attributes: true }, [entity], { attributes: true });
+            await hydrateAttributeStore(dataSource.manager, { ...OPEN, custom: true }, [entity], { custom: true });
 
             expect(entity.attributes).toEqual({ a: 1 });
             expect(Object.getPrototypeOf(entity.attributes)).toBe(Object.prototype);
@@ -488,7 +488,7 @@ describe('attribute/store: rows', () => {
         });
 
         it('should ignore the custom attributes of a store that serves none', async () => {
-            const store: AttributeStore = { ...STORE, attributes: false };
+            const store: AttributeStore = { ...STORE, custom: false };
             const { id } = await create({ locale: 'de', attributes: 'ignored' }, store);
 
             expect(await values(id)).toEqual({ locale: 'de' });

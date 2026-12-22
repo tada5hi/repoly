@@ -32,11 +32,11 @@ export type AttributeStore = {
      */
     properties?: readonly string[] | 'all',
     /** Whether the custom rows are served as a map of the parent. default: false */
-    attributes?: boolean,
+    custom?: boolean,
     /**
      * The property of the parent that holds this map. default: `'attributes'`
      */
-    attributesProperty?: string,
+    customProperty?: string,
     /**
      * Names stored without a `valueHash`: a secret is never filtered on, and
      * its hash would answer a guess offline. default: none
@@ -69,5 +69,5 @@ export type AttributeStoreParent = Record<string, unknown>;
 /** The keys of a write a store owns, by the kind of row they are stored as. */
 export type AttributeStoreInput = {
     properties?: Record<string, unknown>,
-    attributes?: Record<string, unknown>,
+    custom?: Record<string, unknown>,
 };

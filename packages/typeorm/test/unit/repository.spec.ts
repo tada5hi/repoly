@@ -58,7 +58,7 @@ class TenantKeyRepository extends UserRepository {
 
 /** Serves the users with at least two tokens, which takes a grouped query. */
 class ManyTokensRepository extends UserRepository {
-    protected override applyScope(qb: SelectQueryBuilder<UserEntity>): void {
+    protected override restrictQuery(qb: SelectQueryBuilder<UserEntity>): void {
         qb.leftJoin('user.tokens', 'token').having('COUNT(token.id) >= 2');
     }
 }
@@ -291,7 +291,7 @@ describe('repository/module', () => {
             }
         });
 
-        it('should hand applyScope a builder grouped by the id', async () => {
+        it('should hand restrictQuery a builder grouped by the id', async () => {
             const { id } = await store({ name: 'a' });
             const other = await store({ name: 'b' });
 

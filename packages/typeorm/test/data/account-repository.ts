@@ -19,7 +19,7 @@ export const ACCOUNT_ATTRIBUTE_STORE: AttributeStore = {
     target: AccountAttributeEntity,
     foreignKey: 'accountId',
     properties: ['locale', 'theme', 'secret'],
-    attributes: true,
+    custom: true,
     unhashed: ['secret'],
     scopeProperties: ['tenantId'],
     customKeysMax: ACCOUNT_CUSTOM_KEYS_MAX,

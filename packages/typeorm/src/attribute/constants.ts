@@ -10,7 +10,7 @@
  * names another one (`fields=+attributes`, `filter[attributes.<key>]`, the
  * `attributes` map of a write).
  */
-export const ATTRIBUTES_PROPERTY = 'attributes';
+export const ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT = 'attributes';
 
 /** The length of the `name` column of an attribute row. */
 export const ATTRIBUTE_NAME_LENGTH_MAX = 255;

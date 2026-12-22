@@ -100,7 +100,7 @@ export abstract class TypeormEntityRepository<
             qb.addGroupBy(`${alias}.${property}`);
         }
 
-        this.applyScope(qb);
+        this.restrictQuery(qb);
 
         const { pagination, complete } = this.applyQuery(qb, defineEntityQuery<T>(query));
         const { data, total } = await fetchMany(qb, complete);
@@ -129,7 +129,7 @@ export abstract class TypeormEntityRepository<
             return null;
         }
 
-        this.applyScope(qb);
+        this.restrictQuery(qb);
 
         return this.complete(await qb.getOne());
     }
@@ -373,7 +373,7 @@ export abstract class TypeormEntityRepository<
     /**
      * Undefined when the lookup matches nothing: the entity has no name, or a
      * scope value is `undefined` (its owner could not be resolved). The caller
-     * runs `resolveLookupOptions` before and `applyScope` on the builder
+     * runs `resolveLookupOptions` before and `restrictQuery` on the builder
      * after it (`fetchOneWithQuery` does the latter).
      */
     protected createNameQueryBuilder(
@@ -412,7 +412,7 @@ export abstract class TypeormEntityRepository<
      * The query builder of `findOneBy` and `findManyBy`, for a read of your
      * own by the same conditions. Undefined when they can match nothing: they
      * require an id no row can have. It loads eager relations, and does not
-     * run `applyScope`. With a `lock` in the find options a condition on a
+     * run `restrictQuery`. With a `lock` in the find options a condition on a
      * relation throws a `TypeError`: a locking read must not join.
      */
     protected createFiltersQueryBuilder(
@@ -478,7 +478,7 @@ export abstract class TypeormEntityRepository<
         const { attributes } = this.options;
 
         if (attributes) {
-            await hydrateAttributeStore(this.repository.manager, attributes, [entity], { attributes: true });
+            await hydrateAttributeStore(this.repository.manager, attributes, [entity], { custom: true });
         }
     }
 
@@ -500,7 +500,7 @@ export abstract class TypeormEntityRepository<
      * WHERE does not. The single-row reads (`findOneWithQuery` and a lookup by
      * name) are not grouped at all: a HAVING breaks them.
      */
-    protected applyScope(_qb: SelectQueryBuilder<T>): void {
+    protected restrictQuery(_qb: SelectQueryBuilder<T>): void {
         // every row by default
     }
 
@@ -570,9 +570,9 @@ export abstract class TypeormEntityRepository<
         return applyQuery(qb, query, { ...options, requiredProperties });
     }
 
-    /** Narrow a builder by `applyScope`, apply a decoded query to it, and answer its row extended. */
+    /** Narrow a builder by `restrictQuery`, apply a decoded query to it, and answer its row extended. */
     protected async fetchOneWithQuery(qb: SelectQueryBuilder<T>, query?: IQuery): Promise<T | null> {
-        this.applyScope(qb);
+        this.restrictQuery(qb);
 
         const { complete } = this.applyQuery(qb, query);
         const entity = await fetchOne(qb, complete);
