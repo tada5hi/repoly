@@ -8,3 +8,4 @@
 export * from './attribute';
 export * from './query';
 export * from './repository';
+export * from './transaction';
