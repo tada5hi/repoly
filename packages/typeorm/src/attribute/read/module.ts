@@ -10,6 +10,7 @@ import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';
 import type { AttributeStoreRow } from '../entity/types';
 import {
+    getAttributeParentColumn,
     getAttributeParentMetadata,
     getAttributesRelation,
     isAttributeNameReserved,
@@ -30,8 +31,13 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
 ): Promise<void> {
     const hasProperties = store.properties === 'all' || (!!store.properties && store.properties.length > 0);
     const attributes = !!options.attributes && !!store.attributes;
+    const column = getAttributeParentColumn(manager, store);
     // a projection may leave the id out: nothing to load for such a row
-    const targets = entities.filter((entity) => typeof entity.id === 'string');
+    const targets = entities.filter((entity) => {
+        const id = column.getEntityValue(entity);
+
+        return id !== null && typeof id !== 'undefined';
+    });
 
     if (targets.length === 0 || (!attributes && !hasProperties)) {
         return;
@@ -39,7 +45,7 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
 
     const parent = getAttributeParentMetadata(manager, store);
     const rows = await manager.getRepository<AttributeStoreRow>(store.target).findBy({
-        [store.foreignKey]: In(targets.map((entity) => entity.id)),
+        [store.foreignKey]: In(targets.map((entity) => column.getEntityValue(entity))),
         kind: In([
             ...(hasProperties ? [AttributeKind.INTERNAL] : []),
             ...(attributes ? [AttributeKind.CUSTOM] : []),
@@ -59,7 +65,7 @@ export async function hydrateAttributeStore<T extends ObjectLiteral>(
         const map: Record<string, unknown> = {};
         const set = new Set<string>();
 
-        for (const row of byParent.get(record.id) ?? []) {
+        for (const row of byParent.get(column.getEntityValue(entity)) ?? []) {
             // set on an object, such a name would reach its prototype
             if (isAttributeNameReserved(row.name)) {
                 continue;

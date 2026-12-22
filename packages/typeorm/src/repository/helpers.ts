@@ -6,7 +6,12 @@
  */
 
 import type { EntityRepositoryLockMode } from '@repoly/core';
-import type { DataSourceOptions, ObjectLiteral, Repository } from 'typeorm';
+import type {
+    DataSourceOptions,
+    EntityMetadata,
+    ObjectLiteral,
+    Repository,
+} from 'typeorm';
 import { In, IsNull } from 'typeorm';
 import { isPostgresFamily } from '../transaction/helpers';
 
@@ -31,16 +36,36 @@ export function translateWhereConditions(where: Record<string, any>): Record<str
     }));
 }
 
+/** Whether every primary column of the entity is set. Without one of them it is a new row. */
+export function hasPrimaryKey(metadata: EntityMetadata, entity: ObjectLiteral): boolean {
+    return metadata.primaryColumns.length > 0 && metadata.primaryColumns.every((column) => {
+        const value = column.getEntityValue(entity);
+
+        return value !== null && typeof value !== 'undefined';
+    });
+}
+
 /**
  * Whether the condition names an id no row can have, or a list of such ids only. Checked before the query,
  * every database answers the same: postgres refuses to parse a malformed uuid,
  * where sqlite and mysql compare and miss.
+ *
+ * `primaryColumn` is the single primary column of the entity. Undefined, with
+ * a composite key, no condition is unmatchable.
  */
-export function hasUnmatchableId(where: Record<string, any>, isId: (value: string) => boolean): boolean {
-    const { id } = where;
+export function hasUnmatchableId(
+    where: Record<string, any>,
+    isId: (value: string) => boolean,
+    primaryColumn: string | undefined,
+): boolean {
+    if (typeof primaryColumn === 'undefined') {
+        return false;
+    }
+
+    const id = where[primaryColumn];
 
     if (Array.isArray(id)) {
-        return id.every((value) => hasUnmatchableId({ id: value }, isId));
+        return id.every((value) => typeof value === 'string' && !isId(value));
     }
 
     return typeof id === 'string' && !isId(id);
@@ -53,12 +78,14 @@ export function hasUnmatchableId(where: Record<string, any>, isId: (value: strin
 export function resolveWhereConditions(
     where: Record<string, any>,
     isId: (value: string) => boolean,
+    primaryColumn: string | undefined,
 ): Record<string, any> | undefined {
-    const conditions = translateWhereConditions(Array.isArray(where.id) ?
-        { ...where, id: where.id.filter((value) => !hasUnmatchableId({ id: value }, isId)) } :
+    const ids = typeof primaryColumn === 'undefined' ? undefined : where[primaryColumn];
+    const conditions = translateWhereConditions(typeof primaryColumn !== 'undefined' && Array.isArray(ids) ?
+        { ...where, [primaryColumn]: ids.filter((value) => typeof value !== 'string' || isId(value)) } :
         where);
 
-    return hasUnmatchableId(where, isId) ? undefined : conditions;
+    return hasUnmatchableId(where, isId, primaryColumn) ? undefined : conditions;
 }
 
 /**
@@ -131,14 +158,14 @@ function deletePath(target: Record<string, any>, [key, ...rest]: string[]): void
 /**
  * Save an entity and hand it back without the null `Repository.save` sets on
  * it for each nullable column it did not carry: saved again, that would erase
- * the stored values. An entity without an id is a new row, whose columns are
- * null indeed, and keeps them.
+ * the stored values. An entity that misses a column of its primary key is a new
+ * row, whose columns are null indeed, and keeps them.
  */
 export async function saveEntity<T extends ObjectLiteral>(repository: Repository<T>, entity: T): Promise<T> {
-    const isNew = entity.id === null || typeof entity.id === 'undefined';
-    const missing = isNew ? [] : repository.metadata.columns.filter((column) => (
-        !column.isVirtual && typeof column.getEntityValue(entity) === 'undefined'
-    ));
+    const { metadata } = repository;
+    const missing = hasPrimaryKey(metadata, entity) ?
+        metadata.columns.filter((column) => !column.isVirtual && typeof column.getEntityValue(entity) === 'undefined') :
+        [];
     const saved = await repository.save(entity);
 
     for (const column of missing) {

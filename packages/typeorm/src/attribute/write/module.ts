@@ -10,7 +10,7 @@ import type { EntityManager } from 'typeorm';
 import { In } from 'typeorm';
 import { assertAttributeCapacity } from '../capacity/module';
 import type { AttributeStoreRow } from '../entity/types';
-import { buildAttributeScope, splitAttributeStoreInput } from '../store/helpers';
+import { buildAttributeScope, getAttributeParentId, splitAttributeStoreInput } from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
 import {
     encodeAttributeStoreColumns,
@@ -34,7 +34,8 @@ async function writeKind(
     }
 
     const repository = manager.getRepository<AttributeStoreRow>(store.target);
-    const where = { [store.foreignKey]: parent.id, kind };
+    const parentId = getAttributeParentId(manager, store, parent);
+    const where = { [store.foreignKey]: parentId, kind };
     const scope = buildAttributeScope(store, parent);
     const existing = await findAttributeRows(repository, { ...where, name: In(names) });
     const byName = new Map(existing.map((row) => [row.name, row]));
@@ -70,7 +71,7 @@ async function writeKind(
     }
 
     if (kind === AttributeKind.CUSTOM) {
-        await assertAttributeCapacity(manager, store, parent.id, writes.filter((row) => !row.id).length, removals.length);
+        await assertAttributeCapacity(manager, store, parentId, writes.filter((row) => !row.id).length, removals.length);
     }
 
     // one after another: writes on one transaction never run in parallel
@@ -92,7 +93,7 @@ async function replaceProperties(
 ): Promise<void> {
     const repository = manager.getRepository<AttributeStoreRow>(store.target);
     const rows = await repository.findBy({
-        [store.foreignKey]: parent.id,
+        [store.foreignKey]: getAttributeParentId(manager, store, parent),
         kind: AttributeKind.INTERNAL,
     });
     const removals = rows.filter((row) => isAttributeRowReplaced(row, properties, replace));
@@ -143,6 +144,7 @@ export async function isAttributeStoreChanged(
 ): Promise<boolean> {
     const { properties, attributes } = splitAttributeStoreInput(manager, store, input);
     const repository = manager.getRepository<AttributeStoreRow>(store.target);
+    const parentId = getAttributeParentId(manager, store, parent);
     const scope = buildAttributeScope(store, parent);
 
     const isKindChanged = (rows: AttributeStoreRow[], values: Record<string, unknown>) => {
@@ -166,7 +168,7 @@ export async function isAttributeStoreChanged(
 
     if (properties) {
         const rows = await findAttributeRows(repository, {
-            [store.foreignKey]: parent.id,
+            [store.foreignKey]: parentId,
             kind: AttributeKind.INTERNAL,
         });
 
@@ -181,7 +183,7 @@ export async function isAttributeStoreChanged(
         const names = Object.keys(attributes);
         const rows = names.length > 0 ?
             await findAttributeRows(repository, {
-                [store.foreignKey]: parent.id,
+                [store.foreignKey]: parentId,
                 kind: AttributeKind.CUSTOM,
                 name: In(names),
             }) :

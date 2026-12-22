@@ -11,8 +11,13 @@ import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import { resolveLockMode } from '../../repository/helpers';
-import { getAttributeCustomKeysMax, getAttributeParentMetadata, getAttributeScopeColumns } from '../store/helpers';
-import type { AttributeStore, AttributeStoreParent } from '../store/types';
+import {
+    getAttributeCustomKeysMax,
+    getAttributeParentColumn,
+    getAttributeParentMetadata,
+    getAttributeScopeColumns,
+} from '../store/helpers';
+import type { AttributeParentId, AttributeStore, AttributeStoreParent } from '../store/types';
 
 /**
  * Lock the parent row of an attribute write before its custom attributes are
@@ -33,7 +38,7 @@ import type { AttributeStore, AttributeStoreParent } from '../store/types';
 export async function lockAttributeParent(
     manager: EntityManager,
     store: Pick<AttributeStore, 'target' | 'foreignKey'>,
-    parentId: string,
+    parentId: AttributeParentId,
 ): Promise<void> {
     if (isRowLockSupported(manager.dataSource)) {
         await readAttributeParent(manager, store, parentId);
@@ -41,23 +46,27 @@ export async function lockAttributeParent(
 }
 
 /**
- * Lock the parent row as `lockAttributeParent` does, and answer its id and
- * the scope columns of the store, or undefined when it is not stored. A
+ * Lock the parent row as `lockAttributeParent` does, and answer its primary
+ * column and the scope columns of the store, or undefined when it is not stored. A
  * locking read answers what is committed, also on mysql after a plain read
  * of the transaction.
  */
 export async function readAttributeParent(
     manager: EntityManager,
     store: Pick<AttributeStore, 'target' | 'foreignKey' | 'scopeColumns'>,
-    parentId: string,
+    parentId: AttributeParentId,
 ): Promise<AttributeStoreParent | undefined> {
     const parent = getAttributeParentMetadata(manager, store);
+    const { propertyName } = getAttributeParentColumn(manager, store);
     const mode = isRowLockSupported(manager.dataSource) ?
         resolveLockMode('no-key-update', manager.dataSource.options.type) :
         undefined;
     const qb = manager.createQueryBuilder<ObjectLiteral>(parent.target, 'parent')
-        .select(['id', ...getAttributeScopeColumns(store).map(([column]) => column)].map((column) => `parent.${column}`))
-        .where('parent.id = :id', { id: parentId });
+        .select([
+            propertyName,
+            ...getAttributeScopeColumns(store).map(([column]) => column),
+        ].map((column) => `parent.${column}`))
+        .where(`parent.${propertyName} = :parentId`, { parentId });
 
     if (mode) {
         qb.setLock(mode);
@@ -65,7 +74,7 @@ export async function readAttributeParent(
 
     const row = await qb.getOne();
 
-    return row ? { ...row, id: row.id } : undefined;
+    return row ? { ...row } : undefined;
 }
 
 export function createAttributeCapacityError(max: number): EntityValidationError {
@@ -79,7 +88,7 @@ export function createAttributeCapacityError(max: number): EntityValidationError
 export async function assertAttributeCapacity(
     manager: EntityManager,
     store: AttributeStore,
-    parentId: string,
+    parentId: AttributeParentId,
     added: number,
     removed: number = 0,
 ): Promise<void> {
@@ -122,7 +131,7 @@ export function assertNewAttributeCapacity(store: AttributeStore, input: unknown
 export async function preflightCustomAttributes(
     manager: EntityManager,
     store: AttributeStore,
-    parentId: string,
+    parentId: AttributeParentId,
     input: unknown,
 ): Promise<void> {
     if (!isObject(input)) {

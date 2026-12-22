@@ -6,11 +6,16 @@
  */
 
 import type { EntityManager, ObjectLiteral, Repository } from 'typeorm';
-import { saveEntity } from '../../repository/helpers';
+import { hasPrimaryKey, saveEntity } from '../../repository/helpers';
 import { runInTransaction } from '../../transaction/module';
 import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
-import { getAttributeScopeColumns, getAttributesRelation, splitAttributeStoreInput } from '../store/helpers';
+import {
+    getAttributeParentColumn,
+    getAttributeScopeColumns,
+    getAttributesRelation,
+    splitAttributeStoreInput,
+} from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
 import { isAttributeStoreChanged, writeAttributeStore } from '../write/module';
 import type { AttributeStoreSaveOptions } from './types';
@@ -25,19 +30,21 @@ async function toParent(
     store: AttributeStore,
     row: Record<string, any>,
 ): Promise<AttributeStoreParent> {
+    const primaryColumn = getAttributeParentColumn(repository.manager, store);
+    const id = primaryColumn.getEntityValue(row);
     const columns = getAttributeScopeColumns(store).map(([column]) => column);
     const isPartial = columns.some((column) => typeof row[column] === 'undefined');
-    const stored = isPartial && typeof row.id === 'string' ?
+    const stored = isPartial && id !== null && typeof id !== 'undefined' ?
         await repository.findOne({
-            where: { id: row.id },
-            select: Object.fromEntries(['id', ...columns].map((column) => [column, true])),
+            where: { [primaryColumn.propertyName]: id },
+            select: Object.fromEntries([primaryColumn.propertyName, ...columns].map((column) => [column, true])),
             loadEagerRelations: false,
         }) :
         null;
 
     return {
-        id: row.id,
         ...Object.fromEntries(columns.map((column) => [column, row[column] ?? stored?.[column]])),
+        [primaryColumn.propertyName]: id,
     };
 }
 
@@ -96,7 +103,8 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     const input: Record<string, unknown> = { ...entity };
     const relation = getAttributesRelation(store);
     // an entity without an id, and one that is inserted, has no stored row to lock, count or compare
-    const isStored = !insert && typeof entity.id === 'string';
+    const primaryColumn = getAttributeParentColumn(manager, store);
+    const isStored = !insert && hasPrimaryKey(repository.metadata, entity);
     const updateDate = repository.metadata.updateDateColumn?.propertyName;
     const untouched = updateDate && Object.getOwnPropertyDescriptor(entity, updateDate);
     let isTouched = false;
@@ -112,7 +120,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         const target = transaction === manager ? repository : transaction.withRepository(repository);
 
         if (isStored && store.attributes) {
-            await preflightCustomAttributes(transaction, store, entity.id, input[relation]);
+            await preflightCustomAttributes(transaction, store, primaryColumn.getEntityValue(entity), input[relation]);
         }
 
         // a write of the store alone changes no column, and typeorm would issue no UPDATE
@@ -128,7 +136,10 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
         const saved = await write(target, entity);
 
         // the scope of what the caller set: typeorm answers null for a column an update left out
-        const parent = await toParent(target, store, { ...input, id: saved.id });
+        const parent = await toParent(target, store, {
+            ...input,
+            [primaryColumn.propertyName]: primaryColumn.getEntityValue(saved),
+        });
 
         await writeAttributeStore(transaction, store, parent, input, { replace });
 

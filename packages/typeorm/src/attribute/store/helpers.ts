@@ -9,7 +9,12 @@ import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from '@repol
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
 import { ATTRIBUTES_RELATION, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';
-import type { AttributeStore, AttributeStoreInput, AttributeStoreParent } from './types';
+import type {
+    AttributeParentId,
+    AttributeStore,
+    AttributeStoreInput,
+    AttributeStoreParent,
+} from './types';
 
 /** The key of the parent its custom attributes are served under. */
 export function getAttributesRelation(store: Pick<AttributeStore, 'relation'>): string {
@@ -40,10 +45,10 @@ export function buildAttributeScope(
     return Object.fromEntries(getAttributeScopeColumns(store).map(([from, to]) => [to, parent[from] ?? null]));
 }
 
-
 /**
  * The metadata of the entity the rows of a store belong to: the target of
- * the relation behind `foreignKey`.
+ * the relation behind `foreignKey`. Every use of a store gets here, so this
+ * refuses a parent the one column of `foreignKey` can not name.
  */
 export function getAttributeParentMetadata(
     manager: EntityManager,
@@ -59,7 +64,42 @@ export function getAttributeParentMetadata(
         throw new Error(`The attribute store column ${store.foreignKey} of ${metadata.name} references no entity.`);
     }
 
-    return relation.inverseEntityMetadata;
+    const parent = relation.inverseEntityMetadata;
+
+    if (parent.primaryColumns.length !== 1) {
+        throw new TypeError(
+            `The parent of an attribute store requires a single primary column, ${parent.name} has ${parent.primaryColumns.length}.`,
+        );
+    }
+
+    return parent;
+}
+
+/** The single primary column of the parent. */
+export function getAttributeParentColumn(
+    manager: EntityManager,
+    store: Pick<AttributeStore, 'target' | 'foreignKey'>,
+): EntityMetadata['primaryColumns'][number] {
+    return getAttributeParentMetadata(manager, store).primaryColumns[0]!;
+}
+
+/**
+ * The id of a parent its rows are read and written by. Refuses a parent
+ * without one: a condition on it could be dropped and match every row.
+ */
+export function getAttributeParentId(
+    manager: EntityManager,
+    store: Pick<AttributeStore, 'target' | 'foreignKey'>,
+    parent: AttributeStoreParent,
+): AttributeParentId {
+    const column = getAttributeParentColumn(manager, store);
+    const id = column.getEntityValue(parent);
+
+    if (id === null || typeof id === 'undefined') {
+        throw new TypeError(`The parent of the attribute rows carries no ${column.propertyName}.`);
+    }
+
+    return id;
 }
 
 /**

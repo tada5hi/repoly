@@ -6,7 +6,14 @@
  */
 
 import { isRowLockSupported } from 'typeorm-extension';
-import { defineEntityRepositoryContractSuite } from '../../../core/test/contract';
+import {
+    defineEntityRepositoryContractSuite,
+    defineEntityRepositoryPrimaryKeyContractSuite,
+} from '../../../core/test/contract';
+import { AssignmentEntity } from '../data/assignment';
+import { AssignmentRepository } from '../data/assignment-repository';
+import { CodeEntity } from '../data/code';
+import { CodeRepository } from '../data/code-repository';
 import { RecordEntity } from '../data/record';
 import { RecordRepository } from '../data/record-repository';
 import { createTestDataSource, databaseType } from '../data-source';
@@ -23,4 +30,17 @@ defineEntityRepositoryContractSuite({
     },
     // without row locks a transaction is a passthrough
     capabilities: { rollback: isRowLockSupported(databaseType) },
+});
+
+defineEntityRepositoryPrimaryKeyContractSuite({
+    name: `typeorm (${databaseType})`,
+    setup: async () => {
+        const dataSource = await createTestDataSource([CodeEntity, AssignmentEntity]);
+
+        return {
+            codes: new CodeRepository(dataSource.getRepository(CodeEntity)),
+            assignments: new AssignmentRepository(dataSource.getRepository(AssignmentEntity)),
+            teardown: () => dataSource.destroy(),
+        };
+    },
 });

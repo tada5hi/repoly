@@ -21,7 +21,8 @@ export type AttributeStore = {
     target: EntityTarget<any>,
     /**
      * The column of a row that names its parent. The row entity declares a
-     * many-to-one relation to the parent over it.
+     * many-to-one relation to the parent over it. The parent has a single
+     * primary column, of any name.
      */
     foreignKey: string,
     /**
@@ -56,11 +57,14 @@ export type AttributeStore = {
     customKeysMax?: number,
 };
 
+/** The value of the single primary column of a parent. */
+export type AttributeParentId = string | number;
+
 /**
- * The parent of attribute rows: its id and the columns the scope columns of
- * the store copy.
+ * The parent of attribute rows by its property names: its primary column and
+ * the columns the scope columns of the store copy.
  */
-export type AttributeStoreParent = { id: string } & Record<string, unknown>;
+export type AttributeStoreParent = Record<string, unknown>;
 
 /** The keys of a write a store owns, by the kind of row they are stored as. */
 export type AttributeStoreInput = {

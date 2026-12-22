@@ -6,6 +6,7 @@
  */
 
 export {
+    hasPrimaryKey,
     hasUnmatchableId,
     insertEntity,
     resolveLockMode,

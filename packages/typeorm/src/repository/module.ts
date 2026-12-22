@@ -36,6 +36,7 @@ import { applyQuery, fetchMany, fetchOne } from '../query';
 import { runInTransaction } from '../transaction';
 import {
     countConstructorParameters,
+    hasPrimaryKey,
     hasUnmatchableId,
     insertEntity,
     resolveLockMode,
@@ -67,6 +68,8 @@ export abstract class TypeormEntityRepository<
 
     protected options: TypeormEntityRepositoryOptions;
 
+    private primaryColumnPaths: string[] | undefined;
+
     protected constructor(repository: R, options: TypeormEntityRepositoryOptions) {
         this.repository = repository;
         this.options = options;
@@ -76,7 +79,10 @@ export abstract class TypeormEntityRepository<
         const { alias } = this.options;
         const qb = this.repository.createQueryBuilder(alias);
 
-        qb.groupBy(`${alias}.id`);
+        for (const column of this.primaryColumns) {
+            qb.addGroupBy(`${alias}.${column}`);
+        }
+
         this.applyScope(qb);
 
         const { pagination, complete } = this.applyQuery(qb, query);
@@ -88,7 +94,15 @@ export abstract class TypeormEntityRepository<
     }
 
     async findOneById(id: string): Promise<T | null> {
-        return this.complete(await this.findOneBy({ id }));
+        const { primaryColumn } = this;
+
+        if (!primaryColumn) {
+            throw new TypeError(
+                `A lookup by id requires a single primary column, the ${this.options.entity} has ${this.primaryColumns.length}.`,
+            );
+        }
+
+        return this.complete(await this.findOneBy({ [primaryColumn]: id }));
     }
 
     async findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
@@ -105,17 +119,19 @@ export abstract class TypeormEntityRepository<
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
         // a name may be shaped like an id
-        return await this.findOneById(idOrName) ?? this.findOneByName(idOrName, options);
+        const entity = this.primaryColumn ? await this.findOneById(idOrName) : null;
+
+        return entity ?? this.findOneByName(idOrName, options);
     }
 
     async findManyBy(where: Record<string, any>): Promise<T[]> {
-        const conditions = resolveWhereConditions(where, this.isId);
+        const conditions = resolveWhereConditions(where, this.isId, this.primaryColumn);
 
         return conditions ? this.repository.findBy(conditions) : [];
     }
 
     async findOneBy(where: Record<string, any>): Promise<T | null> {
-        const conditions = resolveWhereConditions(where, this.isId);
+        const conditions = resolveWhereConditions(where, this.isId, this.primaryColumn);
 
         if (!conditions) {
             return null;
@@ -147,10 +163,15 @@ export abstract class TypeormEntityRepository<
     }
 
     async remove(entity: T): Promise<void> {
-        const { id } = entity;
+        const { metadata } = this.repository;
+        const { primaryColumn } = this;
+        const key = metadata.primaryColumns.map((column) => column.getEntityValue(entity));
 
-        // no row to remove, and typeorm refuses an entity without an id
-        if (id === null || typeof id === 'undefined' || hasUnmatchableId({ id }, this.isId)) {
+        // no row to remove, and typeorm refuses an entity without its key
+        if (
+            !hasPrimaryKey(metadata, entity) ||
+            (primaryColumn && hasUnmatchableId({ [primaryColumn]: key[0] }, this.isId, primaryColumn))
+        ) {
             return;
         }
 
@@ -158,7 +179,7 @@ export abstract class TypeormEntityRepository<
         await this.repository.remove(entity);
 
         // typeorm clears it, the contract keeps it
-        Object.assign(entity, { id });
+        metadata.primaryColumns.forEach((column, index) => column.setEntityValue(entity, key[index]));
     }
 
     /**
@@ -282,7 +303,8 @@ export abstract class TypeormEntityRepository<
 
     /**
      * A single read by id or name that also applies a decoded query (fields,
-     * relations, filters) to the row.
+     * relations, filters) to the row. Without a single primary column it is
+     * a read by name.
      */
     protected async findOneWithQuery(
         idOrName: string,
@@ -290,14 +312,15 @@ export abstract class TypeormEntityRepository<
         options?: EntityRepositoryLookupOptions,
     ): Promise<T | null> {
         const { alias } = this.options;
+        const { primaryColumn } = this;
 
-        if (this.isId(idOrName)) {
-            const qb = this.repository.createQueryBuilder(alias).where({ id: idOrName });
+        if (primaryColumn && this.isId(idOrName)) {
+            const qb = this.repository.createQueryBuilder(alias).where({ [primaryColumn]: idOrName });
             const entity = await this.fetchOneWithQuery(qb, query);
 
             // only an id no row has falls back to the name: the query may
             // have filtered the row away
-            if (entity || await this.findOneBy({ id: idOrName })) {
+            if (entity || await this.findOneBy({ [primaryColumn]: idOrName })) {
                 return entity;
             }
         }
@@ -421,7 +444,7 @@ export abstract class TypeormEntityRepository<
      * narrow `findOneById`, `findOneBy` and `findManyBy`, which take their
      * condition from the caller, so it is no tenancy guard by itself.
      *
-     * The builder of `findMany` is grouped by the id, but typeorm counts
+     * The builder of `findMany` is grouped by the primary key, but typeorm counts
      * without the grouping: a HAVING gives a wrong `total` on a full page, a
      * WHERE does not. The single-row reads (`findOneWithQuery` and a lookup by
      * name) are not grouped at all: a HAVING breaks them.
@@ -444,7 +467,20 @@ export abstract class TypeormEntityRepository<
         return this.repository.manager.dataSource;
     }
 
-    /** Whether a value can be an id of the entity, by `options.isId`. */
+    /** The property paths of the primary columns, from the metadata of the entity. */
+    protected get primaryColumns(): readonly string[] {
+        // not in the constructor: the data source may not be initialized there
+        this.primaryColumnPaths ??= this.repository.metadata.primaryColumns.map((column) => column.propertyPath);
+
+        return this.primaryColumnPaths;
+    }
+
+    /** The only primary column, undefined when the entity has a composite key or none. */
+    private get primaryColumn(): string | undefined {
+        return this.primaryColumns.length === 1 ? this.primaryColumns[0] : undefined;
+    }
+
+    /** Whether a value can be one of the single primary column, by `options.isId`. */
     protected get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
     }

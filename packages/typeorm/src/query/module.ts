@@ -71,8 +71,8 @@ function selectHiddenColumns(queryBuilder: SelectQueryBuilder<any>, columns: str
  * Apply a decoded rapiq query to a query builder. The allow-lists, defaults
  * and bounds of a schema were applied when the query was decoded.
  *
- * On a builder that groups by the id of its root, every join adds the id of
- * the joined entity to the grouping.
+ * On a builder that groups by the primary key of its root, every join adds the
+ * primary columns of the joined entity to the grouping.
  *
  * A field condition can not go into the statement, so the column is selected
  * for every row: fetch through `fetchMany` or `fetchOne`, which hide it.
@@ -92,8 +92,12 @@ export function applyQuery(
         queryBuilder,
         relations: {
             onJoin: (_path, alias, qb) => {
-                if (qb.expressionMap.groupBys.length > 0) {
-                    qb.addGroupBy(`${alias}.id`);
+                if (qb.expressionMap.groupBys.length === 0) {
+                    return;
+                }
+
+                for (const column of qb.expressionMap.findAliasByName(alias).metadata.primaryColumns) {
+                    qb.addGroupBy(`${alias}.${column.propertyPath}`);
                 }
             },
         },

@@ -19,7 +19,8 @@ export type TypeormEntityRepositoryOptions = {
     entity: string,
     /**
      * The column a lookup by name matches. `false`: the entity has no name,
-     * `findOneByName` answers null and `findOneByIdOrName` is a lookup by id.
+     * `findOneByName` answers null and `findOneByIdOrName` is a lookup by the
+     * primary key.
      * default: 'name', or `false` when the entity has no such column
      */
     nameColumn?: string | false,
@@ -32,8 +33,8 @@ export type TypeormEntityRepositoryOptions = {
      * Columns every query read (`findMany`, `findOneWithQuery`) selects and
      * leaves on the row, whatever the projection of the query names: what a
      * check on the row reads. A field condition of the query still hides its
-     * value. Name at least `id`: without a required column, a projection that
-     * names only fields of a relation loses the row. default: []
+     * value. Name at least the primary columns: without a required column, a
+     * projection that names only fields of a relation loses the row. default: []
      */
     requiredColumns?: string[],
     /** The rapiq schema of the entity and what serves its keys. */
@@ -46,9 +47,10 @@ export type TypeormEntityRepositoryOptions = {
      */
     attributes?: AttributeStore,
     /**
-     * Whether a value can be an id of the entity. A lookup by any other one
-     * answers null before the query, which a database may refuse to run
-     * (postgres with a malformed uuid). default: `isUUID` of `@repoly/core`
+     * Whether a value can be one of the single primary column. A lookup by any
+     * other one answers null before the query, which a database may refuse to
+     * run (postgres with a malformed uuid). A composite key is not checked.
+     * default: `isUUID` of `@repoly/core`
      */
     isId?: (value: string) => boolean,
     /**
