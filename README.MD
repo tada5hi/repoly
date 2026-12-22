@@ -24,18 +24,36 @@ or in memory, without a database: for tests, prototypes and data that may end wi
 
 ## Why repoly?
 
-A service that talks to an ORM directly is hard to test and repeats the same decisions per entity: what a missing row answers, how a unique violation is reported, which read takes a lock, where free-form attributes go. repoly makes these decisions once. The code was extracted from authup, where it grew.
+A service needs somewhere to load and store its entities. You can call the ORM from it, or put a repository interface of your own in between. The first ties the service, its error handling and its tests to that ORM. The second leaves you to write the interface, an implementation per store and a fake for the tests, and to keep them in agreement. repoly is that interface with the implementations already written, extracted from authup.
 
-| Concern | TypeORM repository in each service | repoly |
-|---|---|---|
-| **Create versus update** | `save` overwrites a row whose primary key is already taken | `insert` never overwrites, `save` inserts or updates by primary key |
-| **Unique violations** | A driver error, different per database | `EntityConflictError` with a stable code |
-| **Read, check, write** | Open a transaction, pass the manager around, choose a lock per database | `transaction(fn, { lock: 'write' })` hands you the same repository class, bound to the transaction |
-| **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
-| **Conditions** | An object per ORM, checked when the statement runs | `findOneBy({ name })` or `findManyBy(or(...))`, checked against the entity type, for the database and in memory |
-| **Free-form attributes** | A JSON column, or a side table joined and written by hand | An attribute store: rows of a side table, read and written as properties of the entity |
-| **Running without a database** | A second implementation written by hand | `MemoryEntityRepository`: the same methods, conflicts and rollback, rows kept in the process |
-| **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
+| | ORM in the service | Your own interface | repoly |
+|---|---|---|---|
+| **Another ORM, or none** | Rewrite the service | Write another implementation | Pass in another repository |
+| **Missing rows, duplicates** | Up to the ORM and driver | Up to each implementation | Fixed by the contract |
+| **Transactions and locks** | API of the ORM | Your own abstraction | `transaction(fn, { lock: 'write' })` |
+| **Service tests** | Mocks or a database | A fake that can drift | In-memory, same contract suite |
+
+The contract is a base, not a ceiling. An entity that needs more gets an interface of its own, and `transaction` hands its callback that interface too:
+
+```typescript
+import type { IEntityRepository } from 'repoly';
+
+type User = { id: string, name: string, lastSeenAt: Date | null };
+
+interface IUserRepository extends IEntityRepository<User> {
+    findInactiveSince(date: Date): Promise<User[]>;
+}
+
+async function removeInactive(users: IUserRepository, date: Date): Promise<void> {
+    await users.transaction(async (tx) => {
+        for (const user of await tx.findInactiveSince(date)) {
+            await tx.remove(user);
+        }
+    });
+}
+```
+
+If a service is tied to one ORM for good and tested against a real database, calling the ORM directly is less to learn. What repoly adds to a particular ORM is compared in the package READMEs: [TypeORM](./packages/typeorm/README.md#why-repolytypeorm), including key-value attributes, and [Drizzle](./packages/drizzle/README.md#why-repolydrizzle).
 
 <img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of repoly. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. DrizzleEntityRepository of @repoly/drizzle implements it on postgres. One contract suite runs against all three." width="100%" />
 
@@ -48,13 +66,7 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation: rows kept in the process, for tests, prototypes and data that need not be stored. |
 | [@repoly/drizzle](./packages/drizzle) | [![npm version](https://img.shields.io/npm/v/@repoly/drizzle)](https://www.npmjs.com/package/@repoly/drizzle) | The Drizzle implementation, on postgres: transactions with row locks, no attribute store. Needs Drizzle v1, a release candidate so far. |
 
-Every implementation depends on `repoly` and on no other one:
-
-```
-@repoly/typeorm ──▶ repoly ◀── @repoly/memory
-                       ▲
-                       └────── @repoly/drizzle
-```
+Every implementation depends on `repoly` and on no other one.
 
 One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository, against TypeORM on better-sqlite3, postgres and mysql, and against Drizzle on postgres. This keeps the implementations from drifting apart, and the contract free of assumptions of TypeORM.
 
