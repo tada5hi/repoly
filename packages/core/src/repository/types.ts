@@ -91,7 +91,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      */
     insert(entity: T): Promise<T>;
 
-    /** Removing an entity that is not stored is a no-op. */
+    /** Removing an entity that is not stored is a no-op. The entity passed keeps its id. */
     remove(entity: T): Promise<void>;
 
     /** Check that the entities the join columns of `data` point to exist. */

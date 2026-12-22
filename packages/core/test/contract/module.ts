@@ -399,6 +399,15 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([other]);
             });
 
+            it('should keep the id of the entity passed', async () => {
+                const data = await store();
+                const entity = await repository.findOneById(data.id);
+
+                await repository.remove(entity!);
+
+                expect(entity).toEqual(data);
+            });
+
             it('should ignore an entity that is not stored', async () => {
                 const data = await store();
 
