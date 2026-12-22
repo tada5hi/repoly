@@ -44,7 +44,9 @@ export type EntityRepositoryTransactionOptions = {
     lock?: EntityRepositoryLockMode,
     /**
      * Run in the transaction already open on this repository instead of
-     * opening another. default: true
+     * opening another. A joined callback shares the outer transaction: its
+     * writes are discarded only when the outer one rolls back, so an error it
+     * throws that the outer callback catches leaves them. default: true
      */
     join?: boolean,
 };
@@ -74,7 +76,12 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** Apply data to an entity without storing it. */
     merge(entity: T, data: Partial<T>): T;
 
-    /** Insert or update by id. */
+    /**
+     * Insert or update by id. An update leaves a column alone that is absent
+     * or `undefined` in the entity; `null` sets it to null.
+     *
+     * @throws EntityConflictError when a unique key is already stored.
+     */
     save(entity: T): Promise<T>;
 
     /**
@@ -91,7 +98,11 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     validateJoinColumns(data: Partial<T>): Promise<void>;
 
     /**
-     * Check the unique keys of `data`, leaving out the row of `existing`.
+     * Check the unique keys of `data`, leaving out the row of `existing`. A
+     * column `data` does not define is taken from `existing`, else it is null.
+     *
+     * Two null columns are equal here, unless the whole key is null: this
+     * refuses a duplicate that a SQL unique index lets through on a write.
      *
      * @throws EntityConflictError when another entity holds one of them.
      */
@@ -99,8 +110,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
 
     /**
      * Run `fn` in a transaction, with a repository of the same class bound to
-     * it. When `fn` throws, none of its writes is stored and the same error is
-     * rethrown.
+     * it. When `fn` throws, its writes are discarded and the same error is
+     * rethrown. A callback that joined an open transaction leaves discarding
+     * to that one, see `EntityRepositoryTransactionOptions.join`.
      */
     transaction<R>(
         fn: (repository: this) => Promise<R>,
