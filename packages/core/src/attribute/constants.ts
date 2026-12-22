@@ -33,3 +33,16 @@ export enum AttributeValueType {
  * At most this many custom attributes per entity, unless configured otherwise.
  */
 export const ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT = 100;
+
+/** The length of the name of an attribute. */
+export const ATTRIBUTE_NAME_LENGTH_MAX = 255;
+
+/** Names no attribute can have: set on an object, they reach its prototype. */
+export const ATTRIBUTE_NAMES_RESERVED: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+
+/**
+ * The encoded text of a custom attribute value is at most this long, unless
+ * configured otherwise. A policy, not a bound of the database: a custom
+ * attribute is a small fact about its entity.
+ */
+export const ATTRIBUTE_VALUE_LENGTH_MAX = 4096;

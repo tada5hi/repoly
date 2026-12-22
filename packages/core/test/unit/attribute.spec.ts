@@ -7,10 +7,14 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+    ATTRIBUTE_NAME_LENGTH_MAX,
+    ATTRIBUTE_VALUE_LENGTH_MAX,
     AttributeValueType,
     decodeAttributeRow,
     decodeAttributeValue,
     encodeAttributeValue,
+    isAttributeKeyValid,
+    isAttributeValueValid,
 } from '../../src';
 
 describe('src/attribute', () => {
@@ -107,5 +111,67 @@ describe('src/attribute', () => {
     it('should read unknown types and unreadable JSON as text', () => {
         expect(decodeAttributeValue('date', '2026-01-01')).toEqual('2026-01-01');
         expect(decodeAttributeValue(AttributeValueType.JSON, '{oops')).toEqual('{oops');
+    });
+
+    it.each([
+        'department',
+        'app.theme',
+        'oidc:sub',
+        'x-request-id',
+        '2fa',
+        '_a',
+        'tags.0',
+        'x'.repeat(ATTRIBUTE_NAME_LENGTH_MAX),
+    ])('should accept the key %s', (key) => {
+        expect(isAttributeKeyValid(key)).toBe(true);
+    });
+
+    it.each([
+        '',
+        'a b',
+        'a\n',
+        'ä',
+        '-a',
+        'a-',
+        ':a',
+        '.a',
+        'a.',
+        'a..b',
+        'a\\.b',
+        'a[0]',
+        '__proto__',
+        'constructor',
+        'a.prototype',
+        'x'.repeat(ATTRIBUTE_NAME_LENGTH_MAX + 1),
+    ])('should refuse the key %j', (key) => {
+        expect(isAttributeKeyValid(key)).toBe(false);
+    });
+
+    it.each([
+        [''],
+        [0],
+        [false],
+        [[]],
+        [{ a: null }],
+        ['x'.repeat(ATTRIBUTE_VALUE_LENGTH_MAX)],
+    ])('should accept the value %j', (value) => {
+        expect(isAttributeValueValid(value)).toBe(true);
+    });
+
+    it.each([
+        [null],
+        [undefined],
+        [() => 1],
+        ['x'.repeat(ATTRIBUTE_VALUE_LENGTH_MAX + 1)],
+    ])('should refuse the value %j', (value) => {
+        expect(isAttributeValueValid(value)).toBe(false);
+    });
+
+    it('should measure the encoded text of a value against the bound', () => {
+        expect(isAttributeValueValid('abc', 3)).toBe(true);
+        expect(isAttributeValueValid('abcd', 3)).toBe(false);
+        // ["a"]
+        expect(isAttributeValueValid(['a'], 5)).toBe(true);
+        expect(isAttributeValueValid(['a'], 4)).toBe(false);
     });
 });
