@@ -1,0 +1,64 @@
+<svg width="960" height="400" viewBox="0 0 960 400" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rd-title rd-desc">
+    <title id="rd-title">One contract, two implementations</title>
+    <desc id="rd-desc">UserService depends on the interface IEntityRepository of @repoly/core. In production TypeormEntityRepository implements it on a database, in tests MemoryEntityRepository implements it in memory. One contract suite runs against both.</desc>
+    <style>
+        :root { --fg: #1B2A24; --muted: #566A61; --panel: #F4F8F6; --edge: #CFDDD6; --card: #FFFFFF; --rail: #84968D; --db: #15855D; --mem: #B85F0C; --con: #2A6FAB; }
+        @media (prefers-color-scheme: dark) {
+            :root { --fg: #EDF5F1; --muted: #94A79E; --panel: #131C18; --edge: #38483F; --card: #0C1310; --rail: #66786F; --db: #3FCB94; --mem: #F5A742; --con: #6BAEE6; }
+        }
+        text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--fg); font-size: 13px; }
+        .code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+        .muted { fill: var(--muted); }
+        .title { font-size: 15px; font-weight: 600; }
+        .panel { fill: var(--panel); stroke: var(--edge); }
+        .card { fill: var(--card); stroke-width: 1.5; }
+        .rail { stroke: var(--rail); stroke-width: 2; }
+        .chip { fill: var(--card); stroke: var(--edge); }
+        .db { stroke: var(--db); } .mem { stroke: var(--mem); } .con { stroke: var(--con); }
+        .tdb { fill: var(--db); } .tmem { fill: var(--mem); } .tcon { fill: var(--con); }
+    </style>
+    <defs>
+        <marker id="rd-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#84968D"/></marker>
+    </defs>
+
+    <rect class="card" x="16" y="104" width="232" height="104" rx="12" stroke="#84968D"/>
+    <text class="muted" x="34" y="130">your service</text>
+    <text class="title" x="34" y="156">UserService</text>
+    <text class="code muted" x="34" y="184">users.insert(user)</text>
+
+    <path class="rail" d="M248 156 H330" marker-end="url(#rd-head)"/>
+
+    <rect class="card con" x="334" y="32" width="250" height="248" rx="12"/>
+    <text class="tcon" x="354" y="60">@repoly/core</text>
+    <text class="title" x="354" y="86">IEntityRepository</text>
+    <path class="con" d="M354 102 H564" stroke-opacity="0.4"/>
+    <text class="code" x="354" y="128">findOneBy, findManyBy</text>
+    <text class="code" x="354" y="152">findMany</text>
+    <text class="code" x="354" y="176">save, insert, remove</text>
+    <text class="code" x="354" y="200">validateRelations</text>
+    <text class="code" x="354" y="224">checkUniqueness</text>
+    <text class="code" x="354" y="248">transaction</text>
+
+    <path class="rail" d="M584 156 H620 V88 H666" marker-end="url(#rd-head)"/>
+    <path class="rail" d="M584 156 H620 V224 H666" marker-end="url(#rd-head)" stroke-dasharray="6 6"/>
+
+    <rect class="card db" x="670" y="32" width="274" height="112" rx="12"/>
+    <text class="tdb" x="690" y="60">production: @repoly/typeorm</text>
+    <text class="title" x="690" y="86">TypeormEntityRepository</text>
+    <text class="muted" x="690" y="110">postgres, mysql, better-sqlite3</text>
+    <text class="muted" x="690" y="130">row locks except on better-sqlite3</text>
+
+    <rect class="card mem" x="670" y="168" width="274" height="112" rx="12" stroke-dasharray="7 6"/>
+    <text class="tmem" x="690" y="196">tests: @repoly/memory</text>
+    <text class="title" x="690" y="222">MemoryEntityRepository</text>
+    <text class="muted" x="690" y="246">no database, no mock per method</text>
+    <text class="muted" x="690" y="266">seed, getAll, clear</text>
+
+    <rect class="panel" x="16" y="312" width="928" height="72" rx="14"/>
+    <text class="title" x="36" y="342">One contract suite runs against both</text>
+    <text class="muted" x="36" y="366">save versus insert, conflicts, missing rows, transactions</text>
+    <rect class="card db" x="690" y="334" width="106" height="28" rx="14"/>
+    <text x="743" y="353" text-anchor="middle">typeorm</text>
+    <rect class="card mem" x="814" y="334" width="106" height="28" rx="14" stroke-dasharray="7 6"/>
+    <text x="867" y="353" text-anchor="middle">memory</text>
+</svg>
