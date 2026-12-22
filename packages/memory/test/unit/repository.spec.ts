@@ -152,16 +152,29 @@ describe('src/repository', () => {
             await expect(repository.checkUniqueness({ name: 'a' })).rejects.toThrow('The role already exists.');
         });
 
-        it('should check every unique key and skip one with an unset column', async () => {
+        it('should insert a partly unset key that checkUniqueness refuses', async () => {
+            const repository = build({ uniqueKeys: [['name', 'scopeId']] });
+
+            repository.seed({ name: 'a', scopeId: null });
+
+            await expect(repository.checkUniqueness({ name: 'a', scopeId: null }))
+                .rejects.toBeInstanceOf(EntityConflictError);
+
+            await repository.insert(repository.create({ name: 'a', scopeId: null }));
+            await repository.insert(repository.create({ name: 'a' }));
+
+            expect(repository.getAll()).toHaveLength(3);
+        });
+
+        it('should check every unique key and skip one that is unset as a whole', async () => {
             const repository = build({ uniqueKeys: [['name', 'scopeId'], ['createdAt']] });
 
             repository.seed([
                 { name: 'a', createdAt: new Date(0) },
-                { name: 'b', scopeId: null },
+                { name: 'b' },
             ]);
 
-            await expect(repository.checkUniqueness({ name: 'a' })).resolves.toBeUndefined();
-            await expect(repository.checkUniqueness({ name: 'b', scopeId: null })).resolves.toBeUndefined();
+            await expect(repository.checkUniqueness({ name: 'c' })).resolves.toBeUndefined();
             await expect(repository.checkUniqueness({ name: 'c', createdAt: new Date(0) }))
                 .rejects.toBeInstanceOf(EntityConflictError);
         });

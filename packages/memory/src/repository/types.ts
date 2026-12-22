@@ -20,8 +20,13 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
     entity?: string,
     /**
      * The columns of each unique key. Two rows conflict when all columns of a
-     * key are equal; a key with an unset (`null`, `undefined`) column never
-     * conflicts, as in a SQL unique index.
+     * key are equal. An unset (`null`, `undefined`) column is read in two ways:
+     *
+     * - `save`, `insert` and `seed` act as a SQL unique index: a key with an
+     *   unset column never conflicts.
+     * - `checkUniqueness` compares unset columns as equal and skips a key only
+     *   when all of its columns are unset. It refuses a second row of one name
+     *   without a scope, which the index lets through.
      */
     uniqueKeys?: (keyof T & string)[][],
 };

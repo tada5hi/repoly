@@ -28,6 +28,11 @@ function cloneRow<T extends ObjectLiteral>(row: T): T {
     return Object.setPrototypeOf(clone(row), Object.getPrototypeOf(row));
 }
 
+/** The properties of data that are not `undefined`. */
+function pickDefined(data: ObjectLiteral): ObjectLiteral {
+    return Object.fromEntries(Object.entries(data).filter(([, value]) => typeof value !== 'undefined'));
+}
+
 /**
  * Rows are copied on every write and read, as a database does: changing an
  * object the caller holds changes no stored row until it is saved.
@@ -111,16 +116,22 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return Object.assign(entity, data);
     }
 
+    /** An update keeps the stored value of a column that is absent or `undefined` in the entity. */
     async save(entity: T): Promise<T> {
-        this.assertUnique(entity, entity.id);
-
         const index = this.findIndex(entity);
+        const stored = this.store[index];
 
-        if (index === -1) {
+        if (!stored) {
+            this.assertIndexed(entity);
             this.append(entity);
-        } else {
-            this.store[index] = cloneRow(entity);
+
+            return entity;
         }
+
+        const row: T = Object.assign(cloneRow(stored), clone(pickDefined(entity)));
+
+        this.assertIndexed(row, row.id);
+        this.store[index] = row;
 
         return entity;
     }
@@ -149,16 +160,15 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         this.joinColumnsHandler = handler;
     }
 
+    /**
+     * Stricter than the unique index `save` and `insert` act as: an unset
+     * column equals another unset one, unless the whole key is unset.
+     */
     async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
-        const row: ObjectLiteral = { ...existing };
+        const row = { ...existing, ...pickDefined(data) };
+        const keys = this.uniqueKeys.filter((columns) => columns.some((column) => !isUnset(row[column])));
 
-        for (const [key, value] of Object.entries(data)) {
-            if (typeof value !== 'undefined') {
-                row[key] = value;
-            }
-        }
-
-        this.assertUnique(row, existing?.id);
+        this.assertKeysFree(keys, row, existing?.id);
     }
 
     /**
@@ -248,21 +258,30 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             throw this.createConflictError();
         }
 
-        this.assertUnique(entity);
+        this.assertIndexed(entity);
     }
 
-    /** Check the unique keys of a row against every stored one but `ownId`. */
-    private assertUnique(row: ObjectLiteral, ownId?: unknown): void {
-        const { uniqueKeys = [] } = this.options;
+    /** Check a row as a SQL unique index does: a key with an unset column is not checked. */
+    private assertIndexed(row: ObjectLiteral, ownId?: unknown): void {
+        const keys = this.uniqueKeys.filter((columns) => columns.every((column) => !isUnset(row[column])));
 
-        const isTaken = uniqueKeys.some((columns) => this.store.some((other) => (
-            (isUnset(ownId) || other.id !== ownId) &&
-            columns.every((column) => !isUnset(row[column]) && isEqual(other[column], row[column]))
+        this.assertKeysFree(keys, row, ownId);
+    }
+
+    /** Check keys of a row against every stored one but `ownId`. Unset columns are equal. */
+    private assertKeysFree(keys: string[][], row: ObjectLiteral, ownId?: unknown): void {
+        const others = this.store.filter((other) => isUnset(ownId) || other.id !== ownId);
+        const isTaken = keys.some((columns) => others.some((other) => (
+            columns.every((column) => isEqual(other[column] ?? null, row[column] ?? null))
         )));
 
         if (isTaken) {
             throw this.createConflictError();
         }
+    }
+
+    private get uniqueKeys(): string[][] {
+        return this.options.uniqueKeys ?? [];
     }
 
     private createConflictError(): EntityConflictError {

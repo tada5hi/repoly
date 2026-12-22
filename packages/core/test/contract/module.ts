@@ -108,6 +108,30 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toHaveLength(2);
             });
 
+            it('should keep the columns an update does not carry', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+
+                await repository.save(repository.create({ id: data.id, value: 'x' }));
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'x' });
+
+                await repository.save(repository.create({
+                    id: data.id,
+                    name: undefined,
+                    value: null,
+                }));
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: null });
+            });
+
+            it('should check the unique key of an update with the columns it does not carry', async () => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({ name: 'bar', scopeId: 'a' });
+
+                await expect(repository.save(repository.create({ id: data.id, name: 'foo' })))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
             it('should throw when an insert violates the unique key', async () => {
                 const data = await store({ scopeId: 'a' });
 
@@ -179,6 +203,21 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 await expect(repository.checkUniqueness({ name: 'foo', scopeId: 'a' }))
                     .rejects.toBeInstanceOf(EntityConflictError);
+            });
+
+            it('should compare null as equal in a partly null key', async () => {
+                const data = await store({ scopeId: null });
+                const existing = await repository.findOneById(data.id);
+
+                await expect(repository.checkUniqueness({ name: 'foo', scopeId: null }))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                // a column that is not given is null
+                await expect(repository.checkUniqueness({ name: 'foo' }))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+                await expect(repository.checkUniqueness({ name: 'foo', scopeId: 'a' }))
+                    .resolves.toBeUndefined();
+                await expect(repository.checkUniqueness({ name: 'foo' }, existing!))
+                    .resolves.toBeUndefined();
             });
 
             it('should pass for an update that keeps its own key', async () => {
@@ -398,6 +437,24 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 });
 
                 expect(ids(await repository.findManyBy({}))).toEqual(ids([outer, inner]));
+            });
+
+            it('should keep the writes of a joined callback whose error the outer one catches', async () => {
+                const inner = buildData({ name: 'inner' });
+                const outer = buildData({ name: 'outer' });
+                const error = new Error('foo');
+
+                await repository.transaction(async (tx) => {
+                    await expect(tx.transaction(async (nested) => {
+                        await nested.save(nested.create(inner));
+
+                        throw error;
+                    })).rejects.toBe(error);
+
+                    await tx.save(tx.create(outer));
+                });
+
+                expect(ids(await repository.findManyBy({}))).toEqual(ids([inner, outer]));
             });
 
             it.runIf(rollback)('should undo a nested transaction with the outer one', async () => {
