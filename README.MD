@@ -8,10 +8,10 @@
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
 
-**Entity repositories for TypeScript: one contract, a TypeORM implementation and an in-memory fake.**
+**Entity repositories for TypeScript: one contract, a TypeORM and an in-memory implementation.**
 
-Services depend on an interface. Production runs it on TypeORM, with row locks and key-value attributes.<br>
-Tests run it in memory, without a database and without mocks.
+Services depend on an interface. Run it on TypeORM, with row locks and key-value attributes,<br>
+or in memory, without a database: for tests, prototypes and data that may end with the process.
 
 [Why](#why-repoly) · [Packages](#packages) · [Installation](#installation) · [Quick start](#quick-start) · [Development](#development)
 
@@ -32,11 +32,12 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | **Unique violations** | A driver error, different per database | `EntityConflictError` with a stable code |
 | **Read, check, write** | Open a transaction, pass the manager around, choose a lock per database | `transaction(fn, { lock: 'write' })` hands you the same repository class, bound to the transaction |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
-| **Conditions** | An object per ORM, checked when the statement runs | `findOneBy({ name })` or `findManyBy(or(...))`, checked against the entity type, for the database and the fake |
+| **Conditions** | An object per ORM, checked when the statement runs | `findOneBy({ name })` or `findManyBy(or(...))`, checked against the entity type, for the database and in memory |
 | **Free-form attributes** | A JSON column, or a side table joined and written by hand | An attribute store: rows of a side table, read and written as properties of the entity |
+| **Running without a database** | A second implementation written by hand | `MemoryEntityRepository`: the same methods, conflicts and rollback, rows kept in the process |
 | **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
 
-<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. In production TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. In tests MemoryEntityRepository of @repoly/memory implements it without a database. One contract suite runs against both." width="100%" />
+<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. One contract suite runs against both." width="100%" />
 
 ## Packages
 
@@ -44,7 +45,7 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 |---|---|---|
 | [@repoly/core](./packages/core) | [![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core) | The contract: the repository interface, errors and the attribute value codec. No database dependency. |
 | [@repoly/typeorm](./packages/typeorm) | [![npm version](https://img.shields.io/npm/v/@repoly/typeorm)](https://www.npmjs.com/package/@repoly/typeorm) | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
-| [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation, the fake for service tests. |
+| [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation: rows kept in the process, for tests, prototypes and data that need not be stored. |
 
 `@repoly/typeorm` and `@repoly/memory` both depend on `@repoly/core` and not on each other:
 
@@ -52,13 +53,18 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 @repoly/typeorm ──▶ @repoly/core ◀── @repoly/memory
 ```
 
-One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository and against TypeORM on better-sqlite3, postgres and mysql, so that the fake does not drift from the real thing. A third implementation, the unpublished [@repoly/drizzle](./packages/drizzle), runs the same suite on postgres to keep the contract free of TypeORM.
+One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository and against TypeORM on better-sqlite3, postgres and mysql, so that the two do not drift apart. A third implementation, the unpublished [@repoly/drizzle](./packages/drizzle), runs the same suite on postgres to keep the contract free of TypeORM.
+
+The in-memory repository persists nothing, scans its rows on every read, and does not isolate a transaction from writes outside of it. Its [limits](./packages/memory/README.md#limits) say where it differs from a database.
 
 ## Installation
 
 ```bash
+# on a database
 npm install @repoly/core @repoly/typeorm typeorm --save
-npm install @repoly/memory --save-dev
+
+# in memory (--save-dev when only your tests use it)
+npm install @repoly/core @repoly/memory --save
 ```
 
 The packages are ESM only and need Node.js 24 or later. `typeorm` (`^1.1.4`) is a peer dependency of `@repoly/typeorm`; add the driver of your database.
@@ -123,7 +129,7 @@ await dataSource.initialize();
 const service = new UserService(new UserRepository(dataSource.getRepository(UserEntity)));
 ```
 
-And with memory in its tests:
+Or keep the rows in memory, here in a test of the service:
 
 ```typescript
 import { isEntityConflictError } from '@repoly/core';

@@ -10,7 +10,7 @@
 **The repository contract of repoly: the interface, its result types, errors and the attribute value codec.**
 
 Write services against `IEntityRepository` and choose the implementation outside of them:<br>
-[@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) for the database, [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) for tests.
+[@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) on a database, [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) in the process.
 
 [Why](#why-repolycore) · [Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
 
@@ -29,9 +29,9 @@ A service that imports its ORM inherits what that ORM decides: what a missing ro
 | **Duplicates** | The error of the driver reaches the service | `EntityConflictError` with a stable `code` |
 | **Conditions** | A dropped `undefined` widens the read unnoticed | Every condition is applied or refused with a `TypeError` |
 | **Read, check, write** | A transaction handle passed through each method | `transaction(fn, { lock: 'write' })` hands `fn` a repository of the same class |
-| **Tests** | A mock for each interface | [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory), checked by the same contract suite as the database implementation |
+| **Running without a database** | A mock or a second implementation for each interface | [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory), checked by the same contract suite as the database implementation |
 
-<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. In production TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. In tests MemoryEntityRepository of @repoly/memory implements it without a database. One contract suite runs against both." width="100%" />
+<img src="https://raw.githubusercontent.com/tada5hi/repoly/7d7a1cf44c163b606a244d51ce6ef6df10848e97/.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. One contract suite runs against both." width="100%" />
 
 ## Installation
 
