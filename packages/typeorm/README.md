@@ -205,7 +205,7 @@ class PublicArticleRepository extends ArticleRepository {
 
 ## Checks before a write
 
-`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each join column of `data`, sets it on `data` under the name of the relation, and throws the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension) when it is missing.
+`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityValidationError` when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension).
 
 **Call both before you open a transaction.** On postgres and mysql they read on a second connection of the pool, also inside a transaction:
 

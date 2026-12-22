@@ -7,9 +7,9 @@
 
 import { randomUUID } from 'node:crypto';
 import type { EntityRepositoryLockMode } from '@repoly/core';
-import { EntityConflictError } from '@repoly/core';
+import { EntityConflictError, EntityValidationError } from '@repoly/core';
 import type { DataSource } from 'typeorm';
-import { EntityRelationLookupError, isRowLockSupported } from 'typeorm-extension';
+import { isRowLockSupported } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -391,13 +391,13 @@ describe('repository/module: transaction', () => {
                 expect(await names()).toEqual(['foo']);
             });
 
-            it('should look up a join column among the committed rows', async () => {
+            it('should look up a relation among the committed rows', async () => {
                 await users.transaction(async (tx) => {
                     const id = randomUUID();
 
                     await tx.manager.getRepository(GroupEntity).insert({ id, name: 'staff' });
 
-                    await expect(tx.validateRelations({ groupId: id })).rejects.toBeInstanceOf(EntityRelationLookupError);
+                    await expect(tx.validateRelations({ groupId: id })).rejects.toBeInstanceOf(EntityValidationError);
                 });
             });
         });

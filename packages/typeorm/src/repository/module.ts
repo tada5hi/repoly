@@ -22,6 +22,7 @@ import type {
 } from '@repoly/core';
 import {
     EntityConflictError,
+    EntityValidationError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
@@ -36,6 +37,7 @@ import type {
     SelectQueryBuilder,
 } from 'typeorm';
 import {
+    EntityRelationLookupError,
     isDatabaseUniqueViolationError,
     isEntityUnique,
     isRowLockSupported,
@@ -199,10 +201,21 @@ export abstract class TypeormEntityRepository<
      * `checkUniqueness` on the connection pool.
      */
     async validateRelations(data: Partial<T>): Promise<void> {
-        await validateEntityJoinColumns(data, {
-            dataSource: this.dataSource,
-            entityTarget: this.options.target,
-        });
+        try {
+            await validateEntityJoinColumns(data, {
+                dataSource: this.dataSource,
+                entityTarget: this.options.target,
+            });
+        } catch (e) {
+            if (!(e instanceof EntityRelationLookupError)) {
+                throw e;
+            }
+
+            throw new EntityValidationError({
+                message: `The ${e.relation} of the ${this.options.entity} does not exist.`,
+                cause: e,
+            });
+        }
     }
 
     /**

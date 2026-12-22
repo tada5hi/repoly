@@ -161,6 +161,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * relation property of `data`. A relation is left alone unless `data` has
      * all of its reference values (`undefined` is none), and when one that
      * may be null is `null`.
+     *
+     * @throws EntityValidationError when a referenced entity does not exist.
      */
     validateRelations(data: Partial<T>): Promise<void>;
 

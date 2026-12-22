@@ -75,7 +75,7 @@ class ArticleService {
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. |
 | `remove(entity)` | Delete the row. |
-| `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. |
+| `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityValidationError` for a missing one. |
 | `checkUniqueness(data, existing?)` | Check the unique keys before a write. |
 | `transaction(fn, options?)` | Run `fn` with a repository of the same class, bound to a transaction. |
 

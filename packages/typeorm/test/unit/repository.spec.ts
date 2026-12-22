@@ -21,7 +21,7 @@ import {
     eq,
 } from '@rapiq/core';
 import type { EntityRepositoryLookupOptions } from '@repoly/core';
-import { EntityConflictError } from '@repoly/core';
+import { EntityConflictError, EntityValidationError } from '@repoly/core';
 import type { DataSource, SelectQueryBuilder } from 'typeorm';
 import { EntityPropertyNotFoundError } from 'typeorm';
 import { EntityRelationLookupError, isDatabaseUniqueViolationError } from 'typeorm-extension';
@@ -539,16 +539,30 @@ describe('repository/module', () => {
     });
 
     describe('validateRelations', () => {
-        it('should accept a join column that references a row or is null', async () => {
+        it('should attach the entity a reference names', async () => {
             const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+            const data: Partial<UserEntity> = { groupId: group.id };
 
-            await expect(users.validateRelations({ groupId: group.id })).resolves.toBeUndefined();
-            await expect(users.validateRelations({ groupId: null })).resolves.toBeUndefined();
+            await users.validateRelations(data);
+
+            expect(data.group).toEqual(expect.objectContaining({ id: group.id, name: 'staff' }));
         });
 
-        it('should refuse a join column that references no row', async () => {
-            await expect(users.validateRelations({ groupId: randomUUID() }))
-                .rejects.toBeInstanceOf(EntityRelationLookupError);
+        it('should leave a relation alone that is null or not named', async () => {
+            const data: Partial<UserEntity> = { groupId: null };
+
+            await users.validateRelations(data);
+            await expect(users.validateRelations({ name: 'foo' })).resolves.toBeUndefined();
+
+            expect(data).toEqual({ groupId: null });
+        });
+
+        it('should refuse a reference to an entity that does not exist', async () => {
+            const error = await users.validateRelations({ groupId: randomUUID() }).catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(EntityValidationError);
+            expect((error as EntityValidationError).message).toEqual('The group of the user does not exist.');
+            expect((error as EntityValidationError).cause).toBeInstanceOf(EntityRelationLookupError);
         });
     });
 });

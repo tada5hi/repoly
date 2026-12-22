@@ -87,14 +87,17 @@ Rows are copied on every write and read, as a database does: changing an object 
 | `clear()` | Remove every row. |
 | `onValidateRelations(handler)` | Set what `validateRelations` runs. It accepts everything by default. |
 
-`validateRelations` can not know your other entities, so tell it what to refuse:
+`validateRelations` can not know your other entities, so tell it what to refuse. It attaches nothing by itself and throws what your handler throws: to mirror `@repoly/typeorm`, throw `EntityValidationError`:
 
 ```typescript
+import { EntityValidationError } from '@repoly/core';
+import { MemoryEntityRepository } from '@repoly/memory';
+
 const members = new MemoryEntityRepository<{ id: string, userId: string }>();
 
 members.onValidateRelations((data) => {
     if (data.userId !== 'known') {
-        throw new Error('The user does not exist.');
+        throw new EntityValidationError('The user does not exist.');
     }
 });
 ```
