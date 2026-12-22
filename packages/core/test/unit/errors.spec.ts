@@ -1,0 +1,107 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { BaseError, isBaseError } from '@ebec/core';
+import { describe, expect, it } from 'vitest';
+import {
+    EntityConflictError,
+    EntityError,
+    EntityErrorCode,
+    EntityNotFoundError,
+    isEntityConflictError,
+    isEntityError,
+    isEntityNotFoundError,
+} from '../../src';
+
+describe('src/errors', () => {
+    it.each([
+        [new EntityConflictError(), 'The entity already exists.'],
+        [new EntityConflictError({ entity: 'role' }), 'The role already exists.'],
+        [new EntityConflictError({ entity: 'role', message: 'Name taken.' }), 'Name taken.'],
+        [new EntityConflictError('Name taken.'), 'Name taken.'],
+        [new EntityNotFoundError(), 'The entity could not be found.'],
+        [new EntityNotFoundError({ entity: 'role' }), 'The role could not be found.'],
+        [new EntityNotFoundError({ entity: 'role', message: 'Gone.' }), 'Gone.'],
+        [new EntityNotFoundError('Gone.'), 'Gone.'],
+    ])('should build the message of %s', (error, message) => {
+        expect(error.message).toEqual(message);
+    });
+
+    it('should carry stable codes', () => {
+        expect(new EntityConflictError().code).toEqual('ENTITY_CONFLICT');
+        expect(new EntityNotFoundError().code).toEqual('ENTITY_NOT_FOUND');
+        expect(EntityErrorCode.CONFLICT).toEqual('ENTITY_CONFLICT');
+        expect(EntityErrorCode.NOT_FOUND).toEqual('ENTITY_NOT_FOUND');
+    });
+
+    it('should keep the cause', () => {
+        const cause = new Error('duplicate key');
+
+        expect(new EntityConflictError({ cause }).cause).toBe(cause);
+        expect(new EntityNotFoundError({ cause }).cause).toBe(cause);
+    });
+
+    it.each([
+        ['EntityConflictError', new EntityConflictError()],
+        ['EntityNotFoundError', new EntityNotFoundError()],
+    ])('should keep the instanceof chain and name of %s', (name, error) => {
+        expect(error).toBeInstanceOf(EntityError);
+        expect(error).toBeInstanceOf(BaseError);
+        expect(error).toBeInstanceOf(Error);
+        expect(isBaseError(error)).toBe(true);
+        expect(error.name).toEqual(name);
+    });
+
+    it('should tell the errors apart', () => {
+        const conflict = new EntityConflictError();
+        const notFound = new EntityNotFoundError();
+
+        expect(isEntityConflictError(conflict)).toBe(true);
+        expect(isEntityConflictError(notFound)).toBe(false);
+        expect(isEntityNotFoundError(notFound)).toBe(true);
+        expect(isEntityNotFoundError(conflict)).toBe(false);
+        expect(isEntityError(conflict)).toBe(true);
+        expect(isEntityError(notFound)).toBe(true);
+    });
+
+    it('should recognise an error of another copy by its code', () => {
+        const foreign = Object.assign(new Error('foreign'), { code: 'ENTITY_CONFLICT' });
+        const plain = { code: 'ENTITY_NOT_FOUND', message: 'plain' };
+
+        expect(isEntityConflictError(foreign)).toBe(true);
+        expect(isEntityNotFoundError(foreign)).toBe(false);
+        expect(isEntityError(foreign)).toBe(true);
+
+        expect(isEntityNotFoundError(plain)).toBe(true);
+        expect(isEntityConflictError(plain)).toBe(false);
+        expect(isEntityError(plain)).toBe(true);
+    });
+
+    it('should recognise an entity error with a code of its own', () => {
+        class EntityLockedError extends EntityError {}
+
+        const error = new EntityLockedError({ code: 'ENTITY_LOCKED' });
+
+        expect(isEntityError(error)).toBe(true);
+        expect(isEntityError(JSON.parse(JSON.stringify(error)))).toBe(true);
+        expect(isEntityConflictError(error)).toBe(false);
+        expect(isEntityNotFoundError(error)).toBe(false);
+    });
+
+    it.each([
+        [undefined],
+        [null],
+        ['ENTITY_CONFLICT'],
+        [{}],
+        [new Error('ENTITY_CONFLICT')],
+        [new BaseError({ code: 'OTHER' })],
+    ])('should refuse %s', (input) => {
+        expect(isEntityError(input)).toBe(false);
+        expect(isEntityConflictError(input)).toBe(false);
+        expect(isEntityNotFoundError(input)).toBe(false);
+    });
+});

@@ -1,0 +1,109 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import type { IQuery } from '@rapiq/core';
+
+export type ObjectLiteral = Record<string, any>;
+
+/**
+ * The pagination actually applied to a list query.
+ */
+export type EntityRepositoryPaginationMeta = {
+    limit?: number,
+    offset?: number,
+};
+
+export type EntityRepositoryFindManyResult<T> = {
+    data: T[],
+    meta: EntityRepositoryPaginationMeta & {
+        /** Number of matching entities, regardless of the pagination. */
+        total: number,
+    },
+};
+
+/** Narrows a name lookup of `IEntityRepository`. */
+export type EntityRepositoryLookupOptions = {
+    /**
+     * Column name to value the entity has to match besides its name.
+     * Absent leaves the lookup open.
+     */
+    scope?: Record<string, unknown>,
+};
+
+export type EntityRepositoryLockMode = 'none' | 'update' | 'no-key-update';
+
+export type EntityRepositoryTransactionOptions = {
+    /**
+     * Lock taken by single-row reads (`findOneBy`, `findOneById`) inside the
+     * callback. default: 'none'
+     */
+    lock?: EntityRepositoryLockMode,
+    /**
+     * Run in the transaction already open on this repository instead of
+     * opening another. default: true
+     */
+    join?: boolean,
+};
+
+/**
+ * A read that finds nothing answers `null`, it never throws.
+ */
+export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
+    findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>>;
+
+    findOneById(id: string): Promise<T | null>;
+
+    findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
+
+    /** `options` narrow the lookup by name only. */
+    findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null>;
+
+    /** A `null` value matches IS NULL, an array matches any of its values. */
+    findManyBy(where: Record<string, any>): Promise<T[]>;
+
+    /** Matches like `findManyBy`. */
+    findOneBy(where: Record<string, any>): Promise<T | null>;
+
+    /** Build an entity without storing it. */
+    create(data: Partial<T>): T;
+
+    /** Apply data to an entity without storing it. */
+    merge(entity: T, data: Partial<T>): T;
+
+    /** Insert or update by id. */
+    save(entity: T): Promise<T>;
+
+    /**
+     * Insert, never overwrite.
+     *
+     * @throws EntityConflictError when the id or a unique key is already stored.
+     */
+    insert(entity: T): Promise<T>;
+
+    /** Removing an entity that is not stored is a no-op. */
+    remove(entity: T): Promise<void>;
+
+    /** Check that the entities the join columns of `data` point to exist. */
+    validateJoinColumns(data: Partial<T>): Promise<void>;
+
+    /**
+     * Check the unique keys of `data`, leaving out the row of `existing`.
+     *
+     * @throws EntityConflictError when another entity holds one of them.
+     */
+    checkUniqueness(data: Partial<T>, existing?: T): Promise<void>;
+
+    /**
+     * Run `fn` in a transaction, with a repository of the same class bound to
+     * it. When `fn` throws, none of its writes is stored and the same error is
+     * rethrown.
+     */
+    transaction<R>(
+        fn: (repository: this) => Promise<R>,
+        options?: EntityRepositoryTransactionOptions,
+    ): Promise<R>;
+}
