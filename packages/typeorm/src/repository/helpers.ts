@@ -7,7 +7,9 @@
 
 import type { EntityRepositoryLockMode } from '@repoly/core';
 import type {
+    DataSource,
     DataSourceOptions,
+    EntityManager,
     EntityMetadata,
     ObjectLiteral,
     Repository,
@@ -34,6 +36,50 @@ export function translateWhereConditions(where: Record<string, any>): Record<str
 
         return [key, Array.isArray(value) ? In(value) : value];
     }));
+}
+
+/**
+ * The data source of a manager, whose repositories are the ones of the manager.
+ * The checks of typeorm-extension take a data source only, and would read on
+ * another connection than the transaction of the manager.
+ */
+export function bindDataSource(manager: EntityManager): DataSource {
+    const getRepository: DataSource['getRepository'] = (target) => manager.getRepository(target);
+
+    return Object.create(manager.dataSource, { getRepository: { value: getRepository } });
+}
+
+/**
+ * Drop the object of a relation from the entity when the data merged into it
+ * changes the reference value and names no object itself: typeorm stores the
+ * reference of the object, not the value.
+ */
+export function dropOutdatedRelations(metadata: EntityMetadata, entity: ObjectLiteral, data: ObjectLiteral): void {
+    for (const {
+        joinColumns, 
+        propertyPath, 
+        propertyName, 
+    } of metadata.relations) {
+        const parents = propertyPath.split('.').slice(0, -1);
+        const read = (input: ObjectLiteral) => parents.reduce((value, name) => value?.[name], input);
+        const target = read(entity);
+        const source = read(data);
+        const related = target?.[propertyName];
+
+        if (!source || !related || typeof source[propertyName] !== 'undefined') {
+            continue;
+        }
+
+        const isOutdated = joinColumns.some((column) => {
+            const value = source[column.propertyName];
+
+            return typeof value !== 'undefined' && value !== column.referencedColumn?.getEntityValue(related);
+        });
+
+        if (isOutdated) {
+            delete target[propertyName];
+        }
+    }
 }
 
 /** Whether every primary column of the entity is set. Without one of them it is a new row. */

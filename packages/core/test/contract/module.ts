@@ -777,6 +777,20 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 });
             });
 
+            it('should check the unique keys against its own writes', async () => {
+                const removed = await store({ name: 'removed', scopeId: 'a' });
+
+                await repository.transaction(async (tx) => {
+                    await tx.insert(tx.create(buildData({ name: 'own', scopeId: 'a' })));
+                    await tx.remove((await tx.findOneById(removed.id))!);
+
+                    await expect(tx.checkUniqueness({ name: 'own', scopeId: 'a' }))
+                        .rejects.toBeInstanceOf(EntityConflictError);
+                    await expect(tx.checkUniqueness({ name: 'removed', scopeId: 'a' }))
+                        .resolves.toBeUndefined();
+                });
+            });
+
             it('should go on after a conflict in a nested transaction that does not join', async () => {
                 const first = buildData({ name: 'first', scopeId: 'a' });
                 const last = buildData({ name: 'last', scopeId: 'a' });

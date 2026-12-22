@@ -128,3 +128,8 @@ jobs:
             - name: Run tests
               run: |
                   npm run test:${{ matrix.DB_TYPE }} -w packages/typeorm
+
+            - name: Run tests (drizzle)
+              if: matrix.DB_TYPE == 'postgres'
+              run: |
+                  npm run test:postgres -w packages/drizzle

@@ -146,6 +146,11 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * a new one. An update leaves a property alone that is absent or `undefined`
      * in the entity; `null` sets it to null.
      *
+     * A relation is written by its reference value (e.g. `accountId`). Do not
+     * pass the object of a relation instead: an implementation may ignore it.
+     * To change the reference of an entity that holds the object, `merge` the
+     * new reference value: it wins over the object.
+     *
      * Answers the entity as passed plus what the store generated (e.g. an
      * update date). A nullable property it did not carry stays absent, so that
      * saving it again changes nothing. A new entity without a primary
@@ -171,7 +176,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * `accountId`), names an entity that exists, and attach that entity to the
      * relation property of `data`. A relation is left alone unless `data` has
      * all of its reference values (`undefined` is none), and when one that
-     * may be null is `null`.
+     * may be null is `null`. In a transaction an entity written there exists.
      *
      * @throws EntityValidationError when a referenced entity does not exist.
      */
@@ -182,7 +187,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * property `data` does not define is taken from `existing`, else it is null.
      *
      * Two null properties are equal here, unless the whole key is null: this
-     * refuses a duplicate that a unique index may let through on a write.
+     * refuses a duplicate that a unique index may let through on a write. In a
+     * transaction the entities written and removed there count.
      *
      * @throws EntityConflictError when another entity holds one of them.
      */

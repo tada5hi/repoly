@@ -10,6 +10,9 @@
             ],
             "@repoly/memory": [
                 "./packages/memory/src/index.ts"
+            ],
+            "@repoly/drizzle": [
+                "./packages/drizzle/src/index.ts"
             ]
         }
     }

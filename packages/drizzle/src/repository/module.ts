@@ -1,0 +1,401 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import type { IMetadata } from '@rapiq/adapter-drizzle';
+import { DrizzleAdapter, defineMetadata } from '@rapiq/adapter-drizzle';
+import type {
+    FiltersBuildInput,
+    ICondition,
+    IQuery,
+    QueryBuildInput,
+} from '@rapiq/core';
+import {
+    Query,
+    and,
+    defineFilters,
+    eq,
+    inArray,
+    not,
+} from '@rapiq/core';
+import type {
+    EntityRepositoryFindManyResult,
+    EntityRepositoryLockMode,
+    EntityRepositoryLookupOptions,
+    EntityRepositoryTransactionOptions,
+    IEntityRepository,
+    ObjectLiteral,
+} from '@repoly/core';
+import {
+    EntityConflictError,
+    EntityValidationError,
+    defineEntityFilters,
+    defineEntityQuery,
+    dropUnmatchableIds,
+    isUUID,
+} from '@repoly/core';
+import type { SQL } from 'drizzle-orm';
+import {
+    and as andSQL,
+    eq as eqSQL,
+    relationsFilterToSQL,
+    sql,
+} from 'drizzle-orm';
+import type { PgTable } from 'drizzle-orm/pg-core';
+import {
+    buildDatamodel,
+    describeTable,
+    getTable,
+    getTableColumns,
+    isUniqueViolationError,
+    isUnset,
+    pickDefined,
+} from './helpers';
+import { runInTransaction } from './transaction';
+import type { DrizzleDatabase, DrizzleEntityRepositoryOptions, TableDescription } from './types';
+
+/**
+ * The repository contract on a drizzle postgres database. What typeorm reads
+ * from its entity metadata (primary key, unique keys, references) is read from
+ * the table definition and the relations.
+ */
+export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> implements IEntityRepository<T> {
+    protected readonly db: DrizzleDatabase;
+
+    protected readonly options: DrizzleEntityRepositoryOptions;
+
+    protected readonly table: PgTable;
+
+    private readonly description: TableDescription;
+
+    private readonly metadata: IMetadata;
+
+    constructor(db: DrizzleDatabase, options: DrizzleEntityRepositoryOptions) {
+        const { relations } = db._;
+
+        this.db = db;
+        this.options = options;
+        this.table = getTable(relations, options.table);
+        this.description = describeTable(relations, options.table);
+        this.metadata = defineMetadata(buildDatamodel(relations), options.table);
+    }
+
+    async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
+        const input = defineEntityQuery<T>(query);
+        const adapter = new DrizzleAdapter({
+            provider: 'pg',
+            metadata: this.metadata,
+            model: this.db.query[this.options.table]!,
+        });
+        const [data, total] = await adapter.findManyAndCount<T>(input);
+
+        return { data, meta: { ...pickDefined(input.pagination), total } };
+    }
+
+    async findOneById(id: string): Promise<T | null> {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `A lookup by id requires a single primary property, the ${this.options.entity} has ${this.description.primaryProperties.length}.`,
+            );
+        }
+
+        return this.findOneBy(eq(primaryProperty, id));
+    }
+
+    async findOneByName(name: string, options: EntityRepositoryLookupOptions = {}): Promise<T | null> {
+        const {
+            nameProperty = 'name' in getTableColumns(this.table) ? 'name' : false,
+            scopeProperties = [],
+        } = this.options;
+        const { scope = {} } = options;
+
+        if (nameProperty === false) {
+            return null;
+        }
+
+        const unknown = Object.keys(scope).find((property) => !scopeProperties.includes(property));
+
+        if (typeof unknown !== 'undefined') {
+            throw new TypeError(`The property ${unknown} is no scope property of the ${this.options.entity}.`);
+        }
+
+        const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
+
+        if (isUnresolved) {
+            return null;
+        }
+
+        // no record: an object in the scope is a value, never operators
+        const [entity] = await this.read(and(...Object.entries({ ...scope, [nameProperty]: name }).map(([property, value]) => (
+            Array.isArray(value) ? inArray(property, value) : eq(property, value)
+        ))), 1);
+
+        return entity ?? null;
+    }
+
+    async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
+        // a name may be shaped like an id
+        const entity = this.primaryProperty ? await this.findOneById(idOrName) : null;
+
+        return entity ?? this.findOneByName(idOrName, options);
+    }
+
+    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
+        return this.read(where);
+    }
+
+    async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
+        const [entity] = await this.read(where, 1, this.options.lock);
+
+        return entity ?? null;
+    }
+
+    create(data: Partial<T>): T {
+        return pickDefined(data) as T;
+    }
+
+    merge(entity: T, data: Partial<T>): T {
+        return Object.assign(entity, pickDefined(data));
+    }
+
+    async save(entity: T): Promise<T> {
+        return this.persist(async () => {
+            const where = this.buildPrimaryCondition(entity);
+
+            if (!where) {
+                return this.insertRow(entity);
+            }
+
+            return await this.updateRow(entity, where) ? entity : this.insertRow(entity, false);
+        });
+    }
+
+    async insert(entity: T): Promise<T> {
+        return this.persist(() => this.insertRow(entity));
+    }
+
+    async remove(entity: T): Promise<void> {
+        const where = this.buildPrimaryCondition(entity);
+        const id = this.primaryProperty && entity[this.primaryProperty];
+
+        if (!where || (typeof id === 'string' && !this.isId(id))) {
+            return;
+        }
+
+        await this.db.delete(this.table).where(where);
+    }
+
+    /** Reads on the connection of the repository: in a transaction it sees the rows written there. */
+    async validateRelations(data: Partial<T>): Promise<void> {
+        const columns = getTableColumns(this.table);
+
+        for (const {
+            relation, 
+            target, 
+            properties, 
+        } of this.description.references) {
+            const values = properties.map(([source]) => data[source as keyof T] as unknown);
+            const isUnreferenced = properties.some(([source], index) => (
+                typeof values[index] === 'undefined' || (values[index] === null && !columns[source]!.notNull)
+            ));
+
+            if (isUnreferenced) {
+                continue;
+            }
+
+            const [entity] = await this.readTable(
+                target,
+                and(...properties.map(([, property], index) => eq(property, values[index]))),
+                1,
+            );
+
+            if (!entity) {
+                throw new EntityValidationError({ message: `The ${relation} of the ${this.options.entity} does not exist.` });
+            }
+
+            Object.assign(data, { [relation]: entity });
+        }
+    }
+
+    /** Reads on the connection of the repository: in a transaction it sees the rows written there. */
+    async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
+        const row: ObjectLiteral = { ...existing, ...pickDefined(data) };
+        const own = existing && this.buildPrimaryCondition(existing) &&
+            and(...this.description.primaryProperties.map((property) => eq(property, existing[property])));
+
+        for (const key of this.description.uniqueKeys) {
+            const isEmpty = key.every((property) => isUnset(row[property]));
+
+            if (isEmpty) {
+                continue;
+            }
+
+            const conditions = key.map((property) => eq(property, row[property] ?? null));
+            const [taken] = await this.read(and(...conditions, ...(own ? [not(own)] : [])), 1);
+
+            if (taken) {
+                throw this.createConflictError();
+            }
+        }
+    }
+
+    /**
+     * After a failed statement postgres refuses every other one: what may fail
+     * and be survived belongs in a nested transaction with `join: false`, a
+     * savepoint.
+     */
+    async transaction<R>(
+        fn: (repository: this) => Promise<R>,
+        options: EntityRepositoryTransactionOptions = {},
+    ): Promise<R> {
+        const { lock = this.options.lock ?? 'none', join } = options;
+
+        return runInTransaction(this.db, (db) => fn(this.withDatabase(db, lock)), join);
+    }
+
+    /** The instance a transaction hands its callback. Override it in a class with another constructor. */
+    protected withDatabase(db: DrizzleDatabase, lock: EntityRepositoryLockMode): this {
+        const Constructor = this.constructor as new (db: DrizzleDatabase, options: DrizzleEntityRepositoryOptions) => this;
+
+        return new Constructor(db, { ...this.options, lock });
+    }
+
+    /** Text is compared as the column does, not folded as in `findMany`. */
+    private async read(
+        where: FiltersBuildInput<T> | ICondition,
+        limit?: number,
+        lock: EntityRepositoryLockMode = 'none',
+    ): Promise<T[]> {
+        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
+
+        if (!filters) {
+            return [];
+        }
+
+        return await this.readTable(this.options.table, filters, limit, lock) as T[];
+    }
+
+    private async readTable(
+        name: string,
+        where: ICondition,
+        limit?: number,
+        lock: EntityRepositoryLockMode = 'none',
+    ): Promise<ObjectLiteral[]> {
+        const { relations } = this.db._;
+        const adapter = new DrizzleAdapter({
+            provider: 'pg',
+            metadata: name === this.options.table ? this.metadata : defineMetadata(buildDatamodel(relations), name),
+            caseSensitive: true,
+        });
+        const { config } = adapter.execute(new Query({ filters: defineFilters(where) }));
+
+        // rapiq answers a condition nothing can match with a limit of 0
+        if (config.limit === 0) {
+            return [];
+        }
+
+        if (lock === 'none') {
+            return this.db.query[name]!.findMany({ ...config, ...(limit ? { limit } : {}) } as object);
+        }
+
+        // a relational query takes no lock
+        const table = getTable(relations, name);
+        const chunks = config.where &&
+            relationsFilterToSQL(table, config.where, relations[name]!.relations, relations, undefined).sql;
+        const select = this.db.select().from(table).where(chunks && sql.join(chunks));
+
+        return (limit ? select.limit(limit) : select).for(lock === 'write' ? 'update' : 'no key update');
+    }
+
+    /** Answers whether a row was updated, and sets on the entity what the store generated. */
+    private async updateRow(entity: T, where: SQL): Promise<boolean> {
+        const columns = getTableColumns(this.table);
+        // a loaded entity carries the old update date, which would be written back
+        const values = Object.fromEntries(Object.entries(this.pickColumns(entity)).filter(([property]) => (
+            !this.description.primaryProperties.includes(property) && !columns[property]!.onUpdateFn
+        )));
+
+        // drizzle refuses an update without a value
+        if (Object.keys(values).length === 0) {
+            const rows = await this.db.select().from(this.table).where(where);
+
+            return rows.length > 0;
+        }
+
+        const [row] = await this.db.update(this.table).set(values).where(where).returning();
+
+        if (!row) {
+            return false;
+        }
+
+        Object.assign(entity, Object.fromEntries(Object.entries(row).filter(([property]) => (
+            columns[property]!.onUpdateFn || columns[property]!.generated
+        ))));
+
+        return true;
+    }
+
+    /**
+     * Sets every column as it is stored. `isComplete` is false for a save under
+     * an own key, which sets only what the store generated: null can not be
+     * told from an update there.
+     */
+    private async insertRow(entity: T, isComplete: boolean = true): Promise<T> {
+        const values = Object.fromEntries(Object.entries(this.pickColumns(entity))
+            .filter(([property, value]) => value !== null || !this.description.primaryProperties.includes(property)));
+        const [row] = await this.db.insert(this.table).values(values).returning();
+
+        return Object.assign(entity, Object.fromEntries(Object.entries(row!)
+            .filter(([property, value]) => isComplete || (isUnset(values[property]) && value !== null))));
+    }
+
+    /** The properties a write may name: a generated column is refused by the database. */
+    private pickColumns(entity: T): ObjectLiteral {
+        const columns = getTableColumns(this.table);
+
+        return Object.fromEntries(Object.entries(pickDefined(entity)).filter(([property]) => (
+            property in columns && !columns[property]!.generated
+        )));
+    }
+
+    /** Undefined when a property of the primary key is unset: the entity is a new row. */
+    private buildPrimaryCondition(entity: ObjectLiteral): SQL | undefined {
+        const { primaryProperties } = this.description;
+        const columns = getTableColumns(this.table);
+
+        const isNew = primaryProperties.some((property) => isUnset(entity[property]));
+
+        if (isNew) {
+            return undefined;
+        }
+
+        return andSQL(...primaryProperties.map((property) => eqSQL(columns[property]!, entity[property])));
+    }
+
+    private async persist<O>(write: () => Promise<O>): Promise<O> {
+        try {
+            return await write();
+        } catch (e) {
+            throw isUniqueViolationError(e) ? this.createConflictError(e) : e;
+        }
+    }
+
+    private createConflictError(cause?: unknown): EntityConflictError {
+        return new EntityConflictError({ entity: this.options.entity, cause });
+    }
+
+    private get primaryProperty(): string | undefined {
+        const { primaryProperties } = this.description;
+
+        return primaryProperties.length === 1 ? primaryProperties[0] : undefined;
+    }
+
+    private get isId(): (value: string) => boolean {
+        return this.options.isId ?? isUUID;
+    }
+}

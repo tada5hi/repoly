@@ -53,7 +53,7 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 @repoly/typeorm ──▶ @repoly/core ◀── @repoly/memory
 ```
 
-One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository and against TypeORM on better-sqlite3, postgres and mysql, so that the two do not drift apart.
+One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository and against TypeORM on better-sqlite3, postgres and mysql, so that the two do not drift apart. A third implementation, the unpublished [@repoly/drizzle](./packages/drizzle), runs the same suite on postgres to keep the contract free of TypeORM.
 
 The in-memory repository persists nothing, scans its rows on every read, and does not isolate a transaction from writes outside of it. Its [limits](./packages/memory/README.md#limits) say where it differs from a database.
 

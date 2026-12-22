@@ -226,10 +226,12 @@ class PublicArticleRepository extends ArticleRepository {
 
 `checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityValidationError` when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension).
 
-**Call both before you open a transaction.** On postgres and mysql they read on a second connection of the pool, also inside a transaction:
+To change a reference after `validateRelations` attached its entity, use `merge(entity, { groupId })`, which drops the outdated object. With `entity.groupId = id` typeorm stores the reference of the attached object.
 
-- They see committed rows only. A row the transaction inserted counts as missing. The unique index still answers on the write.
-- When as many transactions as the pool has connections call them at once, all of them wait for a free connection forever. If you need them inside, give the pool a connection timeout.
+Inside a transaction both read on its connection, so they see what it has written and removed. Two things to know there:
+
+- On postgres a malformed reference id (no uuid for a uuid column) fails the statement of `validateRelations` and aborts the transaction. Validate the shape of an id before.
+- On mysql a transaction reads from the snapshot its first plain read took. A key another transaction committed since is reported by the write alone.
 
 ## Transactions
 
