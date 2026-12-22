@@ -11,6 +11,7 @@ export * from './constants';
 export * from './entity';
 export * from './key-resolver';
 export * from './read';
+export * from './repository';
 export * from './save';
 export * from './store';
 export * from './write';
