@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./.github/assets/logo.svg" alt="" width="96" height="96" />
+<img src="./.github/assets/logo.svg" alt="repoly logo: a chameleon changing from amber to green" width="160" height="160" />
 
 <h1>repoly</h1>
 
@@ -35,6 +35,8 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | **Conditions** | An object per ORM, checked when the statement runs | `findOneBy({ name })` or `findManyBy(or(...))`, checked against the entity type, for the database and the fake |
 | **Free-form attributes** | A JSON column, or a side table joined and written by hand | An attribute store: rows of a side table, read and written as properties of the entity |
 | **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
+
+<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. In production TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. In tests MemoryEntityRepository of @repoly/memory implements it without a database. One contract suite runs against both." width="100%" />
 
 ## Packages
 

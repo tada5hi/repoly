@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/logo-memory.svg" alt="@repoly/memory logo: an amber chameleon on a dashed branch" width="128" height="128" />
+
 <h1>@repoly/memory</h1>
 
 [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory)
@@ -10,11 +12,26 @@
 Test a service against a working repository instead of a mock per method. It passes the same<br>
 contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm).
 
-[Installation](#installation) · [Usage](#usage) · [Options](#options) · [Transactions](#transactions) · [Limits](#limits) · [API](#api)
+[Why](#why-repolymemory) · [Installation](#installation) · [Usage](#usage) · [Options](#options) · [Transactions](#transactions) · [Limits](#limits) · [API](#api)
 
 </div>
 
 ---
+
+## Why @repoly/memory?
+
+A mocked repository answers what the test told it to. It accepts a duplicate, forgets what was saved, and stays green when the service calls it in a way the real one would refuse.
+
+| Concern | A mock per method | @repoly/memory |
+|---|---|---|
+| **Setup** | Stub the answer of every call the service makes | `seed` the rows, every method works on them |
+| **Assertions** | Which methods were called | Which rows are stored afterwards, with `getAll` |
+| **Duplicates** | Stub a rejection by hand | `uniqueKeys` answers with the `EntityConflictError` of the contract |
+| **Rollback** | Not covered | A `transaction` that throws restores the rows |
+| **Refactoring the service** | Breaks when it calls another method | Keeps passing while the outcome is the same |
+| **Drift from the database** | Goes unnoticed | The same contract suite runs against `@repoly/typeorm` |
+
+It does not replace a test on your database: row locks, collations and projections behave differently there, see [Limits](#limits).
 
 ## Installation
 

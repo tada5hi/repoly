@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/logo-typeorm.svg" alt="@repoly/typeorm logo: a green chameleon" width="128" height="128" />
+
 <h1>@repoly/typeorm</h1>
 
 [![npm version](https://img.shields.io/npm/v/@repoly/typeorm)](https://www.npmjs.com/package/@repoly/typeorm)
@@ -10,13 +12,14 @@
 Extend one base class per entity: conflicts, row locks, list queries<br>
 and key-value attributes behave the same for each of them.
 
-[Installation](#installation) · [Usage](#usage) · [Options](#options) · [Hooks](#hooks) · [Transactions](#transactions) · [Attribute store](#attribute-store) · [API](#api)
+[Why](#why-repolytypeorm) · [Installation](#installation) · [Usage](#usage) · [Options](#options) · [Hooks](#hooks) · [Transactions](#transactions) · [Attribute store](#attribute-store) · [API](#api)
 
 </div>
 
 ---
 
 **Table of Contents**
+- [Why @repoly/typeorm?](#why-repolytypeorm)
 - [Installation](#installation)
 - [Usage](#usage)
 - [Options](#options)
@@ -36,6 +39,22 @@ and key-value attributes behave the same for each of them.
 - [Databases](#databases)
 - [Running the specs on postgres and mysql](#running-the-specs-on-postgres-and-mysql)
 - [API](#api)
+
+## Why @repoly/typeorm?
+
+The repository of TypeORM covers single statements. What an application needs around them (conflicts, locks, list queries, free-form attributes) ends up written again for each entity.
+
+| Concern | `Repository` of TypeORM | @repoly/typeorm |
+|---|---|---|
+| **Create versus update** | `save` updates a row whose primary key is already stored | `insert` refuses it with a conflict, `save` updates it |
+| **Saving a partial entity twice** | `save` sets the nullable columns it did not carry to `null` on the entity, and the next `save` stores them | They stay absent, so the second save erases nothing |
+| **Unique violations** | A driver error, different per database | `EntityConflictError`, with the driver error as `cause` |
+| **Locked reads** | Choose a lock mode per database, and avoid joins under it | `transaction(fn, { lock: 'write' })`, eager relations are loaded apart |
+| **A caught failure on postgres** | The commit becomes a rollback, and nothing reports it | `transaction` rejects, with the database error as `cause` |
+| **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
+| **Free-form attributes** | A side table joined and written by hand | An [attribute store](#attribute-store), written in one transaction with the entity |
+
+On better-sqlite3 there are no transactions and no row locks, see [Databases](#databases).
 
 ## Installation
 
@@ -328,6 +347,8 @@ An attribute store keeps key-value rows of an entity (its parent) in a side tabl
 - **the `attributes` map**: free-form keys of your users (`attributes.department`), stored as rows of the kind `custom`
 
 Values keep their type (string, number, boolean, JSON). The entity and its attribute rows are written in one transaction.
+
+<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/attribute-store.svg" alt="accounts.insert takes an entity with name, tenantId, locale and an attributes map. In one transaction, name and tenantId are written to the accounts table, and locale as an internal row, department and level as custom rows to the account_attributes table, each with its value type. On better-sqlite3 the writes run without a transaction." width="100%" />
 
 ### Define a store
 

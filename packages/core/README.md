@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/logo-core.svg" alt="@repoly/core logo: a blue chameleon" width="128" height="128" />
+
 <h1>@repoly/core</h1>
 
 [![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core)
@@ -10,11 +12,26 @@
 Write services against `IEntityRepository` and choose the implementation outside of them:<br>
 [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/master/packages/typeorm) for the database, [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory) for tests.
 
-[Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
+[Why](#why-repolycore) · [Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
 
 </div>
 
 ---
+
+## Why @repoly/core?
+
+A service that imports its ORM inherits what that ORM decides: what a missing row answers, what a duplicate looks like, which write overwrites. This package fixes those answers in one interface, and every implementation has to keep them.
+
+| Concern | An interface per service | @repoly/core |
+|---|---|---|
+| **Missing row** | `null`, `undefined` or an error, per method | `null` or an empty list, a read never throws for it |
+| **Create versus update** | Decided by each implementation | `insert` never overwrites, `save` inserts or updates by primary key |
+| **Duplicates** | The error of the driver reaches the service | `EntityConflictError` with a stable `code` |
+| **Conditions** | A dropped `undefined` widens the read unnoticed | Every condition is applied or refused with a `TypeError` |
+| **Read, check, write** | A transaction handle passed through each method | `transaction(fn, { lock: 'write' })` hands `fn` a repository of the same class |
+| **Tests** | A mock for each interface | [@repoly/memory](https://github.com/tada5hi/repoly/tree/master/packages/memory), checked by the same contract suite as the database implementation |
+
+<img src="https://raw.githubusercontent.com/tada5hi/repoly/738739c1e7524503ed138d86cbcc4743db19f736/.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. In production TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. In tests MemoryEntityRepository of @repoly/memory implements it without a database. One contract suite runs against both." width="100%" />
 
 ## Installation
 
