@@ -7,7 +7,7 @@
 
 import type { IQuery } from '@rapiq/core';
 import type { EntityRepositoryLookupOptions } from '@repoly/core';
-import type { Repository, SelectQueryBuilder } from 'typeorm';
+import type { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 import type { TypeormEntityRepositoryOptions } from '../../src';
 import { TypeormEntityRepository } from '../../src';
 import { UserEntity } from './user';
@@ -27,6 +27,10 @@ export class UserRepository extends TypeormEntityRepository<UserEntity> {
             scopeColumns: ['tenantId'],
             ...options,
         });
+    }
+
+    get manager(): EntityManager {
+        return this.repository.manager;
     }
 
     async findOneByQuery(

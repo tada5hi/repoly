@@ -52,11 +52,7 @@ export class UserEntity {
     @CreateDateColumn()
     createdAt!: Date;
 
-    @Column({
-        type: 'varchar',
-        length: 36,
-        nullable: true,
-    })
+    @Column({ type: 'varchar', nullable: true })
     groupId!: string | null;
 
     @ManyToOne(() => GroupEntity, { nullable: true, onDelete: 'CASCADE' })

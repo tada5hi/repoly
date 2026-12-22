@@ -1,0 +1,311 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { randomUUID } from 'node:crypto';
+import type { EntityRepositoryLockMode } from '@repoly/core';
+import { EntityConflictError } from '@repoly/core';
+import type { DataSource } from 'typeorm';
+import { EntityRelationLookupError, isRowLockSupported } from 'typeorm-extension';
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
+import { GroupEntity } from '../data/group';
+import { MemberEntity } from '../data/member';
+import { MemberRepository } from '../data/member-repository';
+import { RecordEntity } from '../data/record';
+import { RecordRepository } from '../data/record-repository';
+import { TokenEntity } from '../data/token';
+import { UserEntity } from '../data/user';
+import { UserRepository } from '../data/user-repository';
+import { createTestDataSource, databaseType } from '../data-source';
+import { isRowLocked, waitForBlockedStatement } from '../lock';
+
+describe('repository/module: transaction', () => {
+    let dataSource: DataSource;
+    let records: RecordRepository;
+    let users: UserRepository;
+
+    const store = (name = 'foo') => records.insert(records.create({
+        name, 
+        scopeId: 'a', 
+        value: '0', 
+    }));
+    const names = async () => (await records.findManyBy({})).map((entity) => entity.name).sort();
+
+    const increment = async (repository: RecordRepository, id: string) => {
+        const entity = await repository.findOneBy({ id });
+
+        await repository.save(repository.merge(entity!, { value: `${Number(entity!.value) + 1}` }));
+    };
+
+    beforeEach(async () => {
+        dataSource = await createTestDataSource([
+            GroupEntity,
+            MemberEntity,
+            RecordEntity,
+            TokenEntity,
+            UserEntity,
+        ]);
+        records = new RecordRepository(dataSource.getRepository(RecordEntity));
+        users = new UserRepository(dataSource.getRepository(UserEntity));
+    });
+
+    afterEach(async () => {
+        await dataSource.destroy();
+    });
+
+    describe.skipIf(isRowLockSupported(databaseType))('without row locks', () => {
+        it('should run the callback on the instance itself, whatever the options', async () => {
+            const { id } = await store();
+
+            await records.transaction(async (tx) => {
+                expect(tx).toBe(records);
+                expect((await tx.findOneById(id))?.id).toBe(id);
+            }, { lock: 'update', join: false });
+        });
+    });
+
+    describe.skipIf(!isRowLockSupported(databaseType))('with row locks', () => {
+        describe('lock', () => {
+            it.each<EntityRepositoryLockMode>(['update', 'no-key-update'])('should lock the row a single-row read loads (%s)', async (lock) => {
+                const { id } = await store();
+                const other = await store('bar');
+
+                await records.transaction(async (tx) => {
+                    await tx.findOneBy({ id });
+
+                    expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(true);
+                    expect(await isRowLocked(dataSource, RecordEntity, other.id)).toBe(false);
+
+                    await tx.findOneById(other.id);
+
+                    expect(await isRowLocked(dataSource, RecordEntity, other.id)).toBe(true);
+                }, { lock });
+
+                expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(false);
+            });
+
+            it('should make a second writer wait and read what the first one stored', async () => {
+                const { id } = await store();
+                const order: string[] = [];
+                let second: Promise<void> | undefined;
+
+                await records.transaction(async (tx) => {
+                    const entity = await tx.findOneBy({ id });
+
+                    second = records.transaction(async (other) => {
+                        await increment(other, id);
+                        order.push('second');
+                    }, { lock: 'update' });
+
+                    await waitForBlockedStatement(dataSource);
+
+                    await tx.save(tx.merge(entity!, { value: '1' }));
+                    order.push('first');
+                }, { lock: 'update' });
+
+                await second;
+
+                expect(order).toEqual(['first', 'second']);
+                expect((await records.findOneById(id))?.value).toBe('2');
+            });
+
+            it('should lose no update of concurrent writers', async () => {
+                const { id } = await store();
+
+                await Promise.all(Array.from({ length: 5 }, () => records.transaction(
+                    (tx) => increment(tx, id),
+                    { lock: 'no-key-update' },
+                )));
+
+                expect((await records.findOneById(id))?.value).toBe('5');
+            });
+
+            it('should take no lock by default', async () => {
+                const { id } = await store();
+
+                await records.transaction(async (tx) => {
+                    await tx.findOneBy({ id });
+
+                    expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(false);
+
+                    // a second writer commits while the first one is open
+                    await records.transaction((other) => increment(other, id));
+                });
+
+                expect((await records.findOneById(id))?.value).toBe('1');
+            });
+
+            it('should lock a row whose entity has an eager relation', async () => {
+                const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+                const members = new MemberRepository(dataSource.getRepository(MemberEntity));
+                const { id } = await members.save(members.create({ name: 'foo', group }));
+
+                await members.transaction(async (tx) => {
+                    const entity = await tx.findOneBy({ id });
+
+                    expect(entity?.group).toEqual(group);
+                    expect(await isRowLocked(dataSource, MemberEntity, id)).toBe(true);
+                    expect(await isRowLocked(dataSource, GroupEntity, group.id)).toBe(false);
+                }, { lock: 'update' });
+            });
+        });
+
+        describe('insert of a row referencing the locked one', () => {
+            const insertToken = (userId: string) => dataSource
+                .getRepository(TokenEntity)
+                .insert({ name: 'token', userId });
+
+            it.skipIf(databaseType !== 'postgres')('should not wait under no-key-update', async () => {
+                const { id } = await users.insert(users.create({ name: 'foo' }));
+
+                await users.transaction(async (tx) => {
+                    await tx.findOneBy({ id });
+                    await insertToken(id);
+
+                    expect(await isRowLocked(dataSource, UserEntity, id)).toBe(true);
+                }, { lock: 'no-key-update' });
+            });
+
+            it.skipIf(databaseType !== 'postgres')('should wait under update', async () => {
+                const { id } = await users.insert(users.create({ name: 'foo' }));
+                let isInserted = false;
+                let insert: Promise<void> | undefined;
+
+                await users.transaction(async (tx) => {
+                    await tx.findOneBy({ id });
+
+                    insert = insertToken(id).then(() => {
+                        isInserted = true;
+                    });
+
+                    await waitForBlockedStatement(dataSource);
+                    expect(isInserted).toBe(false);
+                }, { lock: 'update' });
+
+                await insert;
+                expect(isInserted).toBe(true);
+            });
+        });
+
+        describe('join', () => {
+            it('should join the open transaction with the lock it asks for', async () => {
+                const { id } = await store();
+
+                await records.transaction(async (tx) => {
+                    await tx.transaction((nested) => nested.findOneBy({ id }), { lock: 'update' });
+
+                    // the lock belongs to the outer transaction
+                    expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(true);
+                });
+            });
+
+            it('should not pass the lock of the outer transaction on', async () => {
+                const { id } = await store();
+
+                await records.transaction(async (tx) => {
+                    await tx.transaction((nested) => nested.findOneBy({ id }));
+
+                    expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(false);
+                }, { lock: 'update' });
+            });
+
+            it('should join a transaction the repository did not open', async () => {
+                const error = new Error('foo');
+
+                await expect(dataSource.transaction(async (manager) => {
+                    const repository = new RecordRepository(manager.getRepository(RecordEntity));
+
+                    await repository.transaction((tx) => tx.insert(tx.create({ name: 'inner' })), { join: true });
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await names()).toEqual([]);
+            });
+
+            it('should undo only the inner writes of a savepoint', async () => {
+                const error = new Error('foo');
+
+                await records.transaction(async (tx) => {
+                    await tx.insert(tx.create({ name: 'before' }));
+
+                    await expect(tx.transaction(async (nested) => {
+                        await nested.insert(nested.create({ name: 'inner' }));
+
+                        throw error;
+                    }, { join: false })).rejects.toBe(error);
+
+                    await tx.insert(tx.create({ name: 'after' }));
+                });
+
+                expect(await names()).toEqual(['after', 'before']);
+            });
+
+            it('should undo a completed savepoint with the outer transaction', async () => {
+                const error = new Error('foo');
+
+                await expect(records.transaction(async (tx) => {
+                    await tx.transaction((nested) => nested.insert(nested.create({ name: 'inner' })), { join: false });
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await names()).toEqual([]);
+            });
+
+            it('should go on after a conflict in a savepoint', async () => {
+                await store();
+
+                await records.transaction(async (tx) => {
+                    await expect(tx.transaction(
+                        (nested) => nested.insert(nested.create({ name: 'foo', scopeId: 'a' })),
+                        { join: false },
+                    )).rejects.toBeInstanceOf(EntityConflictError);
+
+                    await tx.insert(tx.create({ name: 'bar' }));
+                });
+
+                expect(await names()).toEqual(['bar', 'foo']);
+            });
+        });
+
+        describe('checks', () => {
+            it('should check the unique keys of committed rows, without waiting for a lock', async () => {
+                const { id } = await store();
+
+                await expect(records.transaction(async (tx) => {
+                    await tx.findOneBy({ id });
+                    await tx.insert(tx.create({ name: 'own', scopeId: 'a' }));
+
+                    await expect(tx.checkUniqueness({ name: 'foo', scopeId: 'a' }))
+                        .rejects.toBeInstanceOf(EntityConflictError);
+                    await expect(tx.checkUniqueness({ name: 'own', scopeId: 'a' })).resolves.toBeUndefined();
+
+                    // the unique index answers for the row of the transaction
+                    await tx.insert(tx.create({ name: 'own', scopeId: 'a' }));
+                }, { lock: 'update' })).rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await names()).toEqual(['foo']);
+            });
+
+            it('should look up a join column among the committed rows', async () => {
+                await users.transaction(async (tx) => {
+                    const id = randomUUID();
+
+                    await tx.manager.getRepository(GroupEntity).insert({ id, name: 'staff' });
+
+                    await expect(tx.validateJoinColumns({ groupId: id })).rejects.toBeInstanceOf(EntityRelationLookupError);
+                });
+            });
+        });
+    });
+});

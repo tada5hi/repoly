@@ -30,6 +30,7 @@ import {
 } from 'typeorm-extension';
 import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
+import { runInTransaction } from '../transaction';
 import {
     countConstructorParameters,
     hasUnmatchableId,
@@ -108,7 +109,8 @@ export abstract class TypeormEntityRepository<
 
         return this.repository.findOne({
             where: conditions,
-            ...(mode ? { lock: { mode } } : {}),
+            // postgres refuses to lock a join: load eager relations apart
+            ...(mode ? { lock: { mode }, relationLoadStrategy: 'query' } : {}),
         });
     }
 
@@ -143,6 +145,11 @@ export abstract class TypeormEntityRepository<
         Object.assign(entity, { id });
     }
 
+    /**
+     * Reads on a connection of its own, also in a transaction: a row the
+     * transaction has not committed yet counts as missing. See
+     * `checkUniqueness` on the connection pool.
+     */
     async validateJoinColumns(data: Partial<T>): Promise<void> {
         await validateEntityJoinColumns(data, {
             dataSource: this.dataSource,
@@ -150,6 +157,14 @@ export abstract class TypeormEntityRepository<
         });
     }
 
+    /**
+     * Reads on a connection of its own, also in a transaction: it does not see
+     * what the transaction has not committed yet, for which the unique index
+     * still answers on the write. On postgres and mysql it never waits for a
+     * row lock, but for a free connection: when as many transactions as the
+     * pool has connections call it at once, all of them wait forever. Call it
+     * before the transaction, or give the pool a connection timeout.
+     */
     async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
         const isUnique = await isEntityUnique({
             dataSource: this.dataSource,
@@ -164,6 +179,18 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
+     * `lock` is taken by `findOneBy` and `findOneById` alone. Every other read
+     * is a query (`findOneByName`, `findManyBy`, `findMany`,
+     * `findOneWithQuery`) and never locks: postgres refuses to lock a joined
+     * or grouped one. Make the locking read the first of the transaction: on
+     * mysql (REPEATABLE READ) a plain read before it fixes the snapshot later
+     * plain reads answer from.
+     *
+     * On postgres a failed statement aborts the transaction, a conflict
+     * included. A callback that catches one and returns commits nothing,
+     * without an error: run the write that may fail with `join: false`, a
+     * savepoint.
+     *
      * On a driver without row locks (better-sqlite3) `fn` runs on this
      * instance without a transaction, and a throw undoes nothing: the driver
      * shares one connection, so a transaction would nest as a savepoint in
@@ -171,14 +198,19 @@ export abstract class TypeormEntityRepository<
      */
     async transaction<O>(
         fn: (repository: this) => Promise<O>,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        _options: EntityRepositoryTransactionOptions = {},
+        options: EntityRepositoryTransactionOptions = {},
     ): Promise<O> {
         if (!isRowLockSupported(this.dataSource)) {
             return fn(this);
         }
 
-        throw new Error(`Transactions are not implemented for ${this.dataSource.options.type}.`);
+        const { lock = 'none', join } = options;
+
+        return runInTransaction(
+            this.repository.manager,
+            (manager) => fn(this.withManager(manager, lock)),
+            join,
+        );
     }
 
     /**
@@ -187,11 +219,11 @@ export abstract class TypeormEntityRepository<
      *
      * The default calls the constructor with the typeorm repository alone and
      * hands the instance the options of this one.
-     * Override it in a class whose constructor takes anything else, and build
-     * every repository it depends on from `manager` as well: one left on the
-     * old manager reads and writes outside of the transaction. A constructor
-     * with more required parameters is refused, an optional one that is not the
-     * options goes unnoticed.
+     * Override it in a class whose constructor takes anything else, set `lock`
+     * in the options of the instance, and build every repository it depends on
+     * from `manager` as well: one left on the old manager reads and writes
+     * outside of the transaction. A constructor with more required parameters
+     * is refused, an optional one that is not the options goes unnoticed.
      */
     protected withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
         const Constructor = this.constructor as new (repository: R) => this;

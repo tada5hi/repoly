@@ -4,7 +4,7 @@
 
 - **Runner**: vitest, one config per package at `packages/<name>/test/vitest.config.ts`. Vitest does not find a config under `test/` by itself; the npm scripts pass `--config`.
 - **Location**: `packages/<name>/test/unit/**/*.{test,spec}.ts`. A file outside that glob never runs.
-- No database or container is needed for `core` and `memory`. The `typeorm` specs run on better-sqlite3 in memory; `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE` select another database (`packages/typeorm/test/data-source.ts`). Its schema is dropped.
+- No database or container is needed for `core` and `memory`. The `typeorm` specs run on better-sqlite3 in memory; `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE` select another database (`packages/typeorm/test/data-source.ts`). Its schema is dropped, and its spec files run one after another.
 
 ## Running Tests
 
@@ -13,6 +13,15 @@ npm run test                                   # every package, through nx
 npm run test -w packages/typeorm               # one package
 npm run test -w packages/core -- test/unit/codec.spec.ts   # one file
 npm run test:coverage -w packages/core         # v8 coverage over src/
+```
+
+The lock and rollback specs of `typeorm` run on a server only. The scripts set every `DB_*` variable except `DB_PORT` (default: the port of the database); CI runs both.
+
+```bash
+docker run -d --rm --name repoly-pg -e POSTGRES_PASSWORD=start123 -e POSTGRES_DB=app -p 55432:5432 postgres:17
+docker run -d --rm --name repoly-mysql -e MYSQL_ROOT_PASSWORD=start123 -e MYSQL_DATABASE=app -p 53306:3306 mysql:8.4
+DB_PORT=55432 npm run test:postgres -w packages/typeorm
+DB_PORT=53306 npm run test:mysql -w packages/typeorm
 ```
 
 ## Philosophy

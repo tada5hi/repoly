@@ -22,7 +22,7 @@ export class TokenEntity {
     @Column({ type: 'varchar', length: 128 })
     name!: string;
 
-    @Column({ type: 'varchar', length: 36 })
+    @Column({ type: 'varchar' })
     userId!: string;
 
     @ManyToOne('UserEntity', 'tokens', { onDelete: 'CASCADE' })

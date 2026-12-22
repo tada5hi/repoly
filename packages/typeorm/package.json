@@ -32,6 +32,8 @@
         "build:js": "tsdown",
         "build": "npm run build:types && npm run build:js",
         "test": "vitest --config test/vitest.config.ts --run",
+        "test:postgres": "cross-env DB_TYPE=postgres DB_HOST=127.0.0.1 DB_USERNAME=postgres DB_PASSWORD=start123 DB_DATABASE=app vitest --config test/vitest.config.ts --run",
+        "test:mysql": "cross-env DB_TYPE=mysql DB_HOST=127.0.0.1 DB_USERNAME=root DB_PASSWORD=start123 DB_DATABASE=app vitest --config test/vitest.config.ts --run",
         "test:coverage": "vitest --config test/vitest.config.ts --run --coverage"
     },
     "keywords": [
@@ -59,6 +61,9 @@
     },
     "devDependencies": {
         "better-sqlite3": "^13.2.0",
+        "cross-env": "^10.1.0",
+        "mysql2": "^3.27.0",
+        "pg": "^8.23.1",
         "typeorm": "^1.1.4"
     }
 }

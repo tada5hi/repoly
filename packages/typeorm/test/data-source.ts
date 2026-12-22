@@ -8,6 +8,8 @@
 import { DataSource } from 'typeorm';
 import type { DataSourceOptions } from 'typeorm';
 
+export const databaseType = (process.env.DB_TYPE || 'better-sqlite3') as DataSourceOptions['type'];
+
 /**
  * The database the specs run on: `DB_TYPE` (`better-sqlite3` in memory by
  * default, `postgres` or `mysql`) and, for a server, `DB_HOST`, `DB_PORT`,
@@ -15,23 +17,24 @@ import type { DataSourceOptions } from 'typeorm';
  */
 function buildOptions(): DataSourceOptions {
     const { env } = process;
-    const type = env.DB_TYPE || 'better-sqlite3';
 
-    switch (type) {
+    switch (databaseType) {
         case 'better-sqlite3':
-            return { type, database: ':memory:' };
+            return { type: databaseType, database: ':memory:' };
         case 'postgres':
         case 'mysql':
             return {
-                type,
+                type: databaseType,
                 host: env.DB_HOST,
                 port: env.DB_PORT ? Number(env.DB_PORT) : undefined,
                 username: env.DB_USERNAME,
                 password: env.DB_PASSWORD,
                 database: env.DB_DATABASE,
+                // the first login on a fresh mysql server asks it for its RSA key
+                ...(databaseType === 'mysql' ? { extra: { allowPublicKeyRetrieval: true } } : {}),
             };
         default:
-            throw new Error(`The specs do not run on the database type ${type}.`);
+            throw new Error(`The specs do not run on the database type ${databaseType}.`);
     }
 }
 
