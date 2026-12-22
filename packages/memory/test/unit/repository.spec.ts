@@ -6,7 +6,12 @@
  */
 
 import { EntityConflictError, isUUID } from '@repoly/core';
-import { defineQuery, ne } from '@rapiq/core';
+import {
+    defineQuery,
+    eq,
+    ne,
+    or,
+} from '@rapiq/core';
 import { describe, expect, it } from 'vitest';
 import type { MemoryEntityRepositoryOptions } from '../../src';
 import { MemoryEntityRepository } from '../../src';
@@ -224,6 +229,15 @@ describe('src/repository', () => {
             expect(await repository.findOneByIdOrName('a')).toEqual(row);
         });
 
+        it('should compare with the values of a scope and read no operators in them', async () => {
+            const repository = build({ scopeColumns: ['scopeId'] });
+            const row = repository.seed({ name: 'a', scopeId: 'x' });
+
+            expect(await repository.findOneByName('a', { scope: { scopeId: ['x', 'y'] } })).toEqual(row);
+            expect(await repository.findOneByName('a', { scope: { scopeId: { a: 1 } } })).toBeNull();
+            await expect(repository.findOneByName('a', { scope: { scopeId: { $ne: 'q' } } })).rejects.toThrow(TypeError);
+        });
+
         it('should name the entity in the conflict message', async () => {
             const repository = build({ entity: 'role', uniqueKeys: [['name']] });
 
@@ -330,6 +344,14 @@ describe('src/repository', () => {
     });
 
     describe('findOneBy & findManyBy', () => {
+        it('should refuse an id no row can have with the error of rapiq', async () => {
+            const where = or(eq('id', 'foo'), eq('name', 'a'));
+
+            await expect(build().findManyBy(where)).rejects.toMatchObject({ code: 'keyValueInvalid' });
+            // the ids of the entity, not uuids
+            await expect(build({ isId: (value) => value === 'foo' }).findManyBy(where)).resolves.toEqual([]);
+        });
+
         it('should match null with a row that lacks the key', async () => {
             const repository = build();
             const row = repository.seed({ name: 'a' });

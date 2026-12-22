@@ -14,7 +14,17 @@ import type {
     IQuery,
     QueryBuildInput,
 } from '@rapiq/core';
-import { Query, eq } from '@rapiq/core';
+import {
+    AdapterError,
+    FilterFieldOperator,
+    Query,
+    and,
+    eq,
+    inArray,
+    isFilter,
+    isFilters,
+    isGroupedQuery,
+} from '@rapiq/core';
 import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
@@ -31,6 +41,14 @@ import {
 } from '@repoly/core';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryJoinColumnsHandler, MemoryEntityRepositoryOptions } from './types';
+
+/** The operators that compare the primary column with an id. */
+const ID_OPERATORS: string[] = [
+    FilterFieldOperator.EQUAL,
+    FilterFieldOperator.NOT_EQUAL,
+    FilterFieldOperator.IN,
+    FilterFieldOperator.NOT_IN,
+];
 
 function isUnset(value: unknown): value is null | undefined {
     return value === null || typeof value === 'undefined';
@@ -69,14 +87,21 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /**
      * Applies the filters, the sorts and the pagination of the query. Its
-     * fields and relations are ignored: rows come back whole.
+     * fields and relations are ignored: rows come back whole. A grouped query
+     * is refused, as a database repository does.
      */
     async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
+        const input = defineEntityQuery<T>(query);
+
+        if (isGroupedQuery(input)) {
+            throw AdapterError.featureUnsupported('groups');
+        }
+
         const {
             filters,
             sorts,
             pagination,
-        } = defineEntityQuery<T>(query);
+        } = input;
         const output = applyQuery<T>(new Query({
             filters,
             sorts,
@@ -112,9 +137,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
         const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
 
-        return isUnresolved ?
-            null :
-            this.findOneBy(defineEntityFilters({ ...scope, [nameColumn]: name }));
+        if (isUnresolved) {
+            return null;
+        }
+
+        // no record: an object in the scope is a value, never operators
+        return this.findOneBy(and(...Object.entries({ ...scope, [nameColumn]: name }).map(([column, value]) => (
+            Array.isArray(value) ? inArray(column, value) : eq(column, value)
+        ))));
     }
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
@@ -346,7 +376,40 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     private compileWhere(where: FiltersBuildInput<T> | ICondition): (row: T) => boolean {
         const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryColumn, this.isId);
 
-        return filters ? compileFilters(filters, { caseSensitive: true }) : () => false;
+        if (!filters) {
+            return () => false;
+        }
+
+        this.assertMatchableIds(filters);
+
+        return compileFilters(filters, { caseSensitive: true });
+    }
+
+    /**
+     * Refuse an id no row can have where it is not required (below an OR or a
+     * NOT, or negated), with the error `@repoly/typeorm` answers for a
+     * malformed uuid. `dropUnmatchableIds` took the required ones.
+     */
+    private assertMatchableIds(condition: ICondition): void {
+        if (isFilters(condition)) {
+            condition.value.forEach((child) => this.assertMatchableIds(child));
+
+            return;
+        }
+
+        if (
+            !isFilter(condition) ||
+            condition.field !== this.primaryColumn ||
+            !ID_OPERATORS.includes(condition.operator)
+        ) {
+            return;
+        }
+
+        const isUnmatchable = [condition.value].flat().some((value) => typeof value === 'string' && !this.isId(value));
+
+        if (isUnmatchable) {
+            throw AdapterError.keyValueInvalid(condition.field);
+        }
     }
 
     /** Whether every column of the primary key is set: without one the entity is a new row. */
