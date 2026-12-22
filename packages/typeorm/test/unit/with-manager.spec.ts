@@ -1,0 +1,102 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+/* eslint-disable max-classes-per-file */
+
+import { randomUUID } from 'node:crypto';
+import type { EntityRepositoryLockMode } from '@repoly/core';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
+import { TypeormEntityRepository } from '../../src';
+import { RecordEntity } from '../data/record';
+import { RecordRepository } from '../data/record-repository';
+import { createTestDataSource } from '../data-source';
+
+class LockingRepository extends RecordRepository {
+    bind(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+        return this.withManager(manager, lock);
+    }
+
+    get manager(): EntityManager {
+        return this.repository.manager;
+    }
+}
+
+class WithDependency extends LockingRepository {
+    constructor(repository: Repository<RecordEntity>, readonly dependency: unknown) {
+        super(repository);
+    }
+}
+
+class Inheriting extends WithDependency {}
+
+class WithContext extends TypeormEntityRepository<RecordEntity> {
+    constructor(context: { repository: Repository<RecordEntity> }) {
+        super(context.repository, {
+            alias: 'record',
+            target: RecordEntity,
+            entity: 'record',
+        });
+    }
+
+    bind(manager: EntityManager): this {
+        return this.withManager(manager, 'none');
+    }
+}
+
+describe('repository/module: withManager', () => {
+    let dataSource: DataSource;
+
+    beforeEach(async () => {
+        dataSource = await createTestDataSource([RecordEntity]);
+    });
+
+    afterEach(async () => {
+        await dataSource.destroy();
+    });
+
+    it('should build an instance of the same class on the manager', async () => {
+        const repository = new LockingRepository(dataSource.getRepository(RecordEntity));
+        const queryRunner = dataSource.createQueryRunner();
+
+        try {
+            const bound = repository.bind(queryRunner.manager, 'none');
+
+            expect(bound).toBeInstanceOf(LockingRepository);
+            expect(bound).not.toBe(repository);
+            expect(bound.manager).toBe(queryRunner.manager);
+            expect(repository.manager).toBe(dataSource.manager);
+        } finally {
+            await queryRunner.release();
+        }
+    });
+
+    it('should lock the single-row reads of the instance', async () => {
+        const repository = new LockingRepository(dataSource.getRepository(RecordEntity));
+        const bound = repository.bind(dataSource.manager, 'update');
+
+        // no transaction is open: typeorm refuses to lock on any database
+        await expect(bound.findOneBy({ name: 'foo' })).rejects.toThrow(/lock/i);
+        await expect(bound.findOneById(randomUUID())).rejects.toThrow(/lock/i);
+        await expect(bound.findManyBy({ name: 'foo' })).resolves.toEqual([]);
+        await expect(repository.findOneBy({ name: 'foo' })).resolves.toBeNull();
+    });
+
+    it('should refuse a class it can not build', () => {
+        const repository = dataSource.getRepository(RecordEntity);
+
+        expect(() => new WithDependency(repository, {}).bind(dataSource.manager, 'none')).toThrow(/withManager/);
+        expect(() => new Inheriting(repository, {}).bind(dataSource.manager, 'none')).toThrow(/withManager/);
+        expect(() => new WithContext({ repository }).bind(dataSource.manager)).toThrow(/withManager/);
+    });
+});

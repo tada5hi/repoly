@@ -4,8 +4,7 @@
 
 - **Runner**: vitest, one config per package at `packages/<name>/test/vitest.config.ts`. Vitest does not find a config under `test/` by itself; the npm scripts pass `--config`.
 - **Location**: `packages/<name>/test/unit/**/*.{test,spec}.ts`. A file outside that glob never runs.
-- **`passWithNoTests` is on** while packages are empty; a package with code must have specs.
-- No database or container is needed for `core` and `memory`.
+- No database or container is needed for `core` and `memory`. The `typeorm` specs run on better-sqlite3 in memory; `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and `DB_DATABASE` select another database (`packages/typeorm/test/data-source.ts`). Its schema is dropped.
 
 ## Running Tests
 

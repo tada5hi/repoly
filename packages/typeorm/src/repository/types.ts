@@ -1,0 +1,50 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import type { EntityRepositoryLockMode, ObjectLiteral } from '@repoly/core';
+import type { EntityTarget } from 'typeorm';
+import type { TypeormQueryOptions } from '../query';
+
+export type TypeormEntityRepositoryOptions = {
+    /** The query builder alias every statement of the repository uses. */
+    alias: string,
+    /** The entity class, for join column and uniqueness checks. */
+    target: EntityTarget<ObjectLiteral>,
+    /** The word for the entity in the message of a conflict (`The <entity> already exists.`). */
+    entity: string,
+    /**
+     * The column a lookup by name matches. `false`: the entity has no name,
+     * `findOneByName` answers null and `findOneByIdOrName` is a lookup by id.
+     * default: 'name'
+     */
+    nameColumn?: string | false,
+    /**
+     * The columns the `scope` of a lookup by name may hold. Any other one
+     * throws, so a typo can not widen a lookup. default: []
+     */
+    scopeColumns?: string[],
+    /**
+     * Columns every query read (`findMany`, `findOneWithQuery`) selects and
+     * leaves on the row, whatever the projection of the query names: what a
+     * check on the row reads. A field condition of the query still hides its
+     * value. default: []
+     */
+    requiredColumns?: string[],
+    /** The rapiq schema of the entity and what serves its keys. */
+    query?: TypeormQueryOptions,
+    /**
+     * Whether a value can be an id of the entity. A lookup by any other one
+     * answers null before the query, which a database may refuse to run
+     * (postgres with a malformed uuid). default: `isUUID` of `@repoly/core`
+     */
+    isId?: (value: string) => boolean,
+    /**
+     * Lock taken by single-row reads. Set on the instance a transaction hands
+     * its callback, see `TypeormEntityRepository.withManager`. default: 'none'
+     */
+    lock?: EntityRepositoryLockMode,
+};

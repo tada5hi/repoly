@@ -1,0 +1,401 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import { randomUUID } from 'node:crypto';
+import type { IQuery } from '@rapiq/core';
+import {
+    Field,
+    Fields,
+    Filters,
+    Pagination,
+    Query,
+    Relation,
+    Relations,
+    Schema,
+    eq,
+} from '@rapiq/core';
+import { EntityConflictError } from '@repoly/core';
+import type { DataSource } from 'typeorm';
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
+import type { TypeormEntityRepositoryOptions } from '../../src';
+import { GroupEntity } from '../data/group';
+import { UserEntity } from '../data/user';
+import { UserRepository } from '../data/user-repository';
+import { createTestDataSource } from '../data-source';
+
+const select = (...names: string[]): IQuery => new Query({ fields: new Fields(names.map((name) => new Field(name))) });
+
+describe('repository/module', () => {
+    let dataSource: DataSource;
+    let users: UserRepository;
+
+    const build = (options?: Partial<TypeormEntityRepositoryOptions>) => (
+        new UserRepository(dataSource.getRepository(UserEntity), options)
+    );
+
+    const store = (data: Partial<UserEntity> = {}) => users.insert(users.create({
+        name: 'foo',
+        tenantId: 'a',
+        ...data,
+    }));
+
+    beforeEach(async () => {
+        dataSource = await createTestDataSource([GroupEntity, UserEntity]);
+        users = build();
+    });
+
+    afterEach(async () => {
+        if (dataSource.isInitialized) {
+            await dataSource.destroy();
+        }
+    });
+
+    describe('extension', () => {
+        it('should run on the reads that answer a caller', async () => {
+            const { id } = await store();
+
+            expect((await users.findOneById(id))?.extended).toBe('one');
+            expect((await users.findOneByName('foo'))?.extended).toBe('one');
+            expect((await users.findOneByIdOrName(id))?.extended).toBe('one');
+            expect((await users.findOneByQuery(id))?.extended).toBe('one');
+            expect((await users.findOneByQuery('foo'))?.extended).toBe('one');
+            expect((await users.findMany(new Query())).data[0]?.extended).toBe('many');
+        });
+
+        it('should not run on the reads a write loads through', async () => {
+            const { id } = await store();
+
+            expect(await users.findOneBy({ id })).toMatchObject({ id, extended: undefined });
+            expect((await users.findManyBy({ id }))[0]).toMatchObject({ id, extended: undefined });
+        });
+    });
+
+    describe('id', () => {
+        it('should answer an id no row can have without a query', async () => {
+            await dataSource.destroy();
+
+            // any query fails from here on
+            await expect(users.findOneBy({ name: 'foo' })).rejects.toThrow();
+
+            await expect(users.findOneBy({ id: 'foo' })).resolves.toBeNull();
+            await expect(users.findOneById('foo')).resolves.toBeNull();
+            await expect(users.findManyBy({ id: 'foo' })).resolves.toEqual([]);
+        });
+
+        it('should tell an id from a name by isId', async () => {
+            const numeric = build({ isId: (value) => /^\d+$/.test(value) });
+            const { id } = await store();
+
+            expect(await numeric.findOneById(id)).toBeNull();
+            expect(await numeric.findOneByIdOrName(id)).toBeNull();
+            expect((await numeric.findOneByIdOrName('foo'))?.id).toBe(id);
+        });
+    });
+
+    describe('name & scope', () => {
+        it('should look up the configured name column', async () => {
+            const { id } = await store({ status: 'bar' });
+
+            expect((await build({ nameColumn: 'status' }).findOneByName('bar'))?.id).toBe(id);
+        });
+
+        it('should look up by id only without a name column', async () => {
+            const unnamed = build({ nameColumn: false });
+            const { id } = await store();
+
+            expect(await unnamed.findOneByName('foo')).toBeNull();
+            expect(await unnamed.findOneByIdOrName('foo')).toBeNull();
+            expect(await unnamed.findOneByQuery('foo')).toBeNull();
+            expect((await unnamed.findOneByIdOrName(id))?.id).toBe(id);
+            expect((await unnamed.findOneByQuery(id))?.id).toBe(id);
+            expect(await unnamed.findOneByQuery(randomUUID())).toBeNull();
+        });
+
+        it('should refuse a scope column that is not configured', async () => {
+            await store();
+
+            await expect(users.findOneByName('foo', { scope: { tenant: 'a' } })).rejects.toThrow(TypeError);
+            await expect(users.findOneByIdOrName('foo', { scope: { tenant: 'a' } })).rejects.toThrow(TypeError);
+            await expect(users.findOneByQuery('foo', undefined, { scope: { tenant: 'a' } })).rejects.toThrow(TypeError);
+            await expect(build({ scopeColumns: undefined }).findOneByName('foo', { scope: { tenantId: 'a' } }))
+                .rejects.toThrow(TypeError);
+        });
+
+        it('should match nothing with an undefined scope value', async () => {
+            await store({ tenantId: 'a' });
+            await store({ tenantId: null });
+
+            expect(await users.findOneByName('foo', { scope: { tenantId: undefined } })).toBeNull();
+            expect(await users.findOneByQuery('foo', undefined, { scope: { tenantId: undefined } })).toBeNull();
+            expect((await users.findOneByName('foo', { scope: { tenantId: null } }))?.tenantId).toBeNull();
+        });
+    });
+
+    describe('findMany', () => {
+        it('should apply the scope of the repository to the rows and the total', async () => {
+            const { id } = await store();
+
+            await store({ name: 'bar', status: 'inactive' });
+
+            const { data, meta } = await users.findMany(new Query());
+
+            expect(data.map((entity) => entity.id)).toEqual([id]);
+            expect(meta.total).toBe(1);
+        });
+
+        it('should apply filters and count the rows before the pagination', async () => {
+            await store({ name: 'a', tenantId: 'x' });
+            await store({ name: 'b', tenantId: 'x' });
+            await store({ name: 'c', tenantId: 'y' });
+
+            const { data, meta } = await users.findMany(new Query({
+                filters: new Filters('and', [eq('tenantId', 'x')]),
+                pagination: new Pagination(1),
+            }));
+
+            expect(data).toHaveLength(1);
+            expect(data[0]?.tenantId).toBe('x');
+            expect(meta).toEqual({ total: 2, limit: 1 });
+        });
+
+        it('should group by the id of an included relation', async () => {
+            const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+
+            await store({ groupId: group.id });
+            await store({ name: 'bar', groupId: group.id });
+
+            const { data, meta } = await users.findMany(new Query({ relations: new Relations([new Relation('group')]) }));
+
+            expect(data.map((entity) => entity.group?.name)).toEqual(['staff', 'staff']);
+            expect(meta.total).toBe(2);
+        });
+
+        it('should hide what a field condition denies', async () => {
+            await store({ name: 'a', tenantId: 'x' });
+            await store({ name: 'b', tenantId: 'y' });
+
+            const query = new Query({
+                fields: new Fields([
+                    new Field('name'),
+                    new Field('status', undefined, eq('tenantId', 'x')),
+                ]),
+            });
+
+            const { data } = await users.findMany(query);
+            const visible = Object.fromEntries(data.map((entity) => [entity.name, entity.status]));
+
+            expect(visible).toEqual({ a: 'active', b: undefined });
+            expect(data[0]?.tenantId).toBeUndefined();
+
+            const one = await users.findOneByQuery('b', query);
+
+            expect(one?.status).toBeUndefined();
+        });
+    });
+
+    describe('requiredColumns', () => {
+        it('should select nothing but the projection without them', async () => {
+            await store();
+
+            const { data } = await users.findMany(select('name'));
+
+            expect(data[0]?.name).toBe('foo');
+            expect(data[0]?.tenantId).toBeUndefined();
+        });
+
+        it('should keep them on a row whatever the projection names', async () => {
+            const { id } = await store();
+            const repository = build({ requiredColumns: ['id', 'tenantId'] });
+
+            const { data } = await repository.findMany(select('name'));
+
+            expect(data[0]).toEqual({
+                id,
+                name: 'foo',
+                tenantId: 'a',
+                extended: 'many',
+            });
+            expect(await repository.findOneByQuery('foo', select('name'))).toMatchObject({ id, tenantId: 'a' });
+            expect(await repository.findOneByQuery(id, select('name'))).toMatchObject({ id, tenantId: 'a' });
+        });
+
+        it('should not narrow a read without a projection', async () => {
+            await store();
+
+            const { data } = await build({ requiredColumns: ['tenantId'] }).findMany(new Query());
+
+            expect(data[0]).toMatchObject({
+                name: 'foo',
+                tenantId: 'a',
+                status: 'active',
+            });
+        });
+
+        it('should select a column that is hidden by default', async () => {
+            await store({ secret: 'x' });
+
+            const repository = build({ requiredColumns: ['secret'] });
+
+            expect((await repository.findMany(new Query())).data[0]?.secret).toBe('x');
+            expect((await repository.findMany(select('name'))).data[0]?.secret).toBe('x');
+        });
+
+        it('should keep a column the query reads for a condition or internally only', async () => {
+            await store();
+
+            const { data } = await build({ requiredColumns: ['tenantId', 'groupId'] }).findMany(new Query({
+                fields: new Fields([
+                    new Field('name', undefined, eq('tenantId', 'a')),
+                    new Field('groupId', undefined, undefined, undefined, true),
+                ]),
+            }));
+
+            expect(data[0]).toMatchObject({
+                name: 'foo',
+                tenantId: 'a',
+                groupId: null,
+            });
+        });
+
+        it('should keep the condition of a required field', async () => {
+            await store();
+
+            const { data } = await build({ requiredColumns: ['tenantId'] }).findMany(new Query({
+                fields: new Fields([
+                    new Field('name'),
+                    new Field('tenantId', undefined, eq('name', 'bar')),
+                ]),
+            }));
+
+            expect(data[0]?.name).toBe('foo');
+            expect(data[0]?.tenantId).toBeUndefined();
+        });
+
+        it('should refuse a column the entity does not have', async () => {
+            await expect(build({ requiredColumns: ['tenant'] }).findMany(new Query())).rejects.toThrow(TypeError);
+        });
+    });
+
+    describe('query', () => {
+        it('should run a query with the schema of the options', async () => {
+            await store({ secret: 'x' });
+
+            const schema = new Schema<UserEntity>({ name: 'user', fields: { required: ['secret'] } });
+
+            // rapiq selects the column for the server and removes it again
+            expect((await build({ query: { schema } }).findMany(new Query())).data[0]).not.toHaveProperty('secret');
+            expect((await build({ query: { schema }, requiredColumns: ['secret'] }).findMany(new Query())).data[0]?.secret)
+                .toBe('x');
+        });
+    });
+
+    describe('findOneWithQuery', () => {
+        it('should fall back to a name shaped like an id', async () => {
+            const name = randomUUID();
+            const { id } = await store({ name });
+
+            expect((await users.findOneByQuery(name))?.id).toBe(id);
+            expect((await users.findOneByQuery(name, undefined, { scope: { tenantId: 'a' } }))?.id).toBe(id);
+            expect(await users.findOneByQuery(name, undefined, { scope: { tenantId: 'b' } })).toBeNull();
+        });
+
+        it('should not fall back when the query filters the row of the id away', async () => {
+            const { id } = await store();
+
+            await store({ name: id, tenantId: 'b' });
+
+            const query = new Query({ filters: new Filters('and', [eq('tenantId', 'b')]) });
+
+            expect(await users.findOneByQuery(id, query)).toBeNull();
+        });
+
+        it('should apply the scope of the repository by id and by name', async () => {
+            const { id } = await store({ status: 'inactive' });
+
+            expect(await users.findOneByQuery(id)).toBeNull();
+            expect(await users.findOneByQuery('foo')).toBeNull();
+        });
+    });
+
+    describe('write', () => {
+        it('should set the generated columns of an inserted entity', async () => {
+            const entity = await users.insert(users.create({ name: 'foo' }));
+
+            expect(entity.id).toEqual(expect.any(String));
+            expect(entity.status).toBe('active');
+            expect(entity.createdAt).toBeInstanceOf(Date);
+            expect(entity.tenantId).toBeNull();
+            expect(await users.findOneBy({ id: entity.id })).toMatchObject({ name: 'foo', status: 'active' });
+        });
+
+        it('should keep the values of an inserted entity', async () => {
+            const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+            const entity = await store({ status: 'idle', groupId: group.id });
+
+            expect(entity).toMatchObject({
+                tenantId: 'a',
+                status: 'idle',
+                groupId: group.id,
+            });
+        });
+
+        it('should answer a duplicate with a conflict that names the entity', async () => {
+            const { id } = await store();
+
+            const write = users.write(() => dataSource.getRepository(UserEntity).insert({ name: 'foo', tenantId: 'a' }));
+
+            await expect(write).rejects.toBeInstanceOf(EntityConflictError);
+            await expect(write).rejects.toThrow('The user already exists.');
+            await expect(users.insert(users.create({ id, name: 'bar' }))).rejects.toBeInstanceOf(EntityConflictError);
+            await expect(users.checkUniqueness({ name: 'foo', tenantId: 'a' })).rejects.toThrow('The user already exists.');
+        });
+
+        it('should pass on any other error of a write', async () => {
+            const error = new Error('foo');
+
+            await expect(users.write(async () => {
+                throw error;
+            })).rejects.toBe(error);
+        });
+
+        it('should run beforeRemove while the row is stored', async () => {
+            const entity = await store();
+            const { id } = entity;
+
+            await users.remove(entity);
+
+            expect(users.removed).toEqual([id]);
+            expect(await users.findOneBy({ id })).toBeNull();
+        });
+
+        it('should ignore the removal of an entity without an id', async () => {
+            await store();
+
+            await expect(users.remove(users.create({ name: 'foo' }))).resolves.toBeUndefined();
+            expect(await users.findManyBy({})).toHaveLength(1);
+        });
+    });
+
+    describe('validateJoinColumns', () => {
+        it('should accept a join column that references a row or is null', async () => {
+            const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+
+            await expect(users.validateJoinColumns({ groupId: group.id })).resolves.toBeUndefined();
+            await expect(users.validateJoinColumns({ groupId: null })).resolves.toBeUndefined();
+        });
+
+        it('should refuse a join column that references no row', async () => {
+            await expect(users.validateJoinColumns({ groupId: randomUUID() })).rejects.toThrow();
+        });
+    });
+});

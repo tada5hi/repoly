@@ -1,0 +1,383 @@
+/*
+ * Copyright (c) 2026.
+ * Author Peter Placzek (tada5hi)
+ * For the full copyright and license information,
+ * view the LICENSE file that was distributed with this source code.
+ */
+
+import type { IQuery } from '@rapiq/core';
+import type {
+    EntityRepositoryFindManyResult,
+    EntityRepositoryLockMode,
+    EntityRepositoryLookupOptions,
+    EntityRepositoryTransactionOptions,
+    IEntityRepository,
+    ObjectLiteral,
+} from '@repoly/core';
+import { EntityConflictError, isUUID } from '@repoly/core';
+import type {
+    DataSource,
+    DeepPartial,
+    EntityManager,
+    Repository,
+    SelectQueryBuilder,
+} from 'typeorm';
+import {
+    isDatabaseUniqueViolationError,
+    isEntityUnique,
+    isRowLockSupported,
+    validateEntityJoinColumns,
+} from 'typeorm-extension';
+import type { ApplyQueryOutput } from '../query';
+import { applyQuery, fetchMany, fetchOne } from '../query';
+import {
+    countConstructorParameters,
+    hasUnmatchableId,
+    resolveLockMode,
+    translateWhereConditions,
+} from './helpers';
+import type { TypeormEntityRepositoryOptions } from './types';
+
+/**
+ * The typeorm implementation of the repository contract, configured per
+ * entity. A subclass passes its options and adds what only its entity needs.
+ *
+ * Reads that answer a caller (`findMany`, `findOneById`, `findOneByName`,
+ * `findOneWithQuery`) run `extendMany` or `extendOne`. `findOneBy` and
+ * `findManyBy` never do: a write loads through them and must not carry the
+ * extension into the save.
+ */
+export abstract class TypeormEntityRepository<
+    T extends ObjectLiteral,
+    R extends Repository<T> = Repository<T>,
+> implements IEntityRepository<T> {
+    protected readonly repository: R;
+
+    protected options: TypeormEntityRepositoryOptions;
+
+    protected constructor(repository: R, options: TypeormEntityRepositoryOptions) {
+        this.repository = repository;
+        this.options = options;
+    }
+
+    async findMany(query: IQuery): Promise<EntityRepositoryFindManyResult<T>> {
+        const { alias } = this.options;
+        const qb = this.repository.createQueryBuilder(alias);
+
+        qb.groupBy(`${alias}.id`);
+        this.applyScope(qb);
+
+        const { pagination, complete } = this.applyQuery(qb, query);
+        const { data, total } = await fetchMany(qb, complete);
+
+        await this.extendMany(data);
+
+        return { data, meta: { ...pagination, total } };
+    }
+
+    async findOneById(id: string): Promise<T | null> {
+        return this.complete(await this.findOneBy({ id }));
+    }
+
+    async findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
+        const qb = this.createNameQueryBuilder(name, options);
+
+        return qb ? this.complete(await qb.getOne()) : null;
+    }
+
+    async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
+        // a name may be shaped like an id
+        return await this.findOneById(idOrName) ?? this.findOneByName(idOrName, options);
+    }
+
+    async findManyBy(where: Record<string, any>): Promise<T[]> {
+        if (hasUnmatchableId(where, this.isId)) {
+            return [];
+        }
+
+        return this.repository.findBy(translateWhereConditions(where));
+    }
+
+    async findOneBy(where: Record<string, any>): Promise<T | null> {
+        if (hasUnmatchableId(where, this.isId)) {
+            return null;
+        }
+
+        const mode = resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type);
+
+        return this.repository.findOne({
+            where: translateWhereConditions(where),
+            ...(mode ? { lock: { mode } } : {}),
+        });
+    }
+
+    create(data: Partial<T>): T {
+        return this.carryKeys(this.repository.create(data as DeepPartial<T>), data);
+    }
+
+    merge(entity: T, data: Partial<T>): T {
+        return this.carryKeys(this.repository.merge(entity, data as DeepPartial<T>), data);
+    }
+
+    async save(entity: T): Promise<T> {
+        return this.persist(() => this.saveRow(entity));
+    }
+
+    async insert(entity: T): Promise<T> {
+        return this.persist(() => this.insertRow(entity));
+    }
+
+    async remove(entity: T): Promise<void> {
+        // no row to remove, and typeorm refuses an entity without an id
+        if (entity.id === null || typeof entity.id === 'undefined') {
+            return;
+        }
+
+        await this.beforeRemove(entity);
+        await this.repository.remove(entity);
+    }
+
+    async validateJoinColumns(data: Partial<T>): Promise<void> {
+        await validateEntityJoinColumns(data, {
+            dataSource: this.dataSource,
+            entityTarget: this.options.target,
+        });
+    }
+
+    async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
+        const isUnique = await isEntityUnique({
+            dataSource: this.dataSource,
+            entityTarget: this.options.target,
+            entity: data,
+            entityExisting: existing,
+        });
+
+        if (!isUnique) {
+            throw this.createConflictError();
+        }
+    }
+
+    /**
+     * On a driver without row locks (better-sqlite3) `fn` runs on this
+     * instance without a transaction, and a throw undoes nothing: the driver
+     * shares one connection, so a transaction would nest as a savepoint in
+     * whatever else runs on it.
+     */
+    async transaction<O>(
+        fn: (repository: this) => Promise<O>,
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        _options: EntityRepositoryTransactionOptions = {},
+    ): Promise<O> {
+        if (!isRowLockSupported(this.dataSource)) {
+            return fn(this);
+        }
+
+        throw new Error(`Transactions are not implemented for ${this.dataSource.options.type}.`);
+    }
+
+    /**
+     * The instance a transaction hands its callback: this repository on
+     * another manager, whose single-row reads take the lock.
+     *
+     * The default calls the constructor with the typeorm repository alone.
+     * Override it in a class whose constructor takes anything else, and build
+     * every repository it depends on from `manager` as well: one left on the
+     * old manager reads and writes outside of the transaction. A constructor
+     * with more required parameters is refused, an optional one goes unnoticed.
+     */
+    protected withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+        const Constructor = this.constructor as new (repository: R) => this;
+        const instance = countConstructorParameters(Constructor) === 1 ?
+            new Constructor(manager.withRepository(this.repository)) :
+            undefined;
+
+        // the constructor takes something else, or the typeorm repository is
+        // a class `EntityManager.withRepository` can not rebuild
+        if (instance?.repository?.manager !== manager) {
+            throw new Error(`${Constructor.name} has to override withManager: its constructor does not take the typeorm repository alone.`);
+        }
+
+        instance.options = { ...instance.options, lock };
+
+        return instance;
+    }
+
+    /**
+     * A single read by id or name that also applies a decoded query (fields,
+     * relations, filters) to the row.
+     */
+    protected async findOneWithQuery(
+        idOrName: string,
+        query?: IQuery,
+        options?: EntityRepositoryLookupOptions,
+    ): Promise<T | null> {
+        const { alias } = this.options;
+
+        if (this.isId(idOrName)) {
+            const qb = this.repository.createQueryBuilder(alias).where({ id: idOrName });
+            const entity = await this.fetchOneWithQuery(qb, query);
+
+            // only an id no row has falls back to the name: the query may
+            // have filtered the row away
+            if (entity || await this.findOneBy({ id: idOrName })) {
+                return entity;
+            }
+        }
+
+        const qb = this.createNameQueryBuilder(idOrName, options);
+
+        return qb ? this.fetchOneWithQuery(qb, query) : null;
+    }
+
+    /**
+     * Undefined when the lookup matches nothing: the entity has no name, or a
+     * scope value is `undefined` (its owner could not be resolved).
+     */
+    protected createNameQueryBuilder(
+        name: string,
+        options: EntityRepositoryLookupOptions = {},
+    ): SelectQueryBuilder<T> | undefined {
+        const {
+            alias,
+            nameColumn = 'name',
+            scopeColumns = [],
+        } = this.options;
+        const { scope = {} } = options;
+
+        if (nameColumn === false) {
+            return undefined;
+        }
+
+        const unknown = Object.keys(scope).find((column) => !scopeColumns.includes(column));
+
+        if (typeof unknown !== 'undefined') {
+            throw new TypeError(`The column ${unknown} is no scope column of the ${this.options.entity}.`);
+        }
+
+        const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
+
+        if (isUnresolved) {
+            return undefined;
+        }
+
+        return this.repository
+            .createQueryBuilder(alias)
+            .where(translateWhereConditions({ ...scope, [nameColumn]: name }));
+    }
+
+    /**
+     * Run a write. A unique index refusing the row is answered with a
+     * conflict: the losing side of a race `checkUniqueness` can not close.
+     * Every write a subclass adds has to go through here.
+     */
+    protected async persist<O>(write: () => Promise<O>): Promise<O> {
+        try {
+            return await write();
+        } catch (e) {
+            throw isDatabaseUniqueViolationError(e) ? this.createConflictError() : e;
+        }
+    }
+
+    /** The write of `save`, run by `persist`. */
+    protected async saveRow(entity: T): Promise<T> {
+        return this.repository.save(entity);
+    }
+
+    /** The write of `insert`, run by `persist`. */
+    protected async insertRow(entity: T): Promise<T> {
+        await this.repository.insert(entity as Parameters<R['insert']>[0]);
+
+        // `Repository.save` answers null for a nullable column without a value, `insert` does not
+        for (const column of this.repository.metadata.columns) {
+            if (
+                column.isNullable &&
+                !column.isVirtual &&
+                typeof column.default === 'undefined' &&
+                typeof column.getEntityValue(entity) === 'undefined'
+            ) {
+                column.setEntityValue(entity, null);
+            }
+        }
+
+        return entity;
+    }
+
+    /* eslint-disable @typescript-eslint/no-unused-vars -- the hooks declare what an override receives */
+
+    /** Runs before a row is removed, e.g. to remove the rows that depend on it. */
+    protected async beforeRemove(_entity: T): Promise<void> {
+        // nothing by default
+    }
+
+    /**
+     * `create` and `merge` of typeorm copy columns only: carry the keys of
+     * `data` here that are stored elsewhere, so that a write finds them.
+     */
+    protected carryKeys(entity: T, _data: Partial<T>): T {
+        return entity;
+    }
+
+    /**
+     * Load the keys that are stored elsewhere onto a row read by id or name,
+     * before it is extended. A query read gets the ones it requests from the
+     * key resolvers of `options.query`.
+     */
+    protected async hydrateKeys(_entity: T): Promise<void> {
+        // nothing by default
+    }
+
+    /** Narrow a query read to the rows the repository serves. */
+    protected applyScope(_qb: SelectQueryBuilder<T>): void {
+        // every row by default
+    }
+
+    protected async extendOne(_entity: T): Promise<void> {
+        // nothing by default
+    }
+
+    protected async extendMany(_entities: T[]): Promise<void> {
+        // nothing by default
+    }
+
+    /* eslint-enable @typescript-eslint/no-unused-vars */
+
+    protected get dataSource(): DataSource {
+        return this.repository.manager.dataSource;
+    }
+
+    private get isId(): (value: string) => boolean {
+        return this.options.isId ?? isUUID;
+    }
+
+    private async complete(entity: T | null): Promise<T | null> {
+        if (entity) {
+            await this.hydrateKeys(entity);
+            await this.extendOne(entity);
+        }
+
+        return entity;
+    }
+
+    private applyQuery(qb: SelectQueryBuilder<T>, query?: IQuery): ApplyQueryOutput {
+        const { query: options, requiredColumns } = this.options;
+
+        return applyQuery(qb, query, { ...options, requiredColumns });
+    }
+
+    private async fetchOneWithQuery(qb: SelectQueryBuilder<T>, query?: IQuery): Promise<T | null> {
+        this.applyScope(qb);
+
+        const { complete } = this.applyQuery(qb, query);
+        const entity = await fetchOne(qb, complete);
+
+        if (entity) {
+            await this.extendOne(entity);
+        }
+
+        return entity;
+    }
+
+    private createConflictError(): EntityConflictError {
+        return new EntityConflictError({ entity: this.options.entity });
+    }
+}

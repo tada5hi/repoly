@@ -33,15 +33,17 @@ packages/<name>/
 ├── src/index.ts           # the package entry; everything public is re-exported here
 ├── test/unit/             # specs (*.spec.ts)
 ├── test/vitest.config.ts  # passed with --config by the npm scripts
-├── tsconfig.json          # editor and lint (extends the root, which maps @repoly/* to source)
-├── tsconfig.build.json    # build:types (tsc --noEmit)
+├── tsconfig.json          # editor, lint and build:types with test/ (extends the root, which maps @repoly/* to source)
+├── tsconfig.build.json    # build:types, src only
 ├── tsdown.config.ts       # build:js: ESM + .d.mts + sourcemaps into dist/
 ├── README.md, LICENSE
 └── package.json
 ```
 
 - **ESM only.** `exports` has `types` and `import` conditions for `.` and nothing else; only `dist/` is published.
-- `build` is `build:types` (type check) followed by `build:js` (tsdown, which emits the declarations).
+- **Every write of `TypeormEntityRepository` goes through `persist`**, which answers a unique violation with `EntityConflictError`; a write that skips it surfaces the driver error.
+- **Extension (`extendOne`, `extendMany`) never runs on `findOneBy` / `findManyBy`**: a write loads through them and would save what was added.
+- `build` is `build:types` (type check of `src/` against the built packages, then of `src/` and `test/` through the path mapping) followed by `build:js` (tsdown, which emits the declarations).
 - The root `tsconfig.json` maps every `@repoly/*` name to its `src/index.ts`, so the editor and type check see source; a new package needs its entry there.
 
 ## Root Files
