@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { AttributeKind } from '@repoly/core';
+import { AttributeKind } from 'repoly';
 import type { EntityManager } from 'typeorm';
 import { In } from 'typeorm';
 import { assertAttributeCapacity } from '../capacity/module';

@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { AttributeKind, AttributeValue, AttributeValueType } from '@repoly/core';
+import type { AttributeKind, AttributeValue, AttributeValueType } from 'repoly';
 
 /**
  * An attribute row as a repository serves it: its value is decoded.

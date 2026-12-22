@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { AttributeKind, decodeAttributeValue } from '@repoly/core';
+import { AttributeKind, decodeAttributeValue } from 'repoly';
 import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';
 import type { AttributeStoreRow } from '../entity/types';

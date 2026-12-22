@@ -14,7 +14,7 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
-} from '@repoly/core';
+} from 'repoly';
 import type {
     EntityManager,
     FindOptionsWhere,

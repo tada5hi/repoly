@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="./assets/logo.svg" alt="@repoly/core logo: a blue chameleon" width="128" height="128" />
+<img src="./assets/logo.svg" alt="repoly logo: a blue chameleon" width="128" height="128" />
 
-<h1>@repoly/core</h1>
+<h1>repoly</h1>
 
-[![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core)
+[![npm version](https://img.shields.io/npm/v/repoly)](https://www.npmjs.com/package/repoly)
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 
 **The repository contract of repoly: the interface, its result types, errors and the attribute value codec.**
@@ -12,17 +12,17 @@
 Write services against `IEntityRepository` and choose the implementation outside of them:<br>
 on a database, in memory, or one of your own.
 
-[Why](#why-repolycore) · [Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Implementations](#implementations) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
+[Why](#why-repoly) · [Installation](#installation) · [Usage](#usage) · [Contract](#the-contract) · [Implementations](#implementations) · [Errors](#errors) · [Attribute codec](#attribute-value-codec) · [API](#api)
 
 </div>
 
 ---
 
-## Why @repoly/core?
+## Why repoly?
 
 A service that imports its ORM inherits what that ORM decides: what a missing row answers, what a duplicate looks like, which write overwrites. This package fixes those answers in one interface, and every implementation has to keep them.
 
-| Concern | An interface per service | @repoly/core |
+| Concern | An interface per service | repoly |
 |---|---|---|
 | **Missing row** | `null`, `undefined` or an error, per method | `null` or an empty list, a read never throws for it |
 | **Create versus update** | Decided by each implementation | `insert` never overwrites, `save` inserts or updates by primary key |
@@ -36,16 +36,18 @@ A service that imports its ORM inherits what that ORM decides: what a missing ro
 ## Installation
 
 ```bash
-npm install @repoly/core --save
+npm install repoly --save
 ```
+
+This is the contract alone, it stores nothing: add one of the [implementations](#implementations), or write your own.
 
 ESM only, Node.js 24 or later. The package has no database dependency.
 
 ## Usage
 
 ```typescript
-import type { IEntityRepository } from '@repoly/core';
-import { EntityNotFoundError } from '@repoly/core';
+import type { IEntityRepository } from 'repoly';
+import { EntityNotFoundError } from 'repoly';
 
 type Article = {
     id: string,
@@ -175,7 +177,7 @@ A joined callback shares the outer transaction: when it throws and the outer cal
 After a failed write the transaction may be unusable, also when the callback catches the error (it is on postgres). A failure you want to survive belongs in a nested transaction with `join: false`:
 
 ```typescript
-import { isEntityConflictError } from '@repoly/core';
+import { isEntityConflictError } from 'repoly';
 
 declare const article: Article;
 declare const draft: Article;
@@ -225,7 +227,7 @@ All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://gith
 Use the guards, not `instanceof`: they compare the code, so an error of a second copy of the package matches too. `isEntityError` matches every subclass of `EntityError`, your own included. That makes it the place to map repoly's errors to yours:
 
 ```typescript
-import { EntityErrorCode, isEntityError } from '@repoly/core';
+import { EntityErrorCode, isEntityError } from 'repoly';
 
 function toStatusCode(error: unknown): number {
     if (!isEntityError(error)) {
@@ -250,7 +252,7 @@ function toStatusCode(error: unknown): number {
 A key-value table holds values of any type in one text column. The codec turns a value into its canonical text and a type, and back. An implementation with an attribute store calls it for you; use it directly when you read or write such rows yourself.
 
 ```typescript
-import { decodeAttributeRow, decodeAttributeValue, encodeAttributeValue } from '@repoly/core';
+import { decodeAttributeRow, decodeAttributeValue, encodeAttributeValue } from 'repoly';
 
 encodeAttributeValue('007'); // { valueType: 'string', value: '007' }
 encodeAttributeValue(7); // { valueType: 'number', value: '7' }

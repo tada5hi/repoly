@@ -7,8 +7,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { Pagination, Query } from '@rapiq/core';
-import type { IEntityRepository } from '@repoly/core';
-import { EntityConflictError, isUUID } from '@repoly/core';
+import type { IEntityRepository } from 'repoly';
+import { EntityConflictError, isUUID } from 'repoly';
 import {
     afterEach,
     beforeEach,

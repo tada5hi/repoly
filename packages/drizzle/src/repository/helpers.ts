@@ -6,7 +6,7 @@
  */
 
 import type { Datamodel } from '@rapiq/adapter-drizzle';
-import type { ObjectLiteral } from '@repoly/core';
+import type { ObjectLiteral } from 'repoly';
 import type { AnyRelations } from 'drizzle-orm';
 import { getColumns, is } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';

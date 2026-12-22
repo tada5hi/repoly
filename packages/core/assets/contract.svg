@@ -28,7 +28,7 @@
     <path class="rail" d="M204 152 H262" marker-end="url(#cc-head)"/>
 
     <rect class="card con" x="266" y="24" width="420" height="256" rx="12"/>
-    <text class="tcon" x="286" y="52">@repoly/core</text>
+    <text class="tcon" x="286" y="52">repoly</text>
     <text class="title" x="286" y="78">IEntityRepository</text>
     <path class="con" d="M286 94 H666" stroke-opacity="0.4"/>
     <text class="code" x="286" y="124">findOneBy, findManyBy</text>

@@ -4,7 +4,7 @@
 
 <h1>repoly</h1>
 
-[![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core)
+[![npm version](https://img.shields.io/npm/v/repoly)](https://www.npmjs.com/package/repoly)
 [![CI](https://github.com/tada5hi/repoly/actions/workflows/main.yml/badge.svg)](https://github.com/tada5hi/repoly/actions/workflows/main.yml)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://conventionalcommits.org)
 
@@ -37,23 +37,23 @@ A service that talks to an ORM directly is hard to test and repeats the same dec
 | **Running without a database** | A second implementation written by hand | `MemoryEntityRepository`: the same methods, conflicts and rollback, rows kept in the process |
 | **Service tests** | Mocks per method, or a database per test run | `MemoryEntityRepository`, which passes the same contract suite |
 
-<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. DrizzleEntityRepository of @repoly/drizzle implements it on postgres. One contract suite runs against all three." width="100%" />
+<img src="./.github/assets/contract.svg" alt="A service depends on the interface IEntityRepository of repoly. TypeormEntityRepository of @repoly/typeorm implements it on postgres, mysql or better-sqlite3. MemoryEntityRepository of @repoly/memory implements it in the process, without a database. DrizzleEntityRepository of @repoly/drizzle implements it on postgres. One contract suite runs against all three." width="100%" />
 
 ## Packages
 
 | Package | Version | Description |
 |---|---|---|
-| [@repoly/core](./packages/core) | [![npm version](https://img.shields.io/npm/v/@repoly/core)](https://www.npmjs.com/package/@repoly/core) | The contract: the repository interface, errors and the attribute value codec. No database dependency. |
+| [repoly](./packages/core) | [![npm version](https://img.shields.io/npm/v/repoly)](https://www.npmjs.com/package/repoly) | The contract: the repository interface, errors and the attribute value codec. No database dependency. |
 | [@repoly/typeorm](./packages/typeorm) | [![npm version](https://img.shields.io/npm/v/@repoly/typeorm)](https://www.npmjs.com/package/@repoly/typeorm) | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
 | [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation: rows kept in the process, for tests, prototypes and data that need not be stored. |
 | [@repoly/drizzle](./packages/drizzle) | [![npm version](https://img.shields.io/npm/v/@repoly/drizzle)](https://www.npmjs.com/package/@repoly/drizzle) | The Drizzle implementation, on postgres: transactions with row locks, no attribute store. Needs Drizzle v1, a release candidate so far. |
 
-Every implementation depends on `@repoly/core` and on no other one:
+Every implementation depends on `repoly` and on no other one:
 
 ```
-@repoly/typeorm ──▶ @repoly/core ◀── @repoly/memory
-                          ▲
-                          └───────── @repoly/drizzle
+@repoly/typeorm ──▶ repoly ◀── @repoly/memory
+                       ▲
+                       └────── @repoly/drizzle
 ```
 
 One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions). It runs against the in-memory repository, against TypeORM on better-sqlite3, postgres and mysql, and against Drizzle on postgres. This keeps the implementations from drifting apart, and the contract free of assumptions of TypeORM.
@@ -64,13 +64,13 @@ The in-memory repository persists nothing, scans its rows on every read, and doe
 
 ```bash
 # on a database
-npm install @repoly/core @repoly/typeorm typeorm --save
+npm install repoly @repoly/typeorm typeorm --save
 
 # on postgres with Drizzle v1
-npm install @repoly/core @repoly/drizzle drizzle-orm@rc --save
+npm install repoly @repoly/drizzle drizzle-orm@rc --save
 
 # in memory (--save-dev when only your tests use it)
-npm install @repoly/core @repoly/memory --save
+npm install repoly @repoly/memory --save
 ```
 
 The packages are ESM only and need Node.js 24 or later. `typeorm` (`^1.1.4`) is a peer dependency of `@repoly/typeorm`, `drizzle-orm` (`^1.0.0-rc.5`) of `@repoly/drizzle`; add the driver of your database.
@@ -80,7 +80,7 @@ The packages are ESM only and need Node.js 24 or later. `typeorm` (`^1.1.4`) is 
 Write the service against the contract:
 
 ```typescript
-import type { IEntityRepository } from '@repoly/core';
+import type { IEntityRepository } from 'repoly';
 
 type User = { id: string, name: string };
 
@@ -138,7 +138,7 @@ const service = new UserService(new UserRepository(dataSource.getRepository(User
 Or keep the rows in memory, here in a test of the service:
 
 ```typescript
-import { isEntityConflictError } from '@repoly/core';
+import { isEntityConflictError } from 'repoly';
 import { MemoryEntityRepository } from '@repoly/memory';
 import { expect, it } from 'vitest';
 

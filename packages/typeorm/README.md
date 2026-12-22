@@ -59,7 +59,7 @@ On better-sqlite3 there are no transactions and no row locks, see [Databases](#d
 ## Installation
 
 ```bash
-npm install @repoly/typeorm @repoly/core typeorm --save
+npm install @repoly/typeorm repoly typeorm --save
 ```
 
 ESM only, Node.js 24 or later. `typeorm` (`^1.1.4`) is a peer dependency: repoly has to see the `DataSource` and the entity metadata of your application. Add the driver of your database, and `@rapiq/core` when you define query schemas.
@@ -117,13 +117,13 @@ const { data, meta } = await articles.findMany(defineQuery<Article>({
 }));
 ```
 
-The methods and their semantics (`save` versus `insert`, `null` for a missing row, conflicts) are those of the [contract in @repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core#the-contract).
+The methods and their semantics (`save` versus `insert`, `null` for a missing row, conflicts) are those of the [contract in repoly](https://github.com/tada5hi/repoly/tree/master/packages/core#the-contract).
 
 The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary property and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
 
 `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
 
-`findOneBy` and `findManyBy` take a record or a built condition, see [conditions in @repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core#conditions):
+`findOneBy` and `findManyBy` take a record or a built condition, see [conditions in repoly](https://github.com/tada5hi/repoly/tree/master/packages/core#conditions):
 
 ```typescript
 import { and, eq, gt, or } from '@rapiq/core';
@@ -238,7 +238,7 @@ Inside a transaction both read on its connection, so they see what it has writte
 ## Transactions
 
 ```typescript
-import { EntityNotFoundError } from '@repoly/core';
+import { EntityNotFoundError } from 'repoly';
 
 const { id } = article;
 
@@ -287,7 +287,7 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 - **A failure you want to survive belongs in a nested transaction** with `join: false`, which runs as a savepoint:
 
 ```typescript
-import { isEntityConflictError } from '@repoly/core';
+import { isEntityConflictError } from 'repoly';
 
 await articles.transaction(async (outer) => {
     await outer.insert(outer.create({ name: 'summary', tenantId: 'a' }));
@@ -313,7 +313,7 @@ await articles.transaction(async (outer) => {
 By default `transaction` calls the constructor of your class with the TypeORM repository alone. Override `withManager` when it takes anything else, and build every repository it depends on from `manager` as well: one left on the old manager works outside of the transaction. Pass `lock` on through the options.
 
 ```typescript
-import type { EntityRepositoryLockMode } from '@repoly/core';
+import type { EntityRepositoryLockMode } from 'repoly';
 import type { EntityManager } from 'typeorm';
 
 class ArchiveRepository extends TypeormEntityRepository<Article> {
@@ -359,7 +359,7 @@ Values keep their type (string, number, boolean, JSON). The entity and its attri
 Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary property, of any name: with another key, a query, a write, and a read by name that finds a row throw a `TypeError`.
 
 ```typescript
-import type { AttributeValue } from '@repoly/core';
+import type { AttributeValue } from 'repoly';
 import type { AttributeStore } from '@repoly/typeorm';
 import { AttributeEntity, defineAttributeKeyResolvers, saveWithAttributeStore } from '@repoly/typeorm';
 import { JoinColumn, ManyToOne, UpdateDateColumn } from 'typeorm';
@@ -584,7 +584,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
-| `applyFilters`, `ApplyFiltersOptions` | function, type | Apply the filters of `findOneBy` and `findManyBy` to a query builder of your own. Check a `where` with `defineEntityFilters` of `@repoly/core` first. `singleTable` refuses a condition on a relation. |
+| `applyFilters`, `ApplyFiltersOptions` | function, type | Apply the filters of `findOneBy` and `findManyBy` to a query builder of your own. Check a `where` with `defineEntityFilters` of `repoly` first. `singleTable` refuses a condition on a relation. |
 | `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |
 | `insertEntity`, `saveEntity` | functions | The writes behind `insert` and `save`, for a write of your own: `Repository.insert` that sets null for a missing nullable column, and `Repository.save` that does not. Call them through `persist`. |
 | `runInTransaction` | function | Run several statements in a transaction, see [Transactions](#transactions). |

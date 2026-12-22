@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { ObjectLiteral } from '@repoly/core';
+import type { ObjectLiteral } from 'repoly';
 
 export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLiteral> = {
     /**
@@ -30,7 +30,7 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
     /**
      * Whether a value can be one of the single primary property. A read by any
      * other string finds nothing, and a removal does nothing. A composite key
-     * is not checked. default: `isUUID` of `@repoly/core`
+     * is not checked. default: `isUUID` of `repoly`
      */
     isId?: (value: string) => boolean,
     /** The word for the entity in the message of a conflict. default: 'entity' */

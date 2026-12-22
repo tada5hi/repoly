@@ -38,19 +38,19 @@ Rows live in the process: they are gone when it ends, and other processes do not
 ## Installation
 
 ```bash
-npm install @repoly/core @repoly/memory --save
+npm install repoly @repoly/memory --save
 ```
 
 Use `--save-dev` when only your tests need it.
 
-ESM only, Node.js 24 or later. The contract itself is documented in [@repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core).
+ESM only, Node.js 24 or later. The contract itself is documented in [repoly](https://github.com/tada5hi/repoly/tree/master/packages/core).
 
 ## Usage
 
 In an application, hand it to the service in place of the database repository:
 
 ```typescript
-import type { IEntityRepository } from '@repoly/core';
+import type { IEntityRepository } from 'repoly';
 import { MemoryEntityRepository } from '@repoly/memory';
 
 type Note = {
@@ -73,8 +73,8 @@ await notes.save(notes.merge(note, { text: 'write a readme' }));
 In a test, seed the rows and assert what is stored afterwards:
 
 ```typescript
-import type { IEntityRepository } from '@repoly/core';
-import { isEntityConflictError } from '@repoly/core';
+import type { IEntityRepository } from 'repoly';
+import { isEntityConflictError } from 'repoly';
 import { MemoryEntityRepository } from '@repoly/memory';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -138,7 +138,7 @@ These methods are its own, `@repoly/typeorm` does not have them:
 `validateRelations` can not know your other entities, so tell it what to refuse. It attaches nothing by itself and throws what your handler throws: to mirror `@repoly/typeorm`, throw `EntityValidationError`:
 
 ```typescript
-import { EntityValidationError } from '@repoly/core';
+import { EntityValidationError } from 'repoly';
 import { MemoryEntityRepository } from '@repoly/memory';
 
 const members = new MemoryEntityRepository<{ id: string, userId: string }>();

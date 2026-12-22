@@ -2,7 +2,7 @@
     "extends": "./tsconfig.build.json",
     "compilerOptions": {
         "paths": {
-            "@repoly/core": [
+            "repoly": [
                 "./packages/core/src/index.ts"
             ],
             "@repoly/typeorm": [

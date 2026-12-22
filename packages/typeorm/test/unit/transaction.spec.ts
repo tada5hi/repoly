@@ -6,8 +6,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { EntityRepositoryLockMode } from '@repoly/core';
-import { EntityConflictError, EntityValidationError } from '@repoly/core';
+import type { EntityRepositoryLockMode } from 'repoly';
+import { EntityConflictError, EntityValidationError } from 'repoly';
 import type { DataSource } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import {

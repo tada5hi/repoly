@@ -52,7 +52,7 @@ export type AttributeStore = {
     scopeProperties?: readonly string[] | Readonly<Record<string, string>>,
     /**
      * A parent holds at most this many custom rows.
-     * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `@repoly/core`
+     * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `repoly`
      */
     customKeysMax?: number,
 };

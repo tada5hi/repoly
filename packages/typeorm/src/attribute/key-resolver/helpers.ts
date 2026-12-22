@@ -7,7 +7,7 @@
 
 import type { KeyValueOperand } from '@rapiq/adapter-kit';
 import { eq, inArray } from '@rapiq/core';
-import { AttributeValueType } from '@repoly/core';
+import { AttributeValueType } from 'repoly';
 import { hashAttributeValue } from '../columns/helpers';
 
 /**

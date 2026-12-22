@@ -13,8 +13,8 @@ import {
     not,
     or,
 } from '@rapiq/core';
-import type { AttributeValue } from '@repoly/core';
-import { isEntityConflictError, isEntityNotFoundError, isEntityValidationError } from '@repoly/core';
+import type { AttributeValue } from 'repoly';
+import { isEntityConflictError, isEntityNotFoundError, isEntityValidationError } from 'repoly';
 import type { DataSource } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import {

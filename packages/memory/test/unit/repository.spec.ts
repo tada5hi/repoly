@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { EntityConflictError, isUUID } from '@repoly/core';
+import { EntityConflictError, isUUID } from 'repoly';
 import {
     defineQuery,
     eq,

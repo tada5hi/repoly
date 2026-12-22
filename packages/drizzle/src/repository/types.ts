@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { EntityRepositoryLockMode } from '@repoly/core';
+import type { EntityRepositoryLockMode } from 'repoly';
 import type { AnyRelations } from 'drizzle-orm';
 import type { PgAsyncDatabase } from 'drizzle-orm/pg-core';
 
@@ -27,7 +27,7 @@ export type DrizzleEntityRepositoryOptions = {
     /**
      * Whether a value can be one of the single primary property. A lookup by any
      * other one answers null before the query.
-     * default: `isUUID` of `@repoly/core`
+     * default: `isUUID` of `repoly`
      */
     isId?: (value: string) => boolean,
     /** Lock taken by single-row reads. Set by `transaction`, do not pass it yourself. default: 'none' */

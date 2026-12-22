@@ -8,7 +8,7 @@
 /* eslint-disable max-classes-per-file */
 
 import { randomUUID } from 'node:crypto';
-import type { EntityRepositoryLockMode } from '@repoly/core';
+import type { EntityRepositoryLockMode } from 'repoly';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
 import {
     afterEach,

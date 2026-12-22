@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { AttributeValue } from '@repoly/core';
+import type { AttributeValue } from 'repoly';
 import {
     Column,
     Entity,

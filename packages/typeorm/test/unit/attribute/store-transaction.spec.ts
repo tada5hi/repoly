@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { isEntityConflictError, isEntityValidationError } from '@repoly/core';
+import { isEntityConflictError, isEntityValidationError } from 'repoly';
 import type { DataSource, EntitySubscriberInterface, InsertEvent } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import {

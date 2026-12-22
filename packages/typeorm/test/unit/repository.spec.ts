@@ -20,8 +20,8 @@ import {
     Schema,
     eq,
 } from '@rapiq/core';
-import type { EntityRepositoryLookupOptions } from '@repoly/core';
-import { EntityConflictError, EntityValidationError } from '@repoly/core';
+import type { EntityRepositoryLookupOptions } from 'repoly';
+import { EntityConflictError, EntityValidationError } from 'repoly';
 import type { DataSource, SelectQueryBuilder } from 'typeorm';
 import { EntityPropertyNotFoundError } from 'typeorm';
 import { EntityRelationLookupError, isDatabaseUniqueViolationError } from 'typeorm-extension';

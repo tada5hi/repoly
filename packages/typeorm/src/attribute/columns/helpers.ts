@@ -6,7 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { encodeAttributeValue } from '@repoly/core';
+import { encodeAttributeValue } from 'repoly';
 import type { AttributeColumns } from './types';
 
 /**

@@ -6,7 +6,7 @@
  */
 
 import { defineQuery } from '@rapiq/core';
-import { EntityValidationError } from '@repoly/core';
+import { EntityValidationError } from 'repoly';
 import type { DataSource } from 'typeorm';
 import {
     afterEach,

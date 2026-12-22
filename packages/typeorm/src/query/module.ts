@@ -13,7 +13,7 @@ import {
     Fields,
     Query,
 } from '@rapiq/core';
-import type { ObjectLiteral } from '@repoly/core';
+import type { ObjectLiteral } from 'repoly';
 import type { SelectQueryBuilder } from 'typeorm';
 import type { ApplyQueryOptions, ApplyQueryOutput, FetchManyOutput } from './types';
 

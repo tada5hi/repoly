@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from '@repoly/core';
+import { ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT, EntityValidationError } from 'repoly';
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
 import { ATTRIBUTES_PROPERTY, ATTRIBUTE_NAMES_RESERVED, ATTRIBUTE_NAME_LENGTH_MAX } from '../constants';

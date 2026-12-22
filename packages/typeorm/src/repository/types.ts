@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { EntityRepositoryLockMode, ObjectLiteral } from '@repoly/core';
+import type { EntityRepositoryLockMode, ObjectLiteral } from 'repoly';
 import type { EntityTarget } from 'typeorm';
 import type { AttributeStore } from '../attribute/store/types';
 import type { TypeormQueryOptions } from '../query';
@@ -52,7 +52,7 @@ export type TypeormEntityRepositoryOptions = {
      * Whether a value can be one of the single primary property. A lookup by any
      * other one answers null before the query, which a database may refuse to
      * run (postgres with a malformed uuid). A composite key is not checked.
-     * default: `isUUID` of `@repoly/core`
+     * default: `isUUID` of `repoly`
      */
     isId?: (value: string) => boolean,
     /**

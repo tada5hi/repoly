@@ -6,7 +6,7 @@
  */
 
 import type { IQuery } from '@rapiq/core';
-import type { EntityRepositoryLookupOptions } from '@repoly/core';
+import type { EntityRepositoryLookupOptions } from 'repoly';
 import type { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 import type { TypeormEntityRepositoryOptions } from '../../src';
 import { TypeormEntityRepository } from '../../src';

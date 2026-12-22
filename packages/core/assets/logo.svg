@@ -1,5 +1,5 @@
 <svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rjc-title">
-    <title id="rjc-title">@repoly/core logo: a blue chameleon on a branch</title>
+    <title id="rjc-title">repoly logo: a blue chameleon on a branch</title>
     <defs>
         <linearGradient id="rjc-skin" x1="40" y1="0" x2="220" y2="0" gradientUnits="userSpaceOnUse">
             <stop stop-color="#5BA5DF"/>

@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { AttributeKind, EntityValidationError } from '@repoly/core';
+import { AttributeKind, EntityValidationError } from 'repoly';
 import { isObject } from 'smob';
 import type { EntityManager, ObjectLiteral } from 'typeorm';
 import { In } from 'typeorm';

@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { defineQuery } from '@rapiq/core';
-import { isEntityConflictError, isEntityValidationError } from '@repoly/core';
+import { isEntityConflictError, isEntityValidationError } from 'repoly';
 import type { DataSource } from 'typeorm';
 import {
     afterEach,

@@ -36,7 +36,7 @@ Change the shared `@tada5hi/*` config rather than adding a local override, unles
 ## Dependency Classification
 
 - **`peerDependencies`**: what the consumer owns and configures, where a second copy is a bug: `typeorm` in `@repoly/typeorm` (the consumer's `DataSource` and entity metadata must be the one repoly sees), `drizzle-orm` in `@repoly/drizzle`.
-- **`dependencies`**: stateless leaves the package uses itself, and internal `@repoly/*` packages (never peers).
+- **`dependencies`**: stateless leaves the package uses itself, and internal packages (`repoly`, `@repoly/*`) (never peers).
 - **`import type` is not automatically a devDependency**: a type re-exposed in a public `.d.ts` must resolve for consumers.
 
 ## Commit Convention

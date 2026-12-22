@@ -6,12 +6,14 @@ npm workspace, one published package per folder under `packages/`. The private r
 
 | Package | Folder | Responsibility |
 |---|---|---|
-| `@repoly/core` | `packages/core` | The contract: the repository interface, result types, errors and the attribute value codec. No database dependency. |
+| `repoly` | `packages/core` | The contract: the repository interface, result types, errors and the attribute value codec. No database dependency. |
 | `@repoly/typeorm` | `packages/typeorm` | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
 | `@repoly/memory` | `packages/memory` | An in-memory implementation of the contract, for running without a database: in tests (as the fake), a prototype, or data that may end with the process. |
 | `@repoly/drizzle` | `packages/drizzle` | The Drizzle implementation, on postgres only and without an attribute store. Its peer range starts at a release candidate of Drizzle v1. |
 
-A `@repoly/provisioning` package (declarative seeding over the contract) may follow once its generic part is clear; it would depend on `@repoly/core` only.
+A `@repoly/provisioning` package (declarative seeding over the contract) may follow once its generic part is clear; it would depend on `repoly` only.
+
+The contract is published as plain `repoly`, its folder and release component stay `core`: the tags and the relative imports of the contract suite depend on them.
 
 ## Dependency Layers
 
@@ -24,7 +26,7 @@ Layer 1:  typeorm → core
 
 - **`core` imports no database library and no driver.** Anything that needs TypeORM belongs in `typeorm`; `memory` and future implementations must build on `core` alone.
 - **No package imports from `@authup/*` or another consumer.** A consumer-specific concept enters as an option or a subclass hook.
-- Internal dependencies are declared in each package's `package.json`; nx orders builds from those declarations, so an undeclared `@repoly/*` import builds in the wrong order.
+- Internal dependencies are declared in each package's `package.json`; nx orders builds from those declarations, so an undeclared `repoly` or `@repoly/*` import builds in the wrong order.
 
 ## Package Layout
 
@@ -35,7 +37,7 @@ packages/<name>/
 ├── src/index.ts           # the package entry; everything public is re-exported here
 ├── test/unit/             # specs (*.spec.ts)
 ├── test/vitest.config.ts  # passed with --config by the npm scripts
-├── tsconfig.json          # editor, lint and build:types with test/ (extends the root, which maps @repoly/* to source)
+├── tsconfig.json          # editor, lint and build:types with test/ (extends the root, which maps the package names to source)
 ├── tsconfig.build.json    # build:types, src only
 ├── tsdown.config.ts       # build:js: ESM + .d.mts + sourcemaps into dist/
 ├── assets/logo.svg        # copy of .github/assets/logo-<name>.svg, change both
@@ -45,7 +47,7 @@ packages/<name>/
 
 - **ESM only.** `exports` has `types` and `import` conditions for `.`, and `./package.json`; only `dist/` and `assets/` are published. The README loads its logo by relative path, which npm resolves through `repository.directory`.
 - `build` is `build:types` (type check of `src/` against the built packages, then of `src/` and `test/` through the path mapping) followed by `build:js` (tsdown, which emits the declarations).
-- The root `tsconfig.json` maps every `@repoly/*` name to its `src/index.ts`, so the editor and type check see source; a new package needs its entry there.
+- The root `tsconfig.json` maps `repoly` and every `@repoly/*` name to its `src/index.ts`, so the editor and type check see source; a new package needs its entry there.
 
 ## Root Files
 

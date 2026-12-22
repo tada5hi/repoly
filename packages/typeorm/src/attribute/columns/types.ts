@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { AttributeStoredValue } from '@repoly/core';
+import type { AttributeStoredValue } from 'repoly';
 
 /** The value columns of an attribute row. */
 export type AttributeColumns = AttributeStoredValue & {

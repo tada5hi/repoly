@@ -6,7 +6,7 @@
  */
 
 import type { TypeormAdapterOptions } from '@rapiq/adapter-typeorm';
-import type { EntityRepositoryPaginationMeta, ObjectLiteral } from '@repoly/core';
+import type { EntityRepositoryPaginationMeta, ObjectLiteral } from 'repoly';
 
 /** What rapiq knows of the entity a query runs on. Without a schema it runs schema-less. */
 export type TypeormQueryOptions = Pick<TypeormAdapterOptions, 'schema' | 'registry' | 'keyResolvers'>;

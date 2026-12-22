@@ -23,7 +23,7 @@ contract suite as [@repoly/typeorm](https://github.com/tada5hi/repoly/tree/maste
 
 ## Why @repoly/drizzle?
 
-A service written against the contract of [@repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core) does not know which ORM stores its rows. This package runs it on Drizzle, and adds what each service would write itself:
+A service written against the contract of [repoly](https://github.com/tada5hi/repoly/tree/master/packages/core) does not know which ORM stores its rows. This package runs it on Drizzle, and adds what each service would write itself:
 
 | Concern | Drizzle in each service | @repoly/drizzle |
 |---|---|---|
@@ -36,7 +36,7 @@ A service written against the contract of [@repoly/core](https://github.com/tada
 ## Installation
 
 ```bash
-npm install @repoly/drizzle @repoly/core drizzle-orm@rc --save
+npm install @repoly/drizzle repoly drizzle-orm@rc --save
 ```
 
 ESM only, Node.js 24 or later. `drizzle-orm` (`^1.0.0-rc.5`) is a peer dependency: the package needs the relations of Drizzle v1, and the tag `latest` is still a version before it. The specs run on `1.0.0-rc.6`. Add the driver of your database, e.g. `pg`.
@@ -79,7 +79,7 @@ const { data, meta } = await repository.findMany({
 });
 ```
 
-The methods and their semantics are those of the [contract in @repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core#the-contract).
+The methods and their semantics are those of the [contract in repoly](https://github.com/tada5hi/repoly/tree/master/packages/core#the-contract).
 
 What TypeORM keeps in its entity metadata is read from the table definition and the relations:
 

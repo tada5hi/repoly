@@ -31,14 +31,14 @@ import type {
     EntityRepositoryTransactionOptions,
     IEntityRepository,
     ObjectLiteral,
-} from '@repoly/core';
+} from 'repoly';
 import {
     EntityConflictError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
-} from '@repoly/core';
+} from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 

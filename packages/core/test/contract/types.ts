@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { IEntityRepository } from '@repoly/core';
+import type { IEntityRepository } from 'repoly';
 
 /**
  * The entity the suite runs on: `id` is the primary key, `name` the name

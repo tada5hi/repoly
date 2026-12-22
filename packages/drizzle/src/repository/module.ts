@@ -28,7 +28,7 @@ import type {
     EntityRepositoryTransactionOptions,
     IEntityRepository,
     ObjectLiteral,
-} from '@repoly/core';
+} from 'repoly';
 import {
     EntityConflictError,
     EntityValidationError,
@@ -36,7 +36,7 @@ import {
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
-} from '@repoly/core';
+} from 'repoly';
 import type { SQL } from 'drizzle-orm';
 import {
     and as andSQL,

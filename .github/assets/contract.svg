@@ -1,6 +1,6 @@
 <svg width="960" height="520" viewBox="0 0 960 520" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rd-title rd-desc">
     <title id="rd-title">One contract, three implementations</title>
-    <desc id="rd-desc">UserService depends on the interface IEntityRepository of @repoly/core. TypeormEntityRepository implements it on a database, MemoryEntityRepository in memory. DrizzleEntityRepository implements it on postgres. One contract suite runs against all three.</desc>
+    <desc id="rd-desc">UserService depends on the interface IEntityRepository of repoly. TypeormEntityRepository implements it on a database, MemoryEntityRepository in memory. DrizzleEntityRepository implements it on postgres. One contract suite runs against all three.</desc>
     <style>
         :root { --fg: #1B2A24; --muted: #566A61; --panel: #F4F8F6; --edge: #CFDDD6; --card: #FFFFFF; --rail: #84968D; --db: #15855D; --mem: #B85F0C; --con: #2A6FAB; --dz: #7447C4; }
         @media (prefers-color-scheme: dark) {
@@ -29,7 +29,7 @@
     <path class="rail" d="M248 216 H330" marker-end="url(#rd-head)"/>
 
     <rect class="card con" x="334" y="92" width="250" height="248" rx="12"/>
-    <text class="tcon" x="354" y="120">@repoly/core</text>
+    <text class="tcon" x="354" y="120">repoly</text>
     <text class="title" x="354" y="146">IEntityRepository</text>
     <path class="con" d="M354 162 H564" stroke-opacity="0.4"/>
     <text class="code" x="354" y="188">findOneBy, findManyBy</text>

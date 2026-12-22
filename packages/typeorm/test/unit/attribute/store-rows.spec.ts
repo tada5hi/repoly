@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { isEntityValidationError } from '@repoly/core';
+import { isEntityValidationError } from 'repoly';
 import type { DataSource, Repository } from 'typeorm';
 import {
     afterEach,

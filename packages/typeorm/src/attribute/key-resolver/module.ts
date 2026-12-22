@@ -10,7 +10,7 @@ import type { TypeormKeyResolver } from '@rapiq/adapter-typeorm';
 import { TypeormKeyTableResolver } from '@rapiq/adapter-typeorm';
 import type { KeyResolverMap } from '@rapiq/core';
 import { defineKeyResolvers, eq } from '@rapiq/core';
-import { AttributeKind, decodeAttributeValue } from '@repoly/core';
+import { AttributeKind, decodeAttributeValue } from 'repoly';
 import type { AttributeStoreRow } from '../entity/types';
 import { getAttributesProperty } from '../store/helpers';
 import type { AttributeStore } from '../store/types';
