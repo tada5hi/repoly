@@ -538,6 +538,53 @@ describe('repository/module', () => {
         });
     });
 
+    describe('merge of a reference value', () => {
+        const storeGroup = (name: string) => dataSource.getRepository(GroupEntity).save({ name });
+
+        const createWithGroup = async (group: GroupEntity) => {
+            const data: Partial<UserEntity> = { name: 'foo', groupId: group.id };
+
+            await users.validateRelations(data);
+
+            return users.create(data);
+        };
+
+        it('should win over the entity attached before', async () => {
+            const a = await storeGroup('a');
+            const b = await storeGroup('b');
+            const entity = users.merge(await createWithGroup(a), { groupId: b.id });
+
+            expect(entity).not.toHaveProperty('group');
+
+            const { id } = await users.save(entity);
+
+            expect((await users.findOneBy({ id }))?.groupId).toBe(b.id);
+
+            const validated: Partial<UserEntity> = { groupId: a.id };
+
+            await users.validateRelations(validated);
+            await users.save(users.merge(users.merge(entity, validated), { groupId: null }));
+
+            expect((await users.findOneBy({ id }))?.groupId).toBeNull();
+        });
+
+        it('should keep the attached entity when it does not change or is not named', async () => {
+            const group = await storeGroup('a');
+            const entity = await createWithGroup(group);
+
+            expect(users.merge(entity, { groupId: group.id }).group).toMatchObject({ id: group.id });
+            expect(users.merge(entity, { name: 'bar', groupId: undefined }).group).toMatchObject({ id: group.id });
+        });
+
+        it('should leave a relation object of the data alone', async () => {
+            const a = await storeGroup('a');
+            const b = await storeGroup('b');
+            const { id } = await users.save(users.merge(await createWithGroup(a), { groupId: b.id, group: b }));
+
+            expect((await users.findOneBy({ id }))?.groupId).toBe(b.id);
+        });
+    });
+
     describe('validateRelations', () => {
         it('should attach the entity a reference names', async () => {
             const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });

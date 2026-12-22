@@ -53,6 +53,7 @@ import { runInTransaction } from '../transaction';
 import {
     bindDataSource,
     countConstructorParameters,
+    dropOutdatedRelations,
     hasPrimaryKey,
     insertEntity,
     rememberPrimaryKey,
@@ -162,7 +163,11 @@ export abstract class TypeormEntityRepository<
     }
 
     merge(entity: T, data: Partial<T>): T {
-        return this.carryKeys(this.repository.merge(entity, data as DeepPartial<T>), data);
+        const output = this.repository.merge(entity, data as DeepPartial<T>);
+
+        dropOutdatedRelations(this.repository.metadata, output, data);
+
+        return this.carryKeys(output, data);
     }
 
     async save(entity: T): Promise<T> {

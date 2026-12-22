@@ -49,6 +49,39 @@ export function bindDataSource(manager: EntityManager): DataSource {
     return Object.create(manager.dataSource, { getRepository: { value: getRepository } });
 }
 
+/**
+ * Drop the object of a relation from the entity when the data merged into it
+ * changes the reference value and names no object itself: typeorm stores the
+ * reference of the object, not the value.
+ */
+export function dropOutdatedRelations(metadata: EntityMetadata, entity: ObjectLiteral, data: ObjectLiteral): void {
+    for (const {
+        joinColumns, 
+        propertyPath, 
+        propertyName, 
+    } of metadata.relations) {
+        const parents = propertyPath.split('.').slice(0, -1);
+        const read = (input: ObjectLiteral) => parents.reduce((value, name) => value?.[name], input);
+        const target = read(entity);
+        const source = read(data);
+        const related = target?.[propertyName];
+
+        if (!source || !related || typeof source[propertyName] !== 'undefined') {
+            continue;
+        }
+
+        const isOutdated = joinColumns.some((column) => {
+            const value = source[column.propertyName];
+
+            return typeof value !== 'undefined' && value !== column.referencedColumn?.getEntityValue(related);
+        });
+
+        if (isOutdated) {
+            delete target[propertyName];
+        }
+    }
+}
+
 /** Whether every primary column of the entity is set. Without one of them it is a new row. */
 export function hasPrimaryKey(metadata: EntityMetadata, entity: ObjectLiteral): boolean {
     return metadata.primaryColumns.length > 0 && metadata.primaryColumns.every((column) => {

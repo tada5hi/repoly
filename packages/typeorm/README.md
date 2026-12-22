@@ -226,6 +226,8 @@ class PublicArticleRepository extends ArticleRepository {
 
 `checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityValidationError` when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension).
 
+To change a reference after `validateRelations` attached its entity, use `merge(entity, { groupId })`, which drops the outdated object. With `entity.groupId = id` typeorm stores the reference of the attached object.
+
 Inside a transaction both read on its connection, so they see what it has written and removed. Two things to know there:
 
 - On postgres a malformed reference id (no uuid for a uuid column) fails the statement of `validateRelations` and aborts the transaction. Validate the shape of an id before.

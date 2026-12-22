@@ -148,9 +148,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      *
      * A relation is written by its reference value (e.g. `accountId`). Do not
      * pass the object of a relation instead: an implementation may ignore it.
-     * One that reads it may prefer it to the reference value, so after
-     * `validateRelations` attached an entity, call it again when the reference
-     * value changes.
+     * To change the reference of an entity that holds the object, `merge` the
+     * new reference value: it wins over the object.
      *
      * Answers the entity as passed plus what the store generated (e.g. an
      * update date). A nullable property it did not carry stays absent, so that
