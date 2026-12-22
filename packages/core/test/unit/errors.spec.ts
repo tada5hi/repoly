@@ -55,6 +55,23 @@ describe('src/errors', () => {
     });
 
     it.each([
+        ['EntityError', EntityError],
+        ['EntityConflictError', EntityConflictError],
+        ['EntityNotFoundError', EntityNotFoundError],
+        ['EntityValidationError', EntityValidationError],
+    ])('should keep the cause of %s out of what is serialised', (_name, ErrorClass) => {
+        const cause = new Error('Duplicate entry \'bob@example.com\' for key \'IDX_1\'');
+        const error = new ErrorClass({ message: 'foo', cause });
+
+        expect(error.toJSON()).not.toHaveProperty('cause');
+        expect(error.toJSON()).toMatchObject({ message: 'foo', code: error.code });
+        expect(JSON.stringify(error)).not.toContain('Duplicate entry');
+        expect(JSON.stringify(new BaseError({ message: 'bar', cause: error }))).not.toContain('Duplicate entry');
+        expect(Object.keys(error)).not.toContain('cause');
+        expect(error.cause).toBe(cause);
+    });
+
+    it.each([
         ['EntityConflictError', new EntityConflictError()],
         ['EntityNotFoundError', new EntityNotFoundError()],
         ['EntityValidationError', new EntityValidationError()],
