@@ -57,7 +57,7 @@ class ArticleService {
             if (article) {
                 await articles.save(articles.merge(article, { views: article.views + 1 }));
             }
-        }, { lock: 'update' });
+        }, { lock: 'write' });
     }
 }
 ```
@@ -67,11 +67,11 @@ class ArticleService {
 | Method | Behaviour |
 |---|---|
 | `findMany(query?)` | The page a [rapiq](https://github.com/tada5hi/rapiq) query asks for: `{ data, meta: { total, limit?, offset? } }`. `total` ignores the pagination. Takes a decoded query (`IQuery` of `@rapiq/core`) or the input `defineQuery` builds one from. |
-| `findOneById(id)` | The entity of that primary key, or `null`. Throws a `TypeError` for an entity without a single primary column. |
+| `findOneById(id)` | The entity of that primary key, or `null`. Throws a `TypeError` for an entity without a single primary property. |
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
-| `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary column by name only. `scope` narrows the lookup by name only. |
-| `findOneBy(where)`, `findManyBy(where)` | By a record of column values or a built condition, see [Conditions](#conditions). |
-| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a column that is `undefined` in `data`. |
+| `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary property by name only. `scope` narrows the lookup by name only. |
+| `findOneBy(where)`, `findManyBy(where)` | By a record of property values or a built condition, see [Conditions](#conditions). |
+| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. |
 | `remove(entity)` | Delete the row. |
@@ -81,13 +81,13 @@ class ArticleService {
 
 ### Primary key
 
-The primary key is the one of the entity: a column of any name, or several (a junction of `accountId` and `roleId`). An entity that misses a column of it is a new row for `save`, and nothing to do for `remove`. Read a row with a composite key by its columns: `findOneBy({ accountId, roleId })`.
+The primary key is the one of the entity: a property of any name, or several (a junction of `accountId` and `roleId`). An entity that misses a property of it is a new row for `save`, and nothing to do for `remove`. Read a row with a composite key by its properties: `findOneBy({ accountId, roleId })`.
 
 ### Reads
 
 A read that finds nothing answers `null` (or an empty list), it never throws. Decide in the service whether a missing row is an error, and throw `EntityNotFoundError` there.
 
-`scope` maps column names to values the entity has to match besides its name, for names that are unique per tenant, project or similar. Without it the lookup is open:
+`scope` maps property names to values the entity has to match besides its name, for names that are unique per tenant, project or similar. Without it the lookup is open:
 
 ```typescript
 declare const articles: IEntityRepository<Article>;
@@ -98,7 +98,7 @@ await articles.findOneByName('intro', { scope: { tenantId: 'a' } });
 await articles.findOneByName('intro', { scope: { tenantId: null } });
 ```
 
-A scope value of `undefined` (an owner that could not be resolved) matches nothing. A column the repository is not configured to scope by throws a `TypeError`.
+A scope value of `undefined` (an owner that could not be resolved) matches nothing. A property the repository is not configured to scope by throws a `TypeError`.
 
 ### Conditions
 
@@ -120,9 +120,9 @@ eq<Article>('tenantId', 'a');
 
 - **Never put an unchecked value from outside into a record.** An object is read as operators: `findOneBy({ name: body.name, secret: body.secret })` with the body `{"name":"peter","secret":{"$ne":"x"}}` finds the row of someone who does not know the secret. Validate the value as a scalar, or pass it through `eq('secret', body.secret)`, which never reads an object as operators and throws a `TypeError` for one that looks like them.
 - **Every condition is applied or refused, none is dropped.** An `undefined` value, an empty object (`{ name: {} }`), an empty group (`or()`), and a `where` that is neither a plain object nor a built condition (a `Map`, a promise nobody awaited) throw a `TypeError` before anything is read. `{}` matches every row.
-- A negated condition (`ne`, `not`) matches an unset column too.
+- A negated condition (`ne`, `not`) matches an unset property too.
 - A condition that requires the primary key to equal a value no row can have matches nothing. Below an `or` or a `not`, and in a negated condition, such a value may be refused.
-- Text equality is the one of the column. `findMany` folds the case instead, as rapiq does by default.
+- Text equality is the one of the property. `findMany` folds the case instead, as rapiq does by default.
 - With the lock of a transaction, `findOneBy` may refuse a condition on a relation.
 - In generic code (`<T extends { id: string }>`) a record does not type-check: use `eq('id', id)`.
 
@@ -130,16 +130,16 @@ eq<Article>('tenantId', 'a');
 
 ### Writes
 
-- **`save` merges onto the stored row.** An update leaves a column alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
-- **`save` hands back the entity you passed**, plus what the database generated. A nullable column it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without a primary key carries every column, as after `insert`.
+- **`save` merges onto the stored row.** An update leaves a property alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
+- **`save` hands back the entity you passed**, plus what the store generated. A nullable property it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without a primary key carries every column, as after `insert`.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
 
 ### Uniqueness
 
-`checkUniqueness(data, existing)` leaves out the row of `existing`, and takes a column `data` does not define from it (without `existing`, it counts as null). It throws `EntityConflictError` when another entity holds one of the unique keys.
+`checkUniqueness(data, existing)` leaves out the row of `existing`, and takes a property `data` does not define from it (without `existing`, it counts as null). It throws `EntityConflictError` when another entity holds one of the unique keys.
 
-It is stricter than a SQL unique index about null: two null columns are equal here, unless the whole key is null. With a unique key over `name` and `tenantId`, `checkUniqueness` refuses a second `intro` without a tenant, while `save` and `insert` let it through, as the index does. Call it before the write when that matters; the write itself still reports a conflict that appears in between.
+It is stricter than a SQL unique index about null: two null properties are equal here, unless the whole key is null. With a unique key over `name` and `tenantId`, `checkUniqueness` refuses a second `intro` without a tenant, while `save` and `insert` let it through, as the index does. Call it before the write when that matters; the write itself still reports a conflict that appears in between.
 
 ### Transactions
 
@@ -147,7 +147,7 @@ When `fn` throws, its writes are discarded and `transaction` rejects with the sa
 
 | Option | Default | Description |
 |---|---|---|
-| `lock` | `'none'`, in a nested call the lock of the outer one | The lock single-row reads (`findOneBy`, `findOneById`) take inside the callback: `'none'`, `'update'` or `'no-key-update'`. |
+| `lock` | `'none'`, in a nested call the lock of the outer one | The lock single-entity reads (`findOneBy`, `findOneById`) take inside the callback: `'none'`, `'write'` (the read locks the entity against other writers until the transaction ends) or `'write-non-key'` (the same, for a writer that leaves the identity of the entity alone, so that others may start referring to it meanwhile where the store supports that). |
 | `join` | `true` | Run in the transaction already open on this repository. `false` nests another one, which can fail alone. |
 
 A joined callback shares the outer transaction: when it throws and the outer callback catches the error, its writes stay.

@@ -15,7 +15,7 @@ export class RecordRepository extends TypeormEntityRepository<RecordEntity> {
             alias: 'record',
             target: RecordEntity,
             entity: 'record',
-            scopeColumns: ['scopeId'],
+            scopeProperties: ['scopeId'],
         });
     }
 

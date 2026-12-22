@@ -12,8 +12,8 @@ import type { EntityRepositoryPaginationMeta, ObjectLiteral } from '@repoly/core
 export type TypeormQueryOptions = Pick<TypeormAdapterOptions, 'schema' | 'registry' | 'keyResolvers'>;
 
 export type ApplyQueryOptions = TypeormQueryOptions & {
-    /** See `TypeormEntityRepositoryOptions.requiredColumns`. */
-    requiredColumns?: string[],
+    /** See `TypeormEntityRepositoryOptions.requiredProperties`. */
+    requiredProperties?: string[],
 };
 
 export type ApplyQueryOutput = {

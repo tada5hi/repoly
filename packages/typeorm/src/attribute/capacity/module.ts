@@ -15,7 +15,7 @@ import {
     getAttributeCustomKeysMax,
     getAttributeParentColumn,
     getAttributeParentMetadata,
-    getAttributeScopeColumns,
+    getAttributeScopeProperties,
 } from '../store/helpers';
 import type { AttributeParentId, AttributeStore, AttributeStoreParent } from '../store/types';
 
@@ -47,24 +47,24 @@ export async function lockAttributeParent(
 
 /**
  * Lock the parent row as `lockAttributeParent` does, and answer its primary
- * column and the scope columns of the store, or undefined when it is not stored. A
+ * column and the scope properties of the store, or undefined when it is not stored. A
  * locking read answers what is committed, also on mysql after a plain read
  * of the transaction.
  */
 export async function readAttributeParent(
     manager: EntityManager,
-    store: Pick<AttributeStore, 'target' | 'foreignKey' | 'scopeColumns'>,
+    store: Pick<AttributeStore, 'target' | 'foreignKey' | 'scopeProperties'>,
     parentId: AttributeParentId,
 ): Promise<AttributeStoreParent | undefined> {
     const parent = getAttributeParentMetadata(manager, store);
     const { propertyName } = getAttributeParentColumn(manager, store);
     const mode = isRowLockSupported(manager.dataSource) ?
-        resolveLockMode('no-key-update', manager.dataSource.options.type) :
+        resolveLockMode('write-non-key', manager.dataSource.options.type) :
         undefined;
     const qb = manager.createQueryBuilder<ObjectLiteral>(parent.target, 'parent')
         .select([
             propertyName,
-            ...getAttributeScopeColumns(store).map(([column]) => column),
+            ...getAttributeScopeProperties(store).map(([column]) => column),
         ].map((column) => `parent.${column}`))
         .where(`parent.${propertyName} = :parentId`, { parentId });
 

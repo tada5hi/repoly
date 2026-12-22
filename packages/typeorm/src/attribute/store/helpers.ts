@@ -25,24 +25,24 @@ export function getAttributeCustomKeysMax(store: Pick<AttributeStore, 'customKey
     return store.customKeysMax ?? ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT;
 }
 
-/** The scope columns of a store as pairs of parent column and row column. */
-export function getAttributeScopeColumns(store: Pick<AttributeStore, 'scopeColumns'>): [parent: string, row: string][] {
-    const { scopeColumns = [] } = store;
+/** The scope properties of a store as pairs of parent property and row property. */
+export function getAttributeScopeProperties(store: Pick<AttributeStore, 'scopeProperties'>): [parent: string, row: string][] {
+    const { scopeProperties = [] } = store;
 
-    return Array.isArray(scopeColumns) ?
-        (scopeColumns as readonly string[]).map((column) => [column, column]) :
-        Object.entries(scopeColumns as Readonly<Record<string, string>>);
+    return Array.isArray(scopeProperties) ?
+        (scopeProperties as readonly string[]).map((property) => [property, property]) :
+        Object.entries(scopeProperties as Readonly<Record<string, string>>);
 }
 
 /**
- * The scope columns of a row of the parent, by row column. A column the
+ * The scope properties of a row of the parent, by row property. A property the
  * parent does not carry is stored as null.
  */
 export function buildAttributeScope(
-    store: Pick<AttributeStore, 'scopeColumns'>,
+    store: Pick<AttributeStore, 'scopeProperties'>,
     parent: AttributeStoreParent,
 ): Record<string, unknown> {
-    return Object.fromEntries(getAttributeScopeColumns(store).map(([from, to]) => [to, parent[from] ?? null]));
+    return Object.fromEntries(getAttributeScopeProperties(store).map(([from, to]) => [to, parent[from] ?? null]));
 }
 
 /**

@@ -123,21 +123,21 @@ describe('repository/module: withManager', () => {
             alias: 'other',
             target: RecordEntity,
             entity: 'other',
-            nameColumn: 'value',
-            scopeColumns: ['scopeId'],
-            requiredColumns: ['id'],
+            nameProperty: 'value',
+            scopeProperties: ['scopeId'],
+            requiredProperties: ['id'],
             query: {},
             isId: () => true,
         };
         const repository = new WithOptions(dataSource.getRepository(RecordEntity), options);
 
-        expect(repository.bind(dataSource.manager, 'update').getOptions()).toEqual({ ...options, lock: 'update' });
+        expect(repository.bind(dataSource.manager, 'write').getOptions()).toEqual({ ...options, lock: 'write' });
         expect(repository.getOptions()).toEqual(options);
     });
 
     it('should lock the single-row reads of the instance', async () => {
         const repository = new LockingRepository(dataSource.getRepository(RecordEntity));
-        const bound = repository.bind(dataSource.manager, 'update');
+        const bound = repository.bind(dataSource.manager, 'write');
 
         // no transaction is open: typeorm refuses to lock on any database
         await expect(bound.findOneBy({ name: 'foo' })).rejects.toThrow(/lock/i);

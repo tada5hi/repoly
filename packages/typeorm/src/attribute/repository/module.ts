@@ -47,7 +47,7 @@ const decoded = new WeakSet<object>();
  *
  * The rows belong to the store of the options, the one the repository of
  * the parent writes through: a name the store lists as unhashed gets no
- * hash here either, and a write sets the scope columns of the row to the
+ * hash here either, and a write sets the scope properties of the row to the
  * ones of its parent, whatever the row carries.
  *
  * A write locks the parent row first and counts its custom rows under that
@@ -61,7 +61,7 @@ const decoded = new WeakSet<object>();
  * one, read back in the transaction.
  *
  * A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to
- * call `super`. A lookup by name answers null unless `nameColumn` is set: a
+ * call `super`. A lookup by name answers null unless `nameProperty` is set: a
  * name is unique per parent only.
  */
 export abstract class TypeormAttributeRepository<
@@ -72,10 +72,10 @@ export abstract class TypeormAttributeRepository<
 
     protected constructor(repository: R, options: TypeormAttributeRepositoryOptions) {
         super(repository, {
-            nameColumn: false,
+            nameProperty: false,
             ...options,
             // without its type a value can not be decoded
-            requiredColumns: [...new Set([...(options.requiredColumns ?? ['id']), 'valueType'])],
+            requiredProperties: [...new Set([...(options.requiredProperties ?? ['id']), 'valueType'])],
         });
     }
 
@@ -260,7 +260,7 @@ export abstract class TypeormAttributeRepository<
         id: string,
         lock: boolean,
     ): Promise<T & Record<string, any>> {
-        const mode = resolveLockMode(lock ? 'no-key-update' : 'none', repository.manager.dataSource.options.type);
+        const mode = resolveLockMode(lock ? 'write-non-key' : 'none', repository.manager.dataSource.options.type);
         const qb = repository.createQueryBuilder('attribute')
             .addSelect('attribute.valueHash')
             .where('attribute.id = :id', { id })

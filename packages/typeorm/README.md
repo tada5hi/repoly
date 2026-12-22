@@ -75,8 +75,8 @@ class ArticleRepository extends TypeormEntityRepository<Article> {
             alias: 'article',
             target: Article,
             entity: 'article',
-            scopeColumns: ['tenantId'],
-            requiredColumns: ['id'],
+            scopeProperties: ['tenantId'],
+            requiredProperties: ['id'],
             query: { schema: defineSchema<Article>({ name: 'article' }) },
         });
     }
@@ -100,7 +100,7 @@ const { data, meta } = await articles.findMany(defineQuery<Article>({
 
 The methods and their semantics (`save` versus `insert`, `null` for a missing row, conflicts) are those of the [contract in @repoly/core](https://github.com/tada5hi/repoly/tree/master/packages/core#the-contract).
 
-The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary column and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
+The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary property and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
 
 `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
 
@@ -134,15 +134,15 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 | `alias` | `string` | required | The query builder alias of the entity. |
 | `target` | `EntityTarget` | required | The entity class, for the join column and uniqueness checks. |
 | `entity` | `string` | required | The word for the entity in the message of a conflict: `The article already exists.` |
-| `nameColumn` | `string \| false` | `'name'` | The column a lookup by name matches. `false`: the entity has no name, `findOneByName` answers `null`. That is also the default for an entity without a `name` column; a column you name yourself has to exist. |
-| `scopeColumns` | `string[]` | `[]` | The columns the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, so a typo can not widen a lookup. |
-| `requiredColumns` | `string[]` | `[]` | Columns `findMany` and `findOneWithQuery` always select and leave on the row, whatever the query projects. |
+| `nameProperty` | `string \| false` | `'name'` | The property a lookup by name matches. `false`: the entity has no name, `findOneByName` answers `null`. That is also the default for an entity without a `name` column; a property you name yourself has to exist. |
+| `scopeProperties` | `string[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, so a typo can not widen a lookup. |
+| `requiredProperties` | `string[]` | `[]` | Properties `findMany` and `findOneWithQuery` always select and leave on the row, whatever the query projects. |
 | `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. |
 | `attributes` | `AttributeStore` | none | The [attribute store](#attribute-store) of the entity. |
-| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary column. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
 | `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. |
 
-**Put the primary columns into `requiredColumns`.** Without a required column, a projection that names only fields of a relation loses the row. Add the columns your permission checks read. A field condition of the query still hides its value.
+**Put the primary properties into `requiredProperties`.** Without a required property, a projection that names only fields of a relation loses the row. Add the properties your permission checks read. A field condition of the query still hides its value.
 
 A `scope` value of `undefined` (an owner that could not be resolved) answers `null` instead of an open lookup.
 
@@ -164,11 +164,11 @@ Protected methods to override or call in a subclass:
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
 | `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `applyScope`. |
 | `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `applyScope`. |
-| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredColumns` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
+| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredProperties` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
 | `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `applyScope`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
 | `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
-| `primaryColumns`, `primaryColumn` | call | The property names of the primary columns, from the metadata of the entity, and the only one of them (`undefined` for a composite key). Getters. |
+| `primaryProperties`, `primaryProperty` | call | The names of the primary properties, from the metadata of the entity, and the only one of them (`undefined` for a composite key). Getters. |
 
 ```typescript
 import type { IQuery } from '@rapiq/core';
@@ -226,7 +226,7 @@ await articles.transaction(async (repository) => {
     }
 
     await repository.save(repository.merge(entity, { views: entity.views + 1 }));
-}, { lock: 'update' });
+}, { lock: 'write' });
 ```
 
 Use the repository the callback receives. The outer one reads and writes outside of the transaction.
@@ -251,8 +251,8 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 | `lock` | postgres, cockroachdb | Other databases with row locks |
 |---|---|---|
 | `'none'` (default, in a nested call the lock of the outer one) | no lock | no lock |
-| `'update'` | `FOR UPDATE` | write lock |
-| `'no-key-update'` | `FOR NO KEY UPDATE`: writers wait for each other, the insert of a row referencing the locked one does not | write lock, as `'update'` |
+| `'write'` | `FOR UPDATE` | write lock |
+| `'write-non-key'` | `FOR NO KEY UPDATE`: writers wait for each other, the insert of a row referencing the locked one does not | write lock, as `'write'` |
 
 - **Only `findOneBy` and `findOneById` lock.** `findOneByName`, `findManyBy`, `findMany` and `findOneWithQuery` never do.
 - **Make the locking read the first one of the transaction.** On mysql (REPEATABLE READ) a plain read before it fixes the snapshot later plain reads answer from.
@@ -303,7 +303,7 @@ class ArchiveRepository extends TypeormEntityRepository<Article> {
             alias: 'archive',
             target: Article,
             entity: 'article',
-            requiredColumns: ['id'],
+            requiredProperties: ['id'],
             lock,
         });
     }
@@ -331,7 +331,7 @@ Values keep their type (string, number, boolean, JSON). The entity and its attri
 
 ### Define a store
 
-Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary column, of any name: with another key, a query, a write, and a read by name that finds a row throw a `TypeError`.
+Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary property, of any name: with another key, a query, a write, and a read by name that finds a row throw a `TypeError`.
 
 ```typescript
 import type { AttributeValue } from '@repoly/core';
@@ -381,7 +381,7 @@ const accountStore: AttributeStore = {
     properties: ['locale', 'apiKey'],
     attributes: true,
     unhashed: ['apiKey'],
-    scopeColumns: ['tenantId'],
+    scopeProperties: ['tenantId'],
 };
 
 class AccountRepository extends TypeormEntityRepository<Account> {
@@ -390,7 +390,7 @@ class AccountRepository extends TypeormEntityRepository<Account> {
             alias: 'account',
             target: Account,
             entity: 'account',
-            requiredColumns: ['id'],
+            requiredProperties: ['id'],
             attributes: accountStore,
             query: {
                 schema: defineSchema<Account>({ name: 'account' }),
@@ -411,7 +411,7 @@ class AccountRepository extends TypeormEntityRepository<Account> {
 }
 ```
 
-`AttributeEntity` brings the columns `id`, `name`, `kind`, `valueType`, `value`, `valueHash`, `createdAt` and `updatedAt`, and the index filters use. You add the foreign key with its many-to-one relation, the unique key over `name`, the foreign key and `kind`, and the scope columns. Declare a column again to change it, e.g. its database name.
+`AttributeEntity` brings the columns `id`, `name`, `kind`, `valueType`, `value`, `valueHash`, `createdAt` and `updatedAt`, and the index filters use. You add the foreign key with its many-to-one relation, the unique key over `name`, the foreign key and `kind`, and the scope properties. Declare a column again to change it, e.g. its database name.
 
 ### Store options
 
@@ -423,7 +423,7 @@ class AccountRepository extends TypeormEntityRepository<Account> {
 | `attributes` | `boolean` | `false` | Whether the custom rows are served as a map. |
 | `relation` | `string` | `'attributes'` | The key of that map on the parent. |
 | `unhashed` | `string[]` | none | Names stored without a hash. List every secret: filters compare an unsalted hash, which would let an attacker with the table guess the value offline. |
-| `scopeColumns` | `string[] \| Record<string, string>` | none | Columns copied from the parent onto the rows, by name or as a map of parent column to row column. |
+| `scopeProperties` | `string[] \| Record<string, string>` | none | Properties copied from the parent onto the rows, by name or as a map of parent property to row property. |
 | `customKeysMax` | `number` | `100` | A parent holds at most this many custom rows. |
 
 ### Write
@@ -453,7 +453,7 @@ await accounts.save(accounts.merge(stored!, {
 | anything else | Sets the row. |
 
 - **Nothing is deleted by leaving it out**, unless you call `saveWithAttributeStore` with `replace`: `true` deletes every property the write does not carry, a predicate `(name) => boolean` the ones it names. It never deletes custom attributes. Call it through `persist`.
-- **Scope columns are copied onto the rows a write names only.** When a scope column of a parent changes, its other rows keep the old value: rewrite them yourself.
+- **Scope properties are copied onto the rows a write names only.** When a scope property of a parent changes, its other rows keep the old value: rewrite them yourself.
 - `EntityValidationError` is thrown for more custom attributes than `customKeysMax`, a map that is no object, a name that is empty or longer than 255 characters, and the names `__proto__`, `constructor` and `prototype`.
 - A write that changes attribute rows only sets the update date of the parent, by the clock of the database. One that changes nothing does not. A `beforeUpdate` subscriber finds a function there, the SQL expression, and `afterUpdate` the stored date.
 - **Store a new entity with an id of its own through `insert`.** `save` treats it as an update and locks a row that does not exist, on which concurrent writers can deadlock on mysql.
@@ -491,7 +491,7 @@ await accounts.findMany(defineQuery({
 
 ### Attribute repository
 
-`TypeormAttributeRepository` serves the custom rows as entities of their own, e.g. for an endpoint per attribute. Give it the same store as the parent, so that both writers agree on the bound, the scope columns and the secrets.
+`TypeormAttributeRepository` serves the custom rows as entities of their own, e.g. for an endpoint per attribute. Give it the same store as the parent, so that both writers agree on the bound, the scope properties and the secrets.
 
 ```typescript
 import { TypeormAttributeRepository } from '@repoly/typeorm';
@@ -517,9 +517,9 @@ await accountAttributes.save(accountAttributes.create({
 ```
 
 - Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save` and `remove` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it.
-- A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope columns come from the parent, whatever the row carries.
+- A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.
-- A lookup by name answers `null` unless you set `nameColumn`: a name is unique per parent only, so it answers any one of the custom rows of that name.
+- A lookup by name answers `null` unless you set `nameProperty`: a name is unique per parent only, so it answers any one of the custom rows of that name.
 - A subclass that overrides `applyScope`, `extendOne` or `extendMany` has to call `super`.
 
 ## Databases
@@ -572,7 +572,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | Export | Purpose |
 |---|---|
 | `saveWithAttributeStore` | Write an entity and its attribute rows in one transaction. Options: `replace`, `write`, `insert`. Call it through `persist`. |
-| `writeAttributeStore`, `isAttributeStoreChanged` | Write the attribute rows alone, or tell whether that would change one. The parent is an object holding its primary column and the scope columns. Runs on the manager as it is: call it in a transaction, after `lockAttributeParent` for custom attributes. |
+| `writeAttributeStore`, `isAttributeStoreChanged` | Write the attribute rows alone, or tell whether that would change one. The parent is an object holding its primary property and the scope properties. Runs on the manager as it is: call it in a transaction, after `lockAttributeParent` for custom attributes. |
 | `lockAttributeParent`, `assertAttributeCapacity` | Lock the parent, then check the bound of custom attributes under that lock. The lock has to be the first read of the transaction. |
 | `hydrateAttributeStore` | Load the store onto entities. |
 | `carryAttributeStoreKeys`, `pickAttributeStoreKeys`, `getAttributesRelation` | The keys of an object the store owns. |

@@ -41,7 +41,16 @@ export type EntityRepositoryLookupOptions = {
     scope?: Record<string, unknown>,
 };
 
-export type EntityRepositoryLockMode = 'none' | 'update' | 'no-key-update';
+/**
+ * - `none`: no lock.
+ * - `write`: the read locks the entity against other writers until the
+ *   transaction ends.
+ * - `write-non-key`: like `write`, for a writer that will not change the
+ *   identity of the entity, so that, where the store supports it, others may
+ *   start referring to the entity meanwhile. A store without that distinction
+ *   treats it as `write`.
+ */
+export type EntityRepositoryLockMode = 'none' | 'write' | 'write-non-key';
 
 export type EntityRepositoryTransactionOptions = {
     /**

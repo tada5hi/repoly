@@ -183,14 +183,14 @@ export function defineEntityQuery<T extends ObjectLiteral = ObjectLiteral>(
 
 function dropUnmatchable(
     condition: ICondition,
-    primaryColumn: string,
+    primaryProperty: string,
     isMatchable: (value: unknown) => boolean,
 ): ICondition | undefined {
     if (isFilters(condition, FilterCompoundOperator.AND)) {
         const children: ICondition[] = [];
 
         for (const child of condition.value) {
-            const next = dropUnmatchable(child, primaryColumn, isMatchable);
+            const next = dropUnmatchable(child, primaryProperty, isMatchable);
 
             if (!next) {
                 return undefined;
@@ -206,7 +206,7 @@ function dropUnmatchable(
             new Filters(condition.operator, children, { preserved: condition.preserved });
     }
 
-    if (!isFilter(condition) || condition.field !== primaryColumn) {
+    if (!isFilter(condition) || condition.field !== primaryProperty) {
         return condition;
     }
 
@@ -242,7 +242,7 @@ function dropUnmatchable(
  * to parse a malformed uuid, where sqlite and mysql compare and miss.
  *
  * Only what every row has to match is read, the conditions of the root AND and
- * the ANDs in it. `primaryColumn` is the single primary column of the entity;
+ * the ANDs in it. `primaryProperty` is the single primary property of the entity;
  * undefined, with a composite key, nothing is dropped.
  *
  * Meant for implementers of `IEntityRepository`, on the filters
@@ -250,14 +250,14 @@ function dropUnmatchable(
  */
 export function dropUnmatchableIds(
     filters: IFilters,
-    primaryColumn: string | undefined,
+    primaryProperty: string | undefined,
     isId: (value: string) => boolean,
 ): IFilters | undefined {
-    if (typeof primaryColumn === 'undefined') {
+    if (typeof primaryProperty === 'undefined') {
         return filters;
     }
 
-    const output = dropUnmatchable(filters, primaryColumn, (value) => typeof value !== 'string' || isId(value));
+    const output = dropUnmatchable(filters, primaryProperty, (value) => typeof value !== 'string' || isId(value));
 
     return output && defineFilters(output);
 }

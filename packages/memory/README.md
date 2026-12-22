@@ -106,20 +106,20 @@ members.onValidateRelations((data) => {
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `defaults` | `Partial<T>` | none | Column values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable column to `null` here, as a row of a database carries it. `create` does not apply them. |
-| `primaryColumns` | `(keyof T)[]` | `['id']` | The columns of the primary key, which together identify a row. **Set it to the ones of your entity**, `@repoly/typeorm` reads them from its metadata. |
-| `uniqueKeys` | `(keyof T)[][]` | none | The columns of each unique key. Without it only the primary key is unique. |
-| `nameColumn` | `keyof T` | `'name'` | The column a lookup by name matches. |
-| `scopeColumns` | `(keyof T)[]` | `[]` | The columns the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
-| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary column. A read by any other string finds nothing, and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
+| `defaults` | `Partial<T>` | none | Property values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable property to `null` here, as a row of a database carries it. `create` does not apply them. |
+| `primaryProperties` | `(keyof T)[]` | `['id']` | The properties of the primary key, which together identify a row. **Set it to the ones of your entity**, `@repoly/typeorm` reads them from its metadata. |
+| `uniqueKeys` | `(keyof T)[][]` | none | The properties of each unique key. Without it only the primary key is unique. |
+| `nameProperty` | `keyof T` | `'name'` | The property a lookup by name matches. |
+| `scopeProperties` | `(keyof T)[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read by any other string finds nothing, and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
 | `entity` | `string` | `'entity'` | The word for the entity in the message of a conflict. |
 
-With a composite key (`primaryColumns: ['accountId', 'roleId']`), `findOneById` throws a `TypeError`, `findOneByIdOrName` looks up the name only, and a new row has to carry every column of the key: none is generated.
+With a composite key (`primaryProperties: ['accountId', 'roleId']`), `findOneById` throws a `TypeError`, `findOneByIdOrName` looks up the name only, and a new row has to carry every property of the key: none is generated.
 
-An unset (`null` or `undefined`) column of a unique key is read in two ways, as with `@repoly/typeorm`:
+An unset (`null` or `undefined`) property of a unique key is read in two ways, as with `@repoly/typeorm`:
 
-- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset column never conflicts.
-- `checkUniqueness` compares unset columns as equal, and skips a key only when all of its columns are unset.
+- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset property never conflicts.
+- `checkUniqueness` compares unset properties as equal, and skips a key only when all of its properties are unset.
 
 ## Transactions
 
@@ -134,7 +134,7 @@ An unset (`null` or `undefined`) column of a unique key is read in two ways, as 
 - **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. A query with groups or aggregates throws an `AdapterError`, as with `@repoly/typeorm`. Null sorts and text collates as rapiq orders it in memory, which differs per database.
 - **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid in a column other than the primary one misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.
 - **An id `isId` refuses throws where it is not required**, e.g. `or(eq('id', 'foo'), eq('name', 'a'))` or `ne('id', 'foo')`: the `AdapterError` of `@rapiq/core` with the code `keyValueInvalid`. `@repoly/typeorm` throws the same one for a malformed uuid in a uuid column; with ids of another type it runs the query, and the value misses.
-- **It knows the columns you name only.** A column that is neither in the row nor in `defaults` is absent, where a database answers `null`. A generated key is always a random UUID in a single primary column, assigned by the write and not by `create`. An unset natural key (a `code` the caller has to choose) gets one too, where a database refuses the row.
+- **It knows the properties you name only.** A property that is neither in the row nor in `defaults` is absent, where a database answers `null`. A generated key is always a random UUID in a single primary property, assigned by the write and not by `create`. An unset natural key (a `code` the caller has to choose) gets one too, where a database refuses the row.
 - **There is no attribute store.** Properties and an `attributes` map are plain keys of the row: a save replaces the whole map and keeps a `null` value, where `@repoly/typeorm` merges the keys and deletes an attribute that is `null`.
 
 ## API

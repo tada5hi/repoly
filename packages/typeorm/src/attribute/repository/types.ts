@@ -12,7 +12,7 @@ export type TypeormAttributeRepositoryOptions = Omit<TypeormEntityRepositoryOpti
     /**
      * The attribute store the rows belong to, the one the repository of the
      * parent has as `attributes`: both writers of a row then agree on its
-     * foreign key, its bound, its scope columns and the names without a hash.
+     * foreign key, its bound, its scope properties and the names without a hash.
      */
     store: AttributeStore,
 };

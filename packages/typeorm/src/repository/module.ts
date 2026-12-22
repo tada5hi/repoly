@@ -83,7 +83,7 @@ export abstract class TypeormEntityRepository<
 
     protected options: TypeormEntityRepositoryOptions;
 
-    private primaryColumnPaths: string[] | undefined;
+    private primaryPropertyPaths: string[] | undefined;
 
     protected constructor(repository: R, options: TypeormEntityRepositoryOptions) {
         this.repository = repository;
@@ -94,8 +94,8 @@ export abstract class TypeormEntityRepository<
         const { alias } = this.options;
         const qb = this.repository.createQueryBuilder(alias);
 
-        for (const column of this.primaryColumns) {
-            qb.addGroupBy(`${alias}.${column}`);
+        for (const property of this.primaryProperties) {
+            qb.addGroupBy(`${alias}.${property}`);
         }
 
         this.applyScope(qb);
@@ -109,15 +109,15 @@ export abstract class TypeormEntityRepository<
     }
 
     async findOneById(id: string): Promise<T | null> {
-        const { primaryColumn } = this;
+        const { primaryProperty } = this;
 
-        if (!primaryColumn) {
+        if (!primaryProperty) {
             throw new TypeError(
-                `A lookup by id requires a single primary column, the ${this.options.entity} has ${this.primaryColumns.length}.`,
+                `A lookup by id requires a single primary property, the ${this.options.entity} has ${this.primaryProperties.length}.`,
             );
         }
 
-        return this.complete(await this.findOneBy(eq(primaryColumn, id)));
+        return this.complete(await this.findOneBy(eq(primaryProperty, id)));
     }
 
     async findOneByName(name: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
@@ -134,7 +134,7 @@ export abstract class TypeormEntityRepository<
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
         // a name may be shaped like an id
-        const entity = this.primaryColumn ? await this.findOneById(idOrName) : null;
+        const entity = this.primaryProperty ? await this.findOneById(idOrName) : null;
 
         return entity ?? this.findOneByName(idOrName, options);
     }
@@ -174,8 +174,8 @@ export abstract class TypeormEntityRepository<
 
     async remove(entity: T): Promise<void> {
         const { metadata } = this.repository;
-        const { primaryColumn } = this;
-        const id = primaryColumn && metadata.primaryColumns[0]?.getEntityValue(entity);
+        const { primaryProperty } = this;
+        const id = primaryProperty && metadata.primaryColumns[0]?.getEntityValue(entity);
 
         // no row to remove (an id `isId` refuses is none), and typeorm refuses an entity without its key
         if (
@@ -327,7 +327,7 @@ export abstract class TypeormEntityRepository<
 
     /**
      * A single read by id or name that also applies a decoded query (fields,
-     * relations, filters) to the row. Without a single primary column it is
+     * relations, filters) to the row. Without a single primary property it is
      * a read by name.
      */
     protected async findOneWithQuery(
@@ -336,15 +336,15 @@ export abstract class TypeormEntityRepository<
         options?: EntityRepositoryLookupOptions,
     ): Promise<T | null> {
         const { alias } = this.options;
-        const { primaryColumn } = this;
+        const { primaryProperty } = this;
 
-        if (primaryColumn && this.isId(idOrName)) {
-            const qb = this.repository.createQueryBuilder(alias).where({ [primaryColumn]: idOrName });
+        if (primaryProperty && this.isId(idOrName)) {
+            const qb = this.repository.createQueryBuilder(alias).where({ [primaryProperty]: idOrName });
             const entity = await this.fetchOneWithQuery(qb, query);
 
             // only an id no row has falls back to the name: the query may
             // have filtered the row away
-            if (entity || await this.findOneBy(eq(primaryColumn, idOrName))) {
+            if (entity || await this.findOneBy(eq(primaryProperty, idOrName))) {
                 return entity;
             }
         }
@@ -379,19 +379,19 @@ export abstract class TypeormEntityRepository<
     ): SelectQueryBuilder<T> | undefined {
         const {
             alias,
-            nameColumn = this.repository.metadata.findColumnWithPropertyPath('name') ? 'name' : false,
-            scopeColumns = [],
+            nameProperty = this.repository.metadata.findColumnWithPropertyPath('name') ? 'name' : false,
+            scopeProperties = [],
         } = this.options;
         const { scope = {} } = options;
 
-        if (nameColumn === false) {
+        if (nameProperty === false) {
             return undefined;
         }
 
-        const unknown = Object.keys(scope).find((column) => !scopeColumns.includes(column));
+        const unknown = Object.keys(scope).find((property) => !scopeProperties.includes(property));
 
         if (typeof unknown !== 'undefined') {
-            throw new TypeError(`The column ${unknown} is no scope column of the ${this.options.entity}.`);
+            throw new TypeError(`The property ${unknown} is no scope property of the ${this.options.entity}.`);
         }
 
         const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
@@ -402,7 +402,7 @@ export abstract class TypeormEntityRepository<
 
         return this.repository
             .createQueryBuilder(alias)
-            .where(translateWhereConditions({ ...scope, [nameColumn]: name }));
+            .where(translateWhereConditions({ ...scope, [nameProperty]: name }));
     }
 
     /**
@@ -416,7 +416,7 @@ export abstract class TypeormEntityRepository<
         where: FiltersBuildInput<T> | ICondition,
         options: Omit<FindOneOptions<T>, 'where'> & { take?: number } = {},
     ): SelectQueryBuilder<T> | undefined {
-        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryColumn, this.isId);
+        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
 
         if (!filters) {
             return undefined;
@@ -515,23 +515,23 @@ export abstract class TypeormEntityRepository<
         return this.repository.manager.dataSource;
     }
 
-    /** The property paths of the primary columns, from the metadata of the entity. */
-    protected get primaryColumns(): readonly string[] {
+    /** The paths of the primary properties, from the metadata of the entity. */
+    protected get primaryProperties(): readonly string[] {
         // not in the constructor: the data source may not be initialized there
-        this.primaryColumnPaths ??= this.repository.metadata.primaryColumns.map((column) => column.propertyPath);
+        this.primaryPropertyPaths ??= this.repository.metadata.primaryColumns.map((column) => column.propertyPath);
 
-        return this.primaryColumnPaths;
+        return this.primaryPropertyPaths;
     }
 
     /**
-     * The only primary column, undefined when the entity has a composite key or
+     * The only primary property, undefined when the entity has a composite key or
      * none.
      */
-    protected get primaryColumn(): string | undefined {
-        return this.primaryColumns.length === 1 ? this.primaryColumns[0] : undefined;
+    protected get primaryProperty(): string | undefined {
+        return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
     }
 
-    /** Whether a value can be one of the single primary column, by `options.isId`. */
+    /** Whether a value can be one of the single primary property, by `options.isId`. */
     protected get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
     }
@@ -548,7 +548,7 @@ export abstract class TypeormEntityRepository<
 
     /**
      * Apply a decoded query with the schema, the key resolvers and the
-     * required columns of the options. Fetch the rows with `fetchMany` or
+     * required properties of the options. Fetch the rows with `fetchMany` or
      * `fetchOne` and hand them `complete`: any other fetch ships what a field
      * condition denies.
      */
@@ -556,7 +556,7 @@ export abstract class TypeormEntityRepository<
         const {
             attributes,
             query: options,
-            requiredColumns,
+            requiredProperties,
         } = this.options;
 
         if (attributes) {
@@ -564,7 +564,7 @@ export abstract class TypeormEntityRepository<
             getAttributeParentMetadata(this.repository.manager, attributes);
         }
 
-        return applyQuery(qb, query, { ...options, requiredColumns });
+        return applyQuery(qb, query, { ...options, requiredProperties });
     }
 
     /** Narrow a builder by `applyScope`, apply a decoded query to it, and answer its row extended. */

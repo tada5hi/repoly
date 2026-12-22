@@ -72,7 +72,7 @@ export function rememberPrimaryKey(metadata: EntityMetadata, entity: ObjectLiter
 }
 
 /**
- * The typeorm lock of a lock mode. With `no-key-update` writers still wait for
+ * The typeorm lock of a lock mode. With `write-non-key` writers still wait for
  * each other on the postgres family, while the insert of a row referencing the locked one
  * does not. Other databases have no such mode and lock the row fully.
  */
@@ -84,7 +84,7 @@ export function resolveLockMode(
         return undefined;
     }
 
-    return lock === 'no-key-update' && isPostgresFamily(type) ? 'for_no_key_update' : 'pessimistic_write';
+    return lock === 'write-non-key' && isPostgresFamily(type) ? 'for_no_key_update' : 'pessimistic_write';
 }
 
 /**

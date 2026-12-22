@@ -357,13 +357,13 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneByIdOrName('foo', options)).toBeNull();
             });
 
-            it('should refuse a scope column that is not configured', async () => {
+            it('should refuse a scope property that is not configured', async () => {
                 await store({ value: 'x' });
 
                 const options = { scope: { value: 'x' } };
 
                 await expect(repository.findOneByName('foo', options)).rejects.toThrow(TypeError);
-                await expect(repository.findOneByName('foo', options)).rejects.toThrow(/value is no scope column/);
+                await expect(repository.findOneByName('foo', options)).rejects.toThrow(/value is no scope property/);
                 await expect(repository.findOneByIdOrName('foo', options)).rejects.toThrow(TypeError);
             });
 

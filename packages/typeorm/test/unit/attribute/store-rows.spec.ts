@@ -125,8 +125,8 @@ describe('attribute/store: rows', () => {
         });
     });
 
-    describe('scope columns', () => {
-        it('should copy the scope columns of the parent onto each row', async () => {
+    describe('scope properties', () => {
+        it('should copy the scope properties of the parent onto each row', async () => {
             const { id } = await create({ locale: 'de', attributes: { a: 1 } });
             const other = await create({ tenantId: null, locale: 'de' });
 
@@ -151,13 +151,13 @@ describe('attribute/store: rows', () => {
             ]);
         });
 
-        it('should accept the properties and the scope columns of a store as readonly lists', async () => {
+        it('should accept the properties and the scope properties of a store as readonly lists', async () => {
             const properties = ['locale'] as const;
-            const scopeColumns = ['tenantId'] as const;
+            const scopeProperties = ['tenantId'] as const;
             const store: AttributeStore = {
                 ...STORE, 
                 properties, 
-                scopeColumns, 
+                scopeProperties, 
             };
             const { id } = await create({ locale: 'de' }, store);
 
@@ -165,7 +165,7 @@ describe('attribute/store: rows', () => {
         });
 
         it('should copy a column of the parent onto a row column of another name', async () => {
-            const store: AttributeStore = { ...STORE, scopeColumns: { name: 'tenantId' } };
+            const store: AttributeStore = { ...STORE, scopeProperties: { name: 'tenantId' } };
             const { id, name } = await create({ locale: 'de' }, store);
 
             expect((await readAttributeRows(dataSource, id)).map((row) => row.tenantId)).toEqual([name]);

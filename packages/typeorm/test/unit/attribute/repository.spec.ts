@@ -162,7 +162,7 @@ describe('attribute/repository', () => {
         it('should never serve an internal row by name', async () => {
             const named = new AccountAttributeRepository(
                 dataSource.getRepository(AccountAttributeEntity),
-                { nameColumn: 'name' },
+                { nameProperty: 'name' },
             );
             const { id } = await add('level', 3);
             const [internal] = await readAttributeRows(dataSource, accountId, 'internal');
@@ -362,7 +362,7 @@ describe('attribute/repository', () => {
             expect(await hashes()).toEqual({ secret: null });
         });
 
-        it.each(['save', 'insert'] as const)('should set the scope columns of a row to the ones of its parent (%s)', async (method) => {
+        it.each(['save', 'insert'] as const)('should set the scope properties of a row to the ones of its parent (%s)', async (method) => {
             const row = await attributes[method](attributes.create({
                 accountId,
                 name: 'level',
@@ -380,7 +380,7 @@ describe('attribute/repository', () => {
             expect((await readAttributeRows(dataSource, accountId, 'custom')).map((entity) => entity.tenantId)).toEqual(['a', 'a']);
         });
 
-        it('should set the scope columns of an updated row to the ones of its parent', async () => {
+        it('should set the scope properties of an updated row to the ones of its parent', async () => {
             const { id } = await add('level', 3);
 
             await dataSource.getRepository(AccountAttributeEntity).update({ id }, { tenantId: 'stale' });

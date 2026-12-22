@@ -42,7 +42,7 @@ import {
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 
-/** The operators that compare the primary column with an id. */
+/** The operators that compare the primary property with an id. */
 const ID_OPERATORS: string[] = [
     FilterFieldOperator.EQUAL,
     FilterFieldOperator.NOT_EQUAL,
@@ -115,24 +115,24 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async findOneById(id: string): Promise<T | null> {
-        const { primaryColumn } = this;
+        const { primaryProperty } = this;
 
-        if (!primaryColumn) {
+        if (!primaryProperty) {
             throw new TypeError(
-                `A lookup by id requires a single primary column, the ${this.options.entity ?? 'entity'} has ${this.primaryColumns.length}.`,
+                `A lookup by id requires a single primary property, the ${this.options.entity ?? 'entity'} has ${this.primaryProperties.length}.`,
             );
         }
 
-        return this.findOneBy(eq(primaryColumn, id));
+        return this.findOneBy(eq(primaryProperty, id));
     }
 
     async findOneByName(name: string, options: EntityRepositoryLookupOptions = {}): Promise<T | null> {
-        const { nameColumn = 'name', scopeColumns = [] } = this.options;
+        const { nameProperty = 'name', scopeProperties = [] } = this.options;
         const { scope = {} } = options;
-        const unknown = Object.keys(scope).find((column) => !scopeColumns.includes(column));
+        const unknown = Object.keys(scope).find((property) => !scopeProperties.includes(property));
 
         if (typeof unknown !== 'undefined') {
-            throw new TypeError(`The column ${unknown} is no scope column of the ${this.options.entity ?? 'entity'}.`);
+            throw new TypeError(`The property ${unknown} is no scope property of the ${this.options.entity ?? 'entity'}.`);
         }
 
         const isUnresolved = Object.values(scope).some((value) => typeof value === 'undefined');
@@ -142,14 +142,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
 
         // no record: an object in the scope is a value, never operators
-        return this.findOneBy(and(...Object.entries({ ...scope, [nameColumn]: name }).map(([column, value]) => (
-            Array.isArray(value) ? inArray(column, value) : eq(column, value)
+        return this.findOneBy(and(...Object.entries({ ...scope, [nameProperty]: name }).map(([property, value]) => (
+            Array.isArray(value) ? inArray(property, value) : eq(property, value)
         ))));
     }
 
     async findOneByIdOrName(idOrName: string, options?: EntityRepositoryLookupOptions): Promise<T | null> {
         // a name may be shaped like an id
-        const entity = this.primaryColumn ? await this.findOneById(idOrName) : null;
+        const entity = this.primaryProperty ? await this.findOneById(idOrName) : null;
 
         return entity ?? this.findOneByName(idOrName, options);
     }
@@ -174,7 +174,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return Object.assign(entity, pickDefined(data));
     }
 
-    /** An update keeps the stored value of a column that is absent or `undefined` in the entity. */
+    /** An update keeps the stored value of a property that is absent or `undefined` in the entity. */
     async save(entity: T): Promise<T> {
         const index = this.findIndex(entity);
         const stored = this.store[index];
@@ -218,11 +218,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /**
      * Stricter than the unique index `save` and `insert` act as: an unset
-     * column equals another unset one, unless the whole key is unset.
+     * property equals another unset one, unless the whole key is unset.
      */
     async checkUniqueness(data: Partial<T>, existing?: T): Promise<void> {
         const row = { ...existing, ...pickDefined(data) };
-        const keys = this.uniqueKeys.filter((columns) => columns.some((column) => !isUnset(row[column])));
+        const keys = this.uniqueKeys.filter((properties) => properties.some((property) => !isUnset(row[property])));
 
         this.assertKeysFree(keys, row, existing);
     }
@@ -296,14 +296,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      * Store a new row, completed as a database does by the defaults and a
      * generated primary key, and set on the entity what it did not carry.
      * `fillNull` is false for a save under an own key: the entity it answers
-     * leaves out a column that is null, since it can not be told from an
+     * leaves out a property that is null, since it can not be told from an
      * update there.
      */
     private append(entity: T, fillNull: boolean = true): T {
-        const { primaryColumn } = this;
-        const generated = primaryColumn ? { [primaryColumn]: randomUUID() } : {};
+        const { primaryProperty } = this;
+        const generated = primaryProperty ? { [primaryProperty]: randomUUID() } : {};
         const missing = Object.entries({ ...this.options.defaults, ...generated })
-            .filter(([column]) => (column === primaryColumn ? isUnset(entity[column]) : typeof entity[column] === 'undefined'));
+            .filter(([property]) => (property === primaryProperty ? isUnset(entity[property]) : typeof entity[property] === 'undefined'));
         const row: T = Object.assign(cloneRow(entity), clone(Object.fromEntries(missing)));
 
         this.assertInsertable(row);
@@ -320,9 +320,9 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     private assertInsertable(entity: T): void {
-        const missing = this.primaryColumns.filter((column) => isUnset(entity[column]));
+        const missing = this.primaryProperties.filter((property) => isUnset(entity[property]));
 
-        // no conflict: a database refuses null in a column of its primary key
+        // no conflict: a database refuses null in its primary key
         if (missing.length > 0) {
             throw new Error(`The primary key of the ${this.options.entity ?? 'entity'} misses ${missing.join(', ')}.`);
         }
@@ -336,18 +336,18 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         this.assertIndexed(entity);
     }
 
-    /** Check a row as a SQL unique index does: a key with an unset column is not checked. */
+    /** Check a row as a SQL unique index does: a key with an unset property is not checked. */
     private assertIndexed(row: ObjectLiteral, own?: ObjectLiteral): void {
-        const keys = this.uniqueKeys.filter((columns) => columns.every((column) => !isUnset(row[column])));
+        const keys = this.uniqueKeys.filter((properties) => properties.every((property) => !isUnset(row[property])));
 
         this.assertKeysFree(keys, row, own);
     }
 
-    /** Check keys of a row against every stored one but `own`. Unset columns are equal. */
+    /** Check keys of a row against every stored one but `own`. Unset properties are equal. */
     private assertKeysFree(keys: string[][], row: ObjectLiteral, own?: ObjectLiteral): void {
         const others = this.store.filter((other) => !own || !this.isSameRow(other, own));
-        const isTaken = keys.some((columns) => others.some((other) => (
-            columns.every((column) => isEqual(other[column] ?? null, row[column] ?? null))
+        const isTaken = keys.some((properties) => others.some((other) => (
+            properties.every((property) => isEqual(other[property] ?? null, row[property] ?? null))
         )));
 
         if (isTaken) {
@@ -355,13 +355,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
     }
 
-    private get primaryColumns(): string[] {
-        return this.options.primaryColumns ?? ['id'];
+    private get primaryProperties(): string[] {
+        return this.options.primaryProperties ?? ['id'];
     }
 
-    /** The only column of the primary key, undefined when it is composite. */
-    private get primaryColumn(): string | undefined {
-        return this.primaryColumns.length === 1 ? this.primaryColumns[0] : undefined;
+    /** The only property of the primary key, undefined when it is composite. */
+    private get primaryProperty(): string | undefined {
+        return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
     }
 
     private get uniqueKeys(): string[][] {
@@ -374,7 +374,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** Text is compared exactly, as a column without a case-insensitive collation is. */
     private compileWhere(where: FiltersBuildInput<T> | ICondition): (row: T) => boolean {
-        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryColumn, this.isId);
+        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
 
         if (!filters) {
             return () => false;
@@ -399,7 +399,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
         if (
             !isFilter(condition) ||
-            condition.field !== this.primaryColumn ||
+            condition.field !== this.primaryProperty ||
             !ID_OPERATORS.includes(condition.operator)
         ) {
             return;
@@ -412,23 +412,23 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
     }
 
-    /** Whether every column of the primary key is set: without one the entity is a new row. */
+    /** Whether every property of the primary key is set: without one the entity is a new row. */
     private hasPrimaryKey(entity: ObjectLiteral): boolean {
-        return this.primaryColumns.length > 0 && this.primaryColumns.every((column) => !isUnset(entity[column]));
+        return this.primaryProperties.length > 0 && this.primaryProperties.every((property) => !isUnset(entity[property]));
     }
 
     private isSameRow(row: ObjectLiteral, entity: ObjectLiteral): boolean {
         return this.hasPrimaryKey(entity) &&
-            this.primaryColumns.every((column) => isEqual(row[column], entity[column]));
+            this.primaryProperties.every((property) => isEqual(row[property], entity[property]));
     }
 
     private get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
     }
 
-    /** Whether the single primary column holds a value `isId` accepts. */
+    /** Whether the single primary property holds a value `isId` accepts. */
     private isMatchable(row: ObjectLiteral): boolean {
-        const id = this.primaryColumn && row[this.primaryColumn];
+        const id = this.primaryProperty && row[this.primaryProperty];
 
         return typeof id !== 'string' || this.isId(id);
     }

@@ -63,8 +63,8 @@ describe('repository/module (primary key)', () => {
         }
     });
 
-    it('should provide the primary columns of the metadata', () => {
-        expect(lines.primaryKey).toEqual(['orderNumber', 'position']);
+    it('should provide the primary properties of the metadata', () => {
+        expect(lines.keyProperties).toEqual(['orderNumber', 'position']);
     });
 
     it('should return every child of to-many relations whatever their key', async () => {
@@ -131,7 +131,7 @@ describe('repository/module (primary key)', () => {
         expect(await lines.findManyBy({ orderNumber: '1' })).toHaveLength(1);
     });
 
-    it('should serve an entity without a primary column', async () => {
+    it('should serve an entity without a primary property', async () => {
         const overviews = new OverviewRepository(dataSource.getRepository(OverviewEntity));
 
         expect(await overviews.findOneByIdOrName('a')).toEqual({ name: 'a' });
@@ -142,7 +142,7 @@ describe('repository/module (primary key)', () => {
 
         await expect(overviews.findOneById('a')).rejects.toThrow(TypeError);
         await expect(overviews.findOneById('a'))
-            .rejects.toThrow('A lookup by id requires a single primary column, the overview has 0.');
+            .rejects.toThrow('A lookup by id requires a single primary property, the overview has 0.');
     });
 
     it('should keep the relation a key column shares its property with on a removal', async () => {

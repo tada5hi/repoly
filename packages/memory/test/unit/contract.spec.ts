@@ -17,7 +17,7 @@ defineEntityRepositoryContractSuite({
     setup: async () => ({
         repository: new MemoryEntityRepository<ContractEntity>({
             defaults: { scopeId: null, value: null },
-            scopeColumns: ['scopeId'],
+            scopeProperties: ['scopeId'],
             uniqueKeys: [['name', 'scopeId']],
         }),
     }),
@@ -27,12 +27,12 @@ defineEntityRepositoryPrimaryKeyContractSuite({
     name: 'memory',
     setup: async () => ({
         codes: new MemoryEntityRepository<ContractCodeEntity>({
-            primaryColumns: ['code'],
+            primaryProperties: ['code'],
             uniqueKeys: [['name']],
             defaults: { value: null },
         }),
         assignments: new MemoryEntityRepository<ContractAssignmentEntity>({
-            primaryColumns: ['accountId', 'roleId'],
+            primaryProperties: ['accountId', 'roleId'],
             uniqueKeys: [['value']],
             defaults: { value: null },
             entity: 'assignment',

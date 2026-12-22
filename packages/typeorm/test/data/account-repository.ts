@@ -21,7 +21,7 @@ export const ACCOUNT_ATTRIBUTE_STORE: AttributeStore = {
     properties: ['locale', 'theme', 'secret'],
     attributes: true,
     unhashed: ['secret'],
-    scopeColumns: ['tenantId'],
+    scopeProperties: ['tenantId'],
     customKeysMax: ACCOUNT_CUSTOM_KEYS_MAX,
 };
 
@@ -45,7 +45,7 @@ export class AccountRepository extends TypeormEntityRepository<AccountEntity> {
             alias: 'account',
             target: AccountEntity,
             entity: 'account',
-            requiredColumns: ['id'],
+            requiredProperties: ['id'],
             attributes: ACCOUNT_ATTRIBUTE_STORE,
             query: { schema: accountSchema, keyResolvers: ACCOUNT_KEY_RESOLVERS },
             ...options,

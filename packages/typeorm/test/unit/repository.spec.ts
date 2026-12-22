@@ -156,11 +156,11 @@ describe('repository/module', () => {
         it('should look up the configured name column', async () => {
             const { id } = await store({ secret: 'bar' });
 
-            expect((await build({ nameColumn: 'secret' }).findOneByName('bar'))?.id).toBe(id);
+            expect((await build({ nameProperty: 'secret' }).findOneByName('bar'))?.id).toBe(id);
         });
 
         it('should refuse a configured name column the entity does not have', async () => {
-            await expect(build({ nameColumn: 'title' }).findOneByName('foo')).rejects.toThrow(EntityPropertyNotFoundError);
+            await expect(build({ nameProperty: 'title' }).findOneByName('foo')).rejects.toThrow(EntityPropertyNotFoundError);
         });
 
         it('should look up by id only when the entity has no column of the default name', async () => {
@@ -206,7 +206,7 @@ describe('repository/module', () => {
         });
 
         it('should look up by id only without a name column', async () => {
-            const unnamed = build({ nameColumn: false });
+            const unnamed = build({ nameProperty: false });
             const { id } = await store();
 
             expect(await unnamed.findOneByName('foo')).toBeNull();
@@ -217,13 +217,13 @@ describe('repository/module', () => {
             expect(await unnamed.findOneByQuery(randomUUID())).toBeNull();
         });
 
-        it('should refuse a scope column that is not configured', async () => {
+        it('should refuse a scope property that is not configured', async () => {
             await store();
 
             await expect(users.findOneByName('foo', { scope: { tenant: 'a' } })).rejects.toThrow(TypeError);
             await expect(users.findOneByIdOrName('foo', { scope: { tenant: 'a' } })).rejects.toThrow(TypeError);
             await expect(users.findOneByQuery('foo', undefined, { scope: { tenant: 'a' } })).rejects.toThrow(TypeError);
-            await expect(build({ scopeColumns: undefined }).findOneByName('foo', { scope: { tenantId: 'a' } }))
+            await expect(build({ scopeProperties: undefined }).findOneByName('foo', { scope: { tenantId: 'a' } }))
                 .rejects.toThrow(TypeError);
         });
 
@@ -329,7 +329,7 @@ describe('repository/module', () => {
         });
     });
 
-    describe('requiredColumns', () => {
+    describe('requiredProperties', () => {
         it('should select nothing but the projection without them', async () => {
             await store();
 
@@ -341,7 +341,7 @@ describe('repository/module', () => {
 
         it('should keep them on a row whatever the projection names', async () => {
             const { id } = await store();
-            const repository = build({ requiredColumns: ['id', 'tenantId'] });
+            const repository = build({ requiredProperties: ['id', 'tenantId'] });
 
             const { data } = await repository.findMany(select('name'));
 
@@ -358,7 +358,7 @@ describe('repository/module', () => {
         it('should not narrow a read without a projection', async () => {
             await store();
 
-            const { data } = await build({ requiredColumns: ['tenantId'] }).findMany(new Query());
+            const { data } = await build({ requiredProperties: ['tenantId'] }).findMany(new Query());
 
             expect(data[0]).toMatchObject({
                 name: 'foo',
@@ -370,7 +370,7 @@ describe('repository/module', () => {
         it('should select a column that is hidden by default', async () => {
             await store({ secret: 'x' });
 
-            const repository = build({ requiredColumns: ['secret'] });
+            const repository = build({ requiredProperties: ['secret'] });
 
             expect((await repository.findMany(new Query())).data[0]?.secret).toBe('x');
             expect((await repository.findMany(select('name'))).data[0]?.secret).toBe('x');
@@ -379,7 +379,7 @@ describe('repository/module', () => {
         it('should keep a column the query reads for a condition or internally only', async () => {
             await store();
 
-            const { data } = await build({ requiredColumns: ['tenantId', 'groupId'] }).findMany(new Query({
+            const { data } = await build({ requiredProperties: ['tenantId', 'groupId'] }).findMany(new Query({
                 fields: new Fields([
                     new Field('name', undefined, eq('tenantId', 'a')),
                     new Field('groupId', undefined, undefined, undefined, true),
@@ -396,7 +396,7 @@ describe('repository/module', () => {
         it('should keep the condition of a required field', async () => {
             await store();
 
-            const { data } = await build({ requiredColumns: ['tenantId'] }).findMany(new Query({
+            const { data } = await build({ requiredProperties: ['tenantId'] }).findMany(new Query({
                 fields: new Fields([
                     new Field('name'),
                     new Field('tenantId', undefined, eq('name', 'bar')),
@@ -408,7 +408,7 @@ describe('repository/module', () => {
         });
 
         it('should refuse a column the entity does not have', async () => {
-            await expect(build({ requiredColumns: ['tenant'] }).findMany(new Query())).rejects.toThrow(TypeError);
+            await expect(build({ requiredProperties: ['tenant'] }).findMany(new Query())).rejects.toThrow(TypeError);
         });
     });
 
@@ -420,7 +420,7 @@ describe('repository/module', () => {
 
             // rapiq selects the column for the server and removes it again
             expect((await build({ query: { schema } }).findMany(new Query())).data[0]).not.toHaveProperty('secret');
-            expect((await build({ query: { schema }, requiredColumns: ['secret'] }).findMany(new Query())).data[0]?.secret)
+            expect((await build({ query: { schema }, requiredProperties: ['secret'] }).findMany(new Query())).data[0]?.secret)
                 .toBe('x');
         });
     });

@@ -126,7 +126,7 @@ describe('filters', () => {
     });
 
     it('should refuse a relation in a locking read, before any query', async () => {
-        const locked = new UserRepository(dataSource.getRepository(UserEntity), { lock: 'update' });
+        const locked = new UserRepository(dataSource.getRepository(UserEntity), { lock: 'write' });
 
         await dataSource.destroy();
 

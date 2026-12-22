@@ -22,7 +22,7 @@ export type AttributeStore = {
     /**
      * The column of a row that names its parent. The row entity declares a
      * many-to-one relation to the parent over it. The parent has a single
-     * primary column, of any name.
+     * primary property, of any name.
      */
     foreignKey: string,
     /**
@@ -43,13 +43,13 @@ export type AttributeStore = {
      */
     unhashed?: readonly string[],
     /**
-     * Columns copied from the parent onto each row a write stores: the names
-     * of columns both have, or a map of parent column to row column. A row a
+     * Properties copied from the parent onto each row a write stores: the names
+     * of properties both have, or a map of parent property to row property. A row a
      * write does not name keeps the values it has: a consumer whose parent
-     * can change such a column rewrites its rows itself. The attribute
+     * can change such a property rewrites its rows itself. The attribute
      * repository fills them from the parent. default: none
      */
-    scopeColumns?: readonly string[] | Readonly<Record<string, string>>,
+    scopeProperties?: readonly string[] | Readonly<Record<string, string>>,
     /**
      * A parent holds at most this many custom rows.
      * default: `ATTRIBUTE_CUSTOM_KEYS_MAX_DEFAULT` of `@repoly/core`
@@ -57,12 +57,12 @@ export type AttributeStore = {
     customKeysMax?: number,
 };
 
-/** The value of the single primary column of a parent. */
+/** The value of the single primary property of a parent. */
 export type AttributeParentId = string | number;
 
 /**
- * The parent of attribute rows by its property names: its primary column and
- * the columns the scope columns of the store copy.
+ * The parent of attribute rows by its property names: its primary property and
+ * the ones the scope properties of the store copy.
  */
 export type AttributeStoreParent = Record<string, unknown>;
 

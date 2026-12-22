@@ -17,7 +17,7 @@ import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capaci
 import { hydrateAttributeStore } from '../read/module';
 import {
     getAttributeParentColumn,
-    getAttributeScopeColumns,
+    getAttributeScopeProperties,
     getAttributesRelation,
     splitAttributeStoreInput,
 } from '../store/helpers';
@@ -28,7 +28,7 @@ import type { AttributeStoreSaveOptions } from './types';
 type ColumnMetadata = EntityMetadata['columns'][number];
 
 /**
- * The parent of the rows of an entity. A scope column the entity does not
+ * The parent of the rows of an entity. A scope property the entity does not
  * carry (a partial update, a default of the database) is read from its
  * stored row, so that the write does not clear it on the attribute rows.
  */
@@ -39,7 +39,7 @@ async function toParent(
 ): Promise<AttributeStoreParent> {
     const primaryColumn = getAttributeParentColumn(repository.manager, store);
     const id = primaryColumn.getEntityValue(row);
-    const columns = getAttributeScopeColumns(store).map(([column]) => column);
+    const columns = getAttributeScopeProperties(store).map(([column]) => column);
     const isPartial = columns.some((column) => typeof row[column] === 'undefined');
     const stored = isPartial && id !== null && typeof id !== 'undefined' ?
         await repository.findOne({
@@ -101,7 +101,7 @@ function touch(repository: Repository<ObjectLiteral>, entity: Record<string, unk
  * missing row, a gap lock on mysql that concurrent ones can deadlock on:
  * store a new entity with an id of its own through `insert`.
  *
- * The scope columns of the entity are copied onto the rows the write stores;
+ * The scope properties of the entity are copied onto the rows the write stores;
  * a row it does not name keeps the ones it has.
  *
  * Does not answer a unique violation with a conflict: call it through

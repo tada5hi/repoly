@@ -19,8 +19,8 @@ export class OrderLineRepository extends TypeormEntityRepository<OrderLineEntity
         });
     }
 
-    get primaryKey(): readonly string[] {
-        return this.primaryColumns;
+    get keyProperties(): readonly string[] {
+        return this.primaryProperties;
     }
 
     async findOneByQuery(idOrName: string, query?: IQuery): Promise<OrderLineEntity | null> {

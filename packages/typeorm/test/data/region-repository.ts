@@ -17,7 +17,7 @@ export const REGION_ATTRIBUTE_STORE: AttributeStore = {
     foreignKey: 'regionCode',
     properties: ['locale'],
     attributes: true,
-    scopeColumns: ['tenantId'],
+    scopeProperties: ['tenantId'],
     customKeysMax: 2,
 };
 
@@ -27,7 +27,7 @@ export class RegionRepository extends TypeormEntityRepository<RegionEntity> {
             alias: 'region',
             target: RegionEntity,
             entity: 'region',
-            requiredColumns: ['code'],
+            requiredProperties: ['code'],
             isId: (value) => /^[a-z]{2}$/.test(value),
             attributes: REGION_ATTRIBUTE_STORE,
             query: {

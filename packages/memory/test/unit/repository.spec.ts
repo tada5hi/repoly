@@ -41,7 +41,7 @@ describe('src/repository', () => {
             expect(repository.getAll()).toEqual([one, ...many]);
         });
 
-        it('should apply the defaults to a seeded row unless it names the column', () => {
+        it('should apply the defaults to a seeded row unless it names the property', () => {
             const repository = build({ defaults: { scopeId: null } });
 
             expect(repository.seed({ name: 'a' }).scopeId).toBeNull();
@@ -208,21 +208,21 @@ describe('src/repository', () => {
         });
     });
 
-    describe('primaryColumns', () => {
-        it('should refuse a lookup by id without a primary column', async () => {
-            const repository = build({ primaryColumns: [], entity: 'row' });
+    describe('primaryProperties', () => {
+        it('should refuse a lookup by id without a primary property', async () => {
+            const repository = build({ primaryProperties: [], entity: 'row' });
             const row = repository.seed({ name: 'a' });
 
             await expect(repository.findOneById('a')).rejects.toThrow(TypeError);
             await expect(repository.findOneById('a'))
-                .rejects.toThrow('A lookup by id requires a single primary column, the row has 0.');
+                .rejects.toThrow('A lookup by id requires a single primary property, the row has 0.');
             expect(await repository.findOneByIdOrName('a')).toEqual(row);
         });
     });
 
     describe('options', () => {
-        it('should look up the configured name column', async () => {
-            const repository = new MemoryEntityRepository<{ id: string, slug: string }>({ nameColumn: 'slug' });
+        it('should look up the configured name property', async () => {
+            const repository = new MemoryEntityRepository<{ id: string, slug: string }>({ nameProperty: 'slug' });
             const row = repository.seed({ slug: 'a' });
 
             expect(await repository.findOneByName('a')).toEqual(row);
@@ -230,7 +230,7 @@ describe('src/repository', () => {
         });
 
         it('should compare with the values of a scope and read no operators in them', async () => {
-            const repository = build({ scopeColumns: ['scopeId'] });
+            const repository = build({ scopeProperties: ['scopeId'] });
             const row = repository.seed({ name: 'a', scopeId: 'x' });
 
             expect(await repository.findOneByName('a', { scope: { scopeId: ['x', 'y'] } })).toEqual(row);
@@ -428,7 +428,7 @@ describe('src/repository', () => {
             const repository = new RoleRepository();
             const row = repository.seed({ name: 'role' });
 
-            expect(await repository.transaction((tx) => tx.findRole(), { lock: 'update' })).toEqual(row);
+            expect(await repository.transaction((tx) => tx.findRole(), { lock: 'write' })).toEqual(row);
         });
     });
 });

@@ -18,25 +18,25 @@ export type TypeormEntityRepositoryOptions = {
     /** The word for the entity in the message of a conflict (`The <entity> already exists.`). */
     entity: string,
     /**
-     * The column a lookup by name matches. `false`: the entity has no name,
+     * The property a lookup by name matches. `false`: the entity has no name,
      * `findOneByName` answers null and `findOneByIdOrName` is a lookup by the
      * primary key.
      * default: 'name', or `false` when the entity has no such column
      */
-    nameColumn?: string | false,
+    nameProperty?: string | false,
     /**
-     * The columns the `scope` of a lookup by name may hold. Any other one
+     * The properties the `scope` of a lookup by name may hold. Any other one
      * throws, so a typo can not widen a lookup. default: []
      */
-    scopeColumns?: string[],
+    scopeProperties?: string[],
     /**
-     * Columns every query read (`findMany`, `findOneWithQuery`) selects and
+     * Properties every query read (`findMany`, `findOneWithQuery`) selects and
      * leaves on the row, whatever the projection of the query names: what a
      * check on the row reads. A field condition of the query still hides its
-     * value. Name at least the primary columns: without a required column, a
+     * value. Name at least the primary properties: without a required property, a
      * projection that names only fields of a relation loses the row. default: []
      */
-    requiredColumns?: string[],
+    requiredProperties?: string[],
     /** The rapiq schema of the entity and what serves its keys. */
     query?: TypeormQueryOptions,
     /**
@@ -47,7 +47,7 @@ export type TypeormEntityRepositoryOptions = {
      */
     attributes?: AttributeStore,
     /**
-     * Whether a value can be one of the single primary column. A lookup by any
+     * Whether a value can be one of the single primary property. A lookup by any
      * other one answers null before the query, which a database may refuse to
      * run (postgres with a malformed uuid). A composite key is not checked.
      * default: `isUUID` of `@repoly/core`

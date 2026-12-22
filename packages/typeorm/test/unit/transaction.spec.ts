@@ -69,13 +69,13 @@ describe('repository/module: transaction', () => {
             await records.transaction(async (tx) => {
                 expect(tx).toBe(records);
                 expect((await tx.findOneById(id))?.id).toBe(id);
-            }, { lock: 'update', join: false });
+            }, { lock: 'write', join: false });
         });
     });
 
     describe.skipIf(!isRowLockSupported(databaseType))('with row locks', () => {
         describe('lock', () => {
-            it.each<EntityRepositoryLockMode>(['update', 'no-key-update'])('should lock the row a single-row read loads (%s)', async (lock) => {
+            it.each<EntityRepositoryLockMode>(['write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
                 const { id } = await store();
                 const other = await store('bar');
 
@@ -104,13 +104,13 @@ describe('repository/module: transaction', () => {
                     second = records.transaction(async (other) => {
                         await increment(other, id);
                         order.push('second');
-                    }, { lock: 'update' });
+                    }, { lock: 'write' });
 
                     await waitForBlockedStatement(dataSource);
 
                     await tx.save(tx.merge(entity!, { value: '1' }));
                     order.push('first');
-                }, { lock: 'update' });
+                }, { lock: 'write' });
 
                 try {
                     await first;
@@ -128,7 +128,7 @@ describe('repository/module: transaction', () => {
 
                 await Promise.all(Array.from({ length: 5 }, () => records.transaction(
                     (tx) => increment(tx, id),
-                    { lock: 'no-key-update' },
+                    { lock: 'write-non-key' },
                 )));
 
                 expect((await records.findOneById(id))?.value).toBe('5');
@@ -160,7 +160,7 @@ describe('repository/module: transaction', () => {
                     expect(entity?.group).toEqual(group);
                     expect(await isRowLocked(dataSource, MemberEntity, id)).toBe(true);
                     expect(await isRowLocked(dataSource, GroupEntity, group.id)).toBe(false);
-                }, { lock: 'update' });
+                }, { lock: 'write' });
             });
         });
 
@@ -169,7 +169,7 @@ describe('repository/module: transaction', () => {
                 .getRepository(TokenEntity)
                 .insert({ name: 'token', userId });
 
-            it.skipIf(databaseType !== 'postgres')('should not wait under no-key-update', async () => {
+            it.skipIf(databaseType !== 'postgres')('should not wait under write-non-key', async () => {
                 const { id } = await users.insert(users.create({ name: 'foo' }));
 
                 await users.transaction(async (tx) => {
@@ -177,7 +177,7 @@ describe('repository/module: transaction', () => {
                     await insertToken(id);
 
                     expect(await isRowLocked(dataSource, UserEntity, id)).toBe(true);
-                }, { lock: 'no-key-update' });
+                }, { lock: 'write-non-key' });
             });
 
             it.skipIf(databaseType !== 'postgres')('should wait under update', async () => {
@@ -194,7 +194,7 @@ describe('repository/module: transaction', () => {
 
                     await waitForBlockedStatement(dataSource);
                     expect(isInserted).toBe(false);
-                }, { lock: 'update' });
+                }, { lock: 'write' });
 
                 try {
                     await transaction;
@@ -211,7 +211,7 @@ describe('repository/module: transaction', () => {
                 const { id } = await store();
 
                 await records.transaction(async (tx) => {
-                    await tx.transaction((nested) => nested.findOneBy({ id }), { lock: 'update' });
+                    await tx.transaction((nested) => nested.findOneBy({ id }), { lock: 'write' });
 
                     // the lock belongs to the outer transaction
                     expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(true);
@@ -227,7 +227,7 @@ describe('repository/module: transaction', () => {
 
                         expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(true);
                     }, { join });
-                }, { lock: 'update' });
+                }, { lock: 'write' });
             });
 
             it('should take no lock in a nested transaction that asks for none', async () => {
@@ -237,7 +237,7 @@ describe('repository/module: transaction', () => {
                     await tx.transaction((nested) => nested.findOneBy({ id }), { lock: 'none' });
 
                     expect(await isRowLocked(dataSource, RecordEntity, id)).toBe(false);
-                }, { lock: 'update' });
+                }, { lock: 'write' });
             });
 
             it('should join a transaction the repository did not open', async () => {
@@ -386,7 +386,7 @@ describe('repository/module: transaction', () => {
 
                     // the unique index answers for the row of the transaction
                     await tx.insert(tx.create({ name: 'own', scopeId: 'a' }));
-                }, { lock: 'update' })).rejects.toBeInstanceOf(EntityConflictError);
+                }, { lock: 'write' })).rejects.toBeInstanceOf(EntityConflictError);
 
                 expect(await names()).toEqual(['foo']);
             });

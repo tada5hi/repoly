@@ -18,28 +18,28 @@ import type { SelectQueryBuilder } from 'typeorm';
 import type { ApplyQueryOptions, ApplyQueryOutput, FetchManyOutput } from './types';
 
 /**
- * Add the columns to a projection. A field the query holds already keeps its
+ * Add the properties to a projection. A field the query holds already keeps its
  * condition, but is no longer internal, which would remove it after the fetch.
  */
-function requireFields(query: IQuery, columns: string[]): IQuery {
+function requireFields(query: IQuery, properties: string[]): IQuery {
     const fields = query.fields.value;
     const isIncluded = (name?: string) => fields.some((field) => (
         field.operator !== FieldOperator.EXCLUDE && (!name || field.name === name)
     ));
 
     // without a projection every column is read, and a field would narrow that
-    if (columns.length === 0 || !isIncluded()) {
+    if (properties.length === 0 || !isIncluded()) {
         return query;
     }
 
     return new Query({
         fields: new Fields([
-            ...fields.map((field) => (field.internal && columns.includes(field.name) ?
+            ...fields.map((field) => (field.internal && properties.includes(field.name) ?
                 new Field(field.name, field.operator, field.condition, field.nameSuffixCondition) :
                 field)),
-            ...columns
-                .filter((column) => !isIncluded(column))
-                .map((column) => new Field(column)),
+            ...properties
+                .filter((property) => !isIncluded(property))
+                .map((property) => new Field(property)),
         ]),
         filters: query.filters,
         relations: query.relations,
@@ -50,15 +50,15 @@ function requireFields(query: IQuery, columns: string[]): IQuery {
     });
 }
 
-/** Select the required columns that a read of every column leaves out (`select: false`). */
-function selectHiddenColumns(queryBuilder: SelectQueryBuilder<any>, columns: string[]): void {
+/** Select the required properties that a read of every column leaves out (`select: false`). */
+function selectHiddenColumns(queryBuilder: SelectQueryBuilder<any>, properties: string[]): void {
     const { alias, expressionMap } = queryBuilder;
 
-    for (const name of columns) {
+    for (const name of properties) {
         const column = expressionMap.mainAlias?.metadata.findColumnWithPropertyPath(name);
 
         if (!column) {
-            throw new TypeError(`The required column ${name} is no column of ${alias}.`);
+            throw new TypeError(`The required property ${name} is no column of ${alias}.`);
         }
 
         if (!column.isSelect) {
@@ -82,10 +82,10 @@ export function applyQuery(
     query: IQuery = new Query(),
     options: ApplyQueryOptions = {},
 ): ApplyQueryOutput {
-    const { requiredColumns = [], ...adapterOptions } = options;
+    const { requiredProperties = [], ...adapterOptions } = options;
 
     // before the adapter runs: it removes a column again that it selected itself
-    selectHiddenColumns(queryBuilder, requiredColumns);
+    selectHiddenColumns(queryBuilder, requiredProperties);
 
     const adapter = new TypeormAdapter({
         ...adapterOptions,
@@ -103,7 +103,7 @@ export function applyQuery(
         },
     });
 
-    const { pagination, complete } = adapter.execute(requireFields(query, requiredColumns));
+    const { pagination, complete } = adapter.execute(requireFields(query, requiredProperties));
 
     return { pagination, complete };
 }

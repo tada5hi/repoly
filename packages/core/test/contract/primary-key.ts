@@ -335,7 +335,7 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
 
                 await expect(assignments.findOneById('a')).rejects.toThrow(TypeError);
                 await expect(assignments.findOneById('a'))
-                    .rejects.toThrow('A lookup by id requires a single primary column, the assignment has 2.');
+                    .rejects.toThrow('A lookup by id requires a single primary property, the assignment has 2.');
             });
 
             it('should look up an id or name by the name only', async () => {

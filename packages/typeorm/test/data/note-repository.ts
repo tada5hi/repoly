@@ -24,8 +24,8 @@ export class NoteRepository extends TypeormEntityRepository<NoteEntity> {
             alias: 'note',
             target: NoteEntity,
             entity: 'note',
-            nameColumn: false,
-            requiredColumns: ['id'],
+            nameProperty: false,
+            requiredProperties: ['id'],
             query: {
                 schema: noteSchema,
                 registry,

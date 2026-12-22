@@ -16,7 +16,7 @@ export class OrderRepository extends TypeormEntityRepository<OrderEntity> {
             alias: 'order',
             target: OrderEntity,
             entity: 'order',
-            requiredColumns: ['number'],
+            requiredProperties: ['number'],
             isId: (value) => /^\d+$/.test(value),
         });
     }

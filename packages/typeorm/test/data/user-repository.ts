@@ -24,7 +24,7 @@ export class UserRepository extends TypeormEntityRepository<UserEntity> {
             alias: 'user',
             target: UserEntity,
             entity: 'user',
-            scopeColumns: ['tenantId'],
+            scopeProperties: ['tenantId'],
             ...options,
         });
     }
