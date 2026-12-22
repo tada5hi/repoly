@@ -547,6 +547,41 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 }
             });
 
+            it('should never read the value of a built condition as operators', async () => {
+                await store();
+
+                for (const where of [eq('name', { $ne: 'x' }), inArray('name', [{ $ne: 'x' }])]) {
+                    await expect(repository.findOneBy(where)).rejects.toThrow(TypeError);
+                    await expect(repository.findManyBy(where)).rejects.toThrow(TypeError);
+                }
+            });
+
+            it('should refuse a condition that is neither a record nor built', async () => {
+                await store();
+
+                for (const where of [new Date(), new Map([['name', 'x']]), Promise.resolve({ name: 'x' })]) {
+                    await expect(repository.findOneBy(where as {})).rejects.toThrow(TypeError);
+                    await expect(repository.findManyBy(where as {})).rejects.toThrow(TypeError);
+                }
+            });
+
+            it('should refuse an id no row can have where it is not required', async () => {
+                const data = await store();
+
+                for (const where of [
+                    or(eq('id', 'foo'), eq('name', 'foo')),
+                    and(eq('name', 'foo'), or(inArray('id', [data.id, 'foo']), eq('name', 'foo'))),
+                    not(eq('id', 'foo')),
+                    ne('id', 'foo'),
+                    { id: { $nin: ['foo'] } },
+                ]) {
+                    await expect(repository.findOneBy(where)).rejects.toThrow();
+                    await expect(repository.findManyBy(where)).rejects.toThrow();
+                }
+
+                expect(await repository.findManyBy(or(eq('id', data.id), eq('name', 'x')))).toEqual([data]);
+            });
+
             it('should match nothing with a built condition that requires an id no row can have', async () => {
                 const data = await store();
 
@@ -584,6 +619,13 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 });
                 expect((await repository.findMany({ filters: or(eq('name', 'b'), eq('name', 'd')) })).data).toEqual([b]);
                 expect((await repository.findMany(new Query({ filters: defineFilters({ name: 'b' }) }))).data).toEqual([b]);
+            });
+
+            it('should refuse a grouped query', async () => {
+                await store();
+
+                await expect(repository.findMany({ groups: ['name'], aggregates: ['count'] })).rejects.toThrow();
+                await expect(repository.findMany({ aggregates: ['count'] })).rejects.toThrow();
             });
 
             it('should refuse an undefined value of the filters of a build input', async () => {
