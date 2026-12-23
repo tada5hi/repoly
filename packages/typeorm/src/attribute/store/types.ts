@@ -17,7 +17,10 @@ import type { EntityTarget } from 'typeorm';
  * where `Department` is stored ends in a conflict there.
  */
 export type AttributeStore = {
-    /** The entity of the rows (see `AttributeEntity`). */
+    /**
+     * The entity of the rows. It has a column for each property of
+     * `AttributeRow`, under any database name, and the one of `foreignKey`.
+     */
     target: EntityTarget<any>,
     /**
      * The property of a row that names its parent. The row entity declares a

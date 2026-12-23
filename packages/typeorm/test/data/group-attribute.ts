@@ -12,7 +12,7 @@ import {
     ManyToOne,
     Unique,
 } from 'typeorm';
-import { AttributeEntity } from '../../src';
+import { AttributeEntity } from './attribute';
 import { GroupEntity } from './group';
 
 /** The rows of a parent without an update date and without a scope. */

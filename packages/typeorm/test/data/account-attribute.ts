@@ -12,7 +12,7 @@ import {
     ManyToOne,
     Unique,
 } from 'typeorm';
-import { AttributeEntity } from '../../src';
+import { AttributeEntity } from './attribute';
 import { AccountEntity } from './account';
 import { AccountContact } from './account-contact';
 
