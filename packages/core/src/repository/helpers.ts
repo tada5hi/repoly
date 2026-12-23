@@ -25,7 +25,7 @@ import {
     isFilters,
     isQuery,
 } from '@rapiq/core';
-import type { ObjectLiteral } from './types';
+import type { EntityRepositoryRemoveManyOptions, ObjectLiteral } from './types';
 
 function assertOperand(field: string, value: unknown): void {
     if (typeof value === 'undefined' || (Array.isArray(value) && value.includes(undefined))) {
@@ -260,4 +260,19 @@ export function dropUnmatchableIds(
     const output = dropUnmatchable(filters, primaryProperty, (value) => typeof value !== 'string' || isId(value));
 
     return output && defineFilters(output);
+}
+
+/**
+ * The number of rows `removeMany` removes per statement.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when the option is no positive integer.
+ */
+export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryRemoveManyOptions = {}): number {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+        throw new TypeError(`The chunk size ${chunkSize} is no positive integer.`);
+    }
+
+    return chunkSize;
 }

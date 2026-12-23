@@ -28,6 +28,7 @@ import {
 import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
+    EntityRepositoryRemoveManyOptions,
     EntityRepositoryTransactionOptions,
     IEntityRepository,
     ObjectLiteral,
@@ -38,6 +39,7 @@ import {
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
+    resolveChunkSize,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
@@ -205,6 +207,30 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         if (index !== -1) {
             this.store.splice(index, 1);
         }
+    }
+
+    /** Runs `save` per entity in a transaction, and waits for an open one of another flow. */
+    async saveMany(entities: T[]): Promise<T[]> {
+        return this.transaction(async (repository) => {
+            const output: T[] = [];
+
+            for (const entity of entities) {
+                output.push(await repository.save(entity));
+            }
+
+            return output;
+        });
+    }
+
+    /** Runs `remove` per entity in a transaction. The chunk size is checked, but has no effect. */
+    async removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void> {
+        resolveChunkSize(options);
+
+        await this.transaction(async (repository) => {
+            for (const entity of entities) {
+                await repository.remove(entity);
+            }
+        });
     }
 
     async validateRelations(data: Partial<T>): Promise<void> {

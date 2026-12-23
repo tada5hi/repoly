@@ -307,6 +307,35 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await assignments.findManyBy({})).toEqual([data]);
             });
 
+            it('should save and remove many entities by it', async () => {
+                const data = {
+                    accountId: 'a', 
+                    roleId: 'x', 
+                    value: null, 
+                };
+                const other = {
+                    accountId: 'a', 
+                    roleId: 'y', 
+                    value: null, 
+                };
+
+                await assignments.saveMany([assignments.create(data), assignments.create(other)]);
+                await assignments.saveMany([assignments.create({ ...data, value: 'new' })]);
+
+                expect(await assignments.findOneBy({ accountId: 'a', roleId: 'x' })).toEqual({ ...data, value: 'new' });
+
+                const third = {
+                    accountId: 'b', 
+                    roleId: 'x', 
+                    value: null, 
+                };
+
+                await assignments.saveMany([assignments.create(third)]);
+                await assignments.removeMany([data, third]);
+
+                expect(await assignments.findManyBy({})).toEqual([other]);
+            });
+
             it('should find by a part of the key, whatever its shape', async () => {
                 await store('a', 'x');
                 await store('a', 'y');

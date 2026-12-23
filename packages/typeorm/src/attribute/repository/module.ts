@@ -6,7 +6,8 @@
  */
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
-import { and, eq } from '@rapiq/core';
+import { and, eq, inArray } from '@rapiq/core';
+import type { EntityRepositoryRemoveManyOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -15,6 +16,8 @@ import {
     decodeAttributeValue,
     defineEntityFilters,
     encodeAttributeValue,
+    isUUID,
+    resolveChunkSize,
 } from 'repoly';
 import type {
     EntityManager,
@@ -23,7 +26,7 @@ import type {
     SelectQueryBuilder,
 } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
-import { insertEntity, resolveLockMode } from '../../repository/helpers';
+import { bindRepository, insertEntity, resolveLockMode } from '../../repository/helpers';
 import { TypeormEntityRepository } from '../../repository/module';
 import { runInTransaction } from '../../transaction/module';
 import { createAttributeCapacityError, readAttributeParent } from '../capacity/module';
@@ -112,6 +115,23 @@ export abstract class TypeormAttributeRepository<
         }
     }
 
+    /** Internal rows are ignored, as by `remove`. */
+    override async removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void> {
+        const chunkSize = resolveChunkSize(options);
+        const ids = entities.map(({ id }) => id).filter((id) => !!id);
+        const customIds = new Set<string>();
+        // a database compares a uuid without regard to case
+        const normalize = (id: string) => (isUUID(id) ? id.toLowerCase() : id);
+
+        for (let i = 0; i < ids.length; i += chunkSize) {
+            const rows = await super.findManyBy(this.restrictToCustomRows(inArray('id', ids.slice(i, i + chunkSize))));
+
+            rows.forEach(({ id }) => customIds.add(normalize(id)));
+        }
+
+        await super.removeMany(entities.filter(({ id }) => !!id && customIds.has(normalize(id))), { chunkSize });
+    }
+
     protected override async saveRow(entity: T): Promise<T> {
         return this.writeCustomRow(entity, false);
     }
@@ -181,9 +201,7 @@ export abstract class TypeormAttributeRepository<
             (await this.findStoredRow(this.repository, entity.id, false))[foreignKey];
 
         const run = async (transaction: EntityManager): Promise<T> => {
-            const repository: Repository<T> = transaction === manager ?
-                this.repository :
-                transaction.withRepository(this.repository);
+            const repository: Repository<T> = bindRepository(transaction, this.repository);
 
             // the first read of the transaction, when this write opened it
             let parentId = givenParentId;

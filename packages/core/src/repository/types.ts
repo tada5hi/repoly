@@ -68,6 +68,11 @@ export type EntityRepositoryTransactionOptions = {
     join?: boolean,
 };
 
+export type EntityRepositoryRemoveManyOptions = {
+    /** Rows removed per statement, a positive integer. default: 500 */
+    chunkSize?: number,
+};
+
 /**
  * A read that finds nothing answers `null`, it never throws. The primary key
  * is the one of the entity: a single property of any name, or several.
@@ -170,6 +175,27 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
 
     /** Removing an entity that is not stored is a no-op. The entity passed keeps its primary key. */
     remove(entity: T): Promise<void>;
+
+    /**
+     * `save` for many entities, all or nothing: when one is refused, none is
+     * stored. Inside of an open transaction, discarding what was written is
+     * left to that one, as for a joined callback of `transaction`.
+     *
+     * Answers the entities in the order passed. Pass each entity once. The
+     * order of the writes is the one of the implementation: do not rely on one
+     * entity freeing the unique key of another.
+     *
+     * @throws EntityConflictError when a unique key is already stored.
+     */
+    saveMany(entities: T[]): Promise<T[]>;
+
+    /**
+     * `remove` for many entities, all or nothing as `saveMany`. One that is
+     * not stored is ignored. Pass each entity once.
+     *
+     * @throws TypeError when `chunkSize` is no positive integer.
+     */
+    removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void>;
 
     /**
      * Check that every relation `data` refers to, by its reference value (e.g.

@@ -711,6 +711,97 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
             });
         });
 
+        describe('saveMany', () => {
+            it('should insert and update entities, and answer them in their order', async () => {
+                const stored = await store({
+                    name: 'a', 
+                    scopeId: 'x', 
+                    value: 'old', 
+                });
+                const inserted = buildData({ name: 'b', value: '1' });
+
+                const output = await repository.saveMany([
+                    repository.create(inserted),
+                    repository.create({ id: stored.id, name: 'c' }),
+                    repository.create({ name: 'd' }),
+                ]);
+
+                expect(output.map((entity) => entity.name)).toEqual(['b', 'c', 'd']);
+                expect(isUUID(output[2]!.id)).toBe(true);
+                expect(await repository.findOneById(inserted.id)).toEqual(inserted);
+                expect(await repository.findOneById(stored.id)).toEqual({ ...stored, name: 'c' });
+                expect(await repository.findOneById(output[2]!.id)).toEqual(output[2]);
+            });
+
+            it('should leave a nullable property absent that an update did not carry', async () => {
+                const a = await store({ name: 'a', value: '1' });
+                const b = await store({ name: 'b', value: '2' });
+                const entities = [a, b].map(({ id, name }) => repository.create({ id, name: `${name}!` }));
+
+                await repository.saveMany(await repository.saveMany(entities));
+
+                expect(await repository.findOneById(a.id)).toEqual({ ...a, name: 'a!' });
+                expect(await repository.findOneById(b.id)).toEqual({ ...b, name: 'b!' });
+            });
+
+            it('should store none when one is refused', async () => {
+                const taken = await store({ name: 'taken', scopeId: 'a' });
+                const other = await store({ name: 'other', scopeId: 'a' });
+
+                await expect(repository.saveMany([
+                    repository.create({ ...other, value: 'new' }),
+                    repository.create(buildData({ name: 'b', scopeId: 'a' })),
+                    repository.create(buildData({ name: 'taken', scopeId: 'a' })),
+                ])).rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(ids(await repository.findManyBy({}))).toEqual(ids([taken, other]));
+                expect(await repository.findOneById(other.id)).toEqual(other);
+            });
+
+            it('should do nothing without an entity', async () => {
+                expect(await repository.saveMany([])).toEqual([]);
+            });
+        });
+
+        describe('removeMany', () => {
+            it.each([undefined, 1, 2, 10])('should remove the entities and keep their ids (chunk size %s)', async (chunkSize) => {
+                const stored = [
+                    await store({ name: 'a' }),
+                    await store({ name: 'b' }),
+                    await store({ name: 'c' }),
+                ];
+                const other = await store({ name: 'other' });
+                const entities = await repository.findManyBy({ name: ['a', 'b', 'c'] });
+
+                await repository.removeMany(entities, { chunkSize });
+
+                expect(ids(entities)).toEqual(ids(stored));
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it('should ignore an entity that is not stored', async () => {
+                const data = await store();
+                const other = await store({ name: 'other' });
+
+                await repository.removeMany([]);
+                await repository.removeMany([
+                    repository.create(buildData()),
+                    repository.create({ name: 'other' }),
+                    repository.create({ ...other, id: 'foo' }),
+                    repository.create(data),
+                ]);
+
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it.each([0, -1, 1.5, NaN])('should refuse a chunk size of %s', async (chunkSize) => {
+                const data = await store();
+
+                await expect(repository.removeMany([data], { chunkSize })).rejects.toThrow(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+        });
+
         describe('transaction', () => {
             it('should commit the writes and return the result of the callback', async () => {
                 const updated = await store({ name: 'updated' });
@@ -844,6 +935,34 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 });
 
                 expect(ids(await repository.findManyBy({}))).toEqual(ids([inner, outer]));
+            });
+
+            it('should write many entities in the transaction', async () => {
+                const removed = await store({ name: 'removed' });
+                const data = buildData({ name: 'a' });
+
+                await repository.transaction(async (tx) => {
+                    await tx.saveMany([tx.create(data)]);
+                    await tx.removeMany([removed]);
+
+                    expect(await tx.findManyBy({})).toEqual([data]);
+                });
+
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.runIf(rollback)('should undo a write of many entities with the transaction', async () => {
+                const data = await store({ name: 'a' });
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.saveMany([tx.create(buildData({ name: 'b' }))]);
+                    await tx.removeMany([data]);
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findManyBy({})).toEqual([data]);
             });
 
             it.runIf(rollback)('should undo a nested transaction with the outer one', async () => {
