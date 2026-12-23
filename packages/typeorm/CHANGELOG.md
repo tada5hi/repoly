@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.2.0](https://github.com/tada5hi/repoly/compare/typeorm-v0.1.0...typeorm-v0.2.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* an implementation of IEntityRepository has to add saveMany and removeMany. An override of beforeRemove in @repoly/typeorm has to write through the manager it is handed, not through this.repository, and needs a typeorm repository that can be rebuilt on another manager.
+* **typeorm:** AttributeEntity is removed. Declare the columns id, name, kind, valueType, value and valueHash (nullable, select: false) and the index over kind, name and valueHash in an entity or base class of your own.
+
+### Features
+
+* add bulk writes, an atomic remove and case-sensitive filters ([#22](https://github.com/tada5hi/repoly/issues/22)) ([b362b94](https://github.com/tada5hi/repoly/commit/b362b9468587d30aef3b51eca3f446b317dbf838))
+* **typeorm:** let the consumer declare the attribute entity ([#15](https://github.com/tada5hi/repoly/issues/15)) ([769371f](https://github.com/tada5hi/repoly/commit/769371fff594812eb6506c108aac93221cb21209)), refs [#11](https://github.com/tada5hi/repoly/issues/11)
+
+
+### Bug Fixes
+
+* **typeorm:** accept an unchanged attribute value over the bound ([#14](https://github.com/tada5hi/repoly/issues/14)) ([c8c4c10](https://github.com/tada5hi/repoly/commit/c8c4c10bea039806c5e6bc6019a2e932b7ac3b50))
+* **typeorm:** save an entity with an unchanged custom value over the bound ([#21](https://github.com/tada5hi/repoly/issues/21)) ([634e509](https://github.com/tada5hi/repoly/commit/634e50990a87fbc3a6965f309130f30269714cbe))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * repoly bumped from ^0.1.0 to ^0.2.0
+
 ## 0.1.0 (2026-12-22)
 
 
