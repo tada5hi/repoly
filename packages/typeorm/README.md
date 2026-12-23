@@ -176,7 +176,7 @@ Protected methods to override or call in a subclass:
 | `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
-| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. Write through `manager`, never through `this.repository`: that is not undone when the row is refused, and takes a second connection, on which concurrent removals can block each other for good once the pool is used up. |
+| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
 | `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |

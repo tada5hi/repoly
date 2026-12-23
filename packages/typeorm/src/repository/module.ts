@@ -184,19 +184,16 @@ export abstract class TypeormEntityRepository<
     }
 
     async remove(entity: T): Promise<void> {
-        if (this.isRemovable(entity)) {
-            await this.removeRows([entity], (repository) => repository.remove(entity));
-        }
+        await this.removeRows([entity], 1);
     }
 
     /**
-     * With an attribute store or an override of `saveRow` the rows are written one after
-     * another by `saveRow`, on the instance of `withManager`, and the chunk size
-     * has no effect. An override of
-     * `save` is not run: override this as well.
+     * With an attribute store or an override of `saveRow` the rows are written
+     * one after another by `saveRow`, on the instance of `withManager`, and the
+     * chunk size has no effect. An override of `save` is not run: override this
+     * as well.
      *
-     * On better-sqlite3, which shares one connection, a refused write also
-     * undoes what others wrote on it meanwhile.
+     * On better-sqlite3 all or nothing holds for one write at a time: see `runBound`.
      */
     async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
         const chunkSize = resolveChunkSize(options);
@@ -207,7 +204,6 @@ export abstract class TypeormEntityRepository<
 
         // a bulk write would skip them
         const isPlain = !this.options.attributes && this.saveRow === TypeormEntityRepository.prototype.saveRow;
-
         const restore = rememberProperties(entities);
 
         try {
@@ -215,10 +211,7 @@ export abstract class TypeormEntityRepository<
                 return await this.persist(() => saveEntities(this.repository, entities, chunkSize));
             }
 
-            return await this.persist(() => this.runAtomic(async (manager) => {
-                const instance = manager === this.repository.manager ?
-                    this :
-                    this.withManager(manager, this.options.lock ?? 'none');
+            return await this.persist(() => this.runBound(async (instance) => {
                 const output: T[] = [];
 
                 for (const entity of entities) {
@@ -239,14 +232,7 @@ export abstract class TypeormEntityRepository<
      * override of `remove` is not run: override this as well.
      */
     async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
-        const chunkSize = resolveChunkSize(options);
-        // a composite key takes a nested condition per row, whose depth sqlite bounds
-        const chunk = this.primaryProperty ? chunkSize : Math.min(chunkSize, 500);
-        const removable = entities.filter((entity) => this.isRemovable(entity));
-
-        if (removable.length > 0) {
-            await this.removeRows(removable, (repository) => repository.remove(removable, { chunk }));
-        }
+        await this.removeRows(entities, resolveChunkSize(options));
     }
 
     /**
@@ -540,12 +526,10 @@ export abstract class TypeormEntityRepository<
 
     /**
      * Runs before a row is removed, e.g. to remove the rows that depend on it,
-     * in the transaction of the removal. Write through `manager`, never
-     * through `this.repository`: that takes a second connection while the
-     * transaction holds one, so concurrent removals can wait for each other
-     * forever once the pool is used up, and it is not undone when the row is
-     * refused. Keep the hook short on better-sqlite3, which shares one
-     * connection: a rollback also undoes what others wrote on it meanwhile.
+     * in the transaction of the removal: when the row is refused, what the hook
+     * wrote is undone. It runs on the instance of `withManager`, as a callback
+     * of `transaction` does, so write through `this.repository` or `manager`,
+     * which is the one of it, and keep no state on the instance.
      */
     protected async beforeRemove(_entity: T, _manager: EntityManager): Promise<void> {
         // nothing by default
@@ -654,28 +638,31 @@ export abstract class TypeormEntityRepository<
         return hasPrimaryKey(metadata, entity) && (typeof id !== 'string' || this.isId(id));
     }
 
-    /** Run `beforeRemove` for each entity and the removal in one transaction. */
-    private async removeRows(entities: T[], remove: (repository: R) => Promise<unknown>): Promise<void> {
+    /** Remove the rows of the entities, after `beforeRemove` of each in the same transaction. */
+    private async removeRows(entities: T[], chunk: number): Promise<void> {
+        const removable = entities.filter((entity) => this.isRemovable(entity));
+
+        if (removable.length === 0) {
+            return;
+        }
+
         // typeorm clears it, the contract keeps it, also when a later row is refused
-        const restores = entities.map((entity) => rememberPrimaryKey(this.repository.metadata, entity));
+        const restores = removable.map((entity) => rememberPrimaryKey(this.repository.metadata, entity));
 
         try {
-            // without a hook the transaction of typeorm is enough, and the
-            // typeorm repository may be a class that can not be rebuilt
+            // the transaction of typeorm is enough, and the class may be one `withManager` can not build
             if (this.beforeRemove === TypeormEntityRepository.prototype.beforeRemove) {
-                await remove(this.repository);
+                await this.repository.remove(removable, { chunk });
 
                 return;
             }
 
-            await this.runAtomic(async (manager) => {
-                const repository = bindRepository(manager, this.repository);
-
-                for (const entity of entities) {
-                    await this.beforeRemove(entity, manager);
+            await this.runBound(async (instance) => {
+                for (const entity of removable) {
+                    await instance.beforeRemove(entity, instance.repository.manager);
                 }
 
-                await remove(repository);
+                await instance.repository.remove(removable, { chunk });
             });
         } finally {
             restores.forEach((restore) => restore());
@@ -684,15 +671,26 @@ export abstract class TypeormEntityRepository<
 
     /**
      * Run a write of several statements in a transaction, joined when one is
-     * open. Other than `runInTransaction` it opens one on better-sqlite3 too,
-     * as `save` and `remove` of typeorm do for theirs.
+     * open, on the instance bound to it.
+     *
+     * Other than `runInTransaction` it opens one on better-sqlite3 too, whose
+     * only connection every flow shares, by the rule of `save` and `remove` of
+     * typeorm: one that any flow has open is joined. Another one next to it
+     * fails or nests in it. So parallel writes there share a commit and a rollback.
      */
-    private async runAtomic<O>(fn: (manager: EntityManager) => Promise<O>): Promise<O> {
+    private async runBound<O>(fn: (instance: this) => Promise<O>): Promise<O> {
         const { manager } = this.repository;
+        const run = (transaction: EntityManager) => fn(transaction === manager ?
+            this :
+            this.withManager(transaction, this.options.lock ?? 'none'));
 
-        return isRowLockSupported(this.dataSource) || manager.queryRunner?.isTransactionActive ?
-            runInTransaction(manager, fn) :
-            manager.transaction(fn);
+        if (isRowLockSupported(this.dataSource)) {
+            return runInTransaction(manager, run);
+        }
+
+        const { isTransactionActive } = manager.queryRunner ?? this.dataSource.createQueryRunner();
+
+        return isTransactionActive ? run(manager) : manager.transaction(run);
     }
 
     /** With an attribute store, the row and its attribute rows are written in one transaction. */

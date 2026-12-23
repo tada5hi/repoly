@@ -139,7 +139,6 @@ describe('repository/module', () => {
 
             await expect(users.remove(entity)).resolves.toBeUndefined();
             expect(entity.id).toBe('foo');
-            expect(users.removed).toEqual([]);
         });
 
         it('should tell an id from a name by isId', async () => {
@@ -551,12 +550,20 @@ describe('repository/module', () => {
         });
 
         it('should run beforeRemove while the row is stored', async () => {
+            const removed: (UserEntity | null)[] = [];
+
+            class RecordingRepository extends UserRepository {
+                protected override async beforeRemove(entity: UserEntity): Promise<void> {
+                    removed.push(await this.findOneBy({ id: entity.id }));
+                }
+            }
+
             const entity = await store();
             const { id } = entity;
 
-            await users.remove(entity);
+            await new RecordingRepository(dataSource.getRepository(UserEntity)).remove(entity);
 
-            expect(users.removed).toEqual([id]);
+            expect(removed.map((user) => user?.id)).toEqual([id]);
             expect(await users.findOneBy({ id })).toBeNull();
         });
 

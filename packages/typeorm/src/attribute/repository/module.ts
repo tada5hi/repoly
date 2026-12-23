@@ -6,7 +6,7 @@
  */
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
-import { and, eq, inArray } from '@rapiq/core';
+import { and, eq } from '@rapiq/core';
 import type { EntityRepositoryChunkOptions } from 'repoly';
 import {
     AttributeKind,
@@ -15,8 +15,6 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
-    isUUID,
-    resolveChunkSize,
 } from 'repoly';
 import type {
     EntityManager,
@@ -101,35 +99,23 @@ export abstract class TypeormAttributeRepository<
 
     /** An internal row is ignored like one that is not stored. */
     override async remove(entity: T): Promise<void> {
-        const { id } = entity;
-
-        if (!id) {
-            return;
-        }
-
-        const [row] = await super.findManyBy(this.restrictToCustomRows(eq('id', id)));
-
-        if (row) {
-            await super.remove(entity);
-        }
+        await this.removeMany([entity]);
     }
 
     /** Internal rows are ignored, as by `remove`. */
     override async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
-        const chunkSize = resolveChunkSize(options);
-        const ids = entities.map(({ id }) => id).filter((id) => !!id);
-        const customIds = new Set<string>();
-        // a server compares a uuid without regard to case, the text column of better-sqlite3 does not
-        const isFolded = isRowLockSupported(this.dataSource);
-        const normalize = (id: string) => (isFolded && isUUID(id) ? id.toLowerCase() : id);
+        const custom: T[] = [];
 
-        for (let i = 0; i < ids.length; i += chunkSize) {
-            const rows = await super.findManyBy(this.restrictToCustomRows(inArray('id', ids.slice(i, i + chunkSize))));
+        for (const entity of entities) {
+            // one by one: the database decides which row an id names (case, collation)
+            const [row] = entity.id ? await super.findManyBy(this.restrictToCustomRows(eq('id', entity.id))) : [];
 
-            rows.forEach(({ id }) => customIds.add(normalize(id)));
+            if (row) {
+                custom.push(entity);
+            }
         }
 
-        await super.removeMany(entities.filter(({ id }) => !!id && customIds.has(normalize(id))), { chunkSize });
+        await super.removeMany(custom, options);
     }
 
     protected override async saveRow(entity: T): Promise<T> {

@@ -71,7 +71,7 @@ export type EntityRepositoryTransactionOptions = {
 export type EntityRepositoryChunkOptions = {
     /**
      * The most rows written at once, a positive integer. An implementation may
-     * write fewer, down to one. default: 500
+     * write fewer, down to one, and never writes more than 900. default: 500
      */
     chunkSize?: number,
 };

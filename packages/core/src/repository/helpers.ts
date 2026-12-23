@@ -263,7 +263,14 @@ export function dropUnmatchableIds(
 }
 
 /**
- * The most rows `saveMany` and `removeMany` write per statement.
+ * Rows a statement can name on every database: better-sqlite3 refuses an
+ * expression of more than 1000 conditions.
+ */
+const CHUNK_SIZE_MAX = 900;
+
+/**
+ * The most rows `saveMany` and `removeMany` write per statement, 900 for a
+ * larger option.
  *
  * Meant for implementers of `IEntityRepository`.
  *
@@ -274,5 +281,5 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
         throw new TypeError(`The chunk size ${chunkSize} is no positive integer.`);
     }
 
-    return chunkSize;
+    return Math.min(chunkSize, CHUNK_SIZE_MAX);
 }

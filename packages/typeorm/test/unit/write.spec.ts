@@ -140,6 +140,34 @@ describe('repository/module: writes of several statements', () => {
             expect(await tokens()).toEqual([]);
         });
 
+        it('should run the hook on an instance bound to its transaction', async () => {
+            class OwnRepository extends UserRepository {
+                protected override async beforeRemove(entity: UserEntity): Promise<void> {
+                    await this.repository.manager.getRepository(TokenEntity).delete({ userId: entity.id });
+                }
+            }
+
+            const user = await store('refused');
+
+            await expect(new OwnRepository(dataSource.getRepository(UserEntity)).remove(user)).rejects.toThrow('The removal is refused.');
+
+            expect(await tokens()).toEqual(['refused']);
+        });
+
+        it('should run in parallel', async () => {
+            const entities = [await store('a'), await store('b'), await store('c'), await store('d')];
+
+            await Promise.all([
+                ...entities.map((entity) => users.remove(entity)),
+                users.save(users.create({ name: 'new' })),
+                accounts.saveMany([accounts.create({ name: 'x', locale: 'de' }), accounts.create({ name: 'y', locale: 'fr' })]),
+            ]);
+
+            expect(await names()).toEqual(['new']);
+            expect(await tokens()).toEqual([]);
+            expect(await dataSource.getRepository(AccountAttributeEntity).count()).toBe(2);
+        });
+
         it('should join an open transaction', async () => {
             const user = await store('a');
 
@@ -268,6 +296,17 @@ describe('repository/module: writes of several statements', () => {
             await users.saveMany(Array.from({ length: count }, (_, i) => users.create({ name: `n${i}` })), { chunkSize });
 
             expect(await dataSource.getRepository(UserEntity).count()).toBe(count);
+
+            const stored = await users.findManyBy({});
+
+            stored.forEach((user) => {
+                user.status = 'left'; 
+            });
+            await users.saveMany(stored, { chunkSize });
+            expect(await dataSource.getRepository(UserEntity).countBy({ status: 'left' })).toBe(count);
+
+            await users.removeMany(stored.slice(0, 2_000), { chunkSize });
+            expect(await dataSource.getRepository(UserEntity).count()).toBe(count - 2_000);
         }, 60_000);
     });
 
