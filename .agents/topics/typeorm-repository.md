@@ -2,7 +2,7 @@
 
 Invariants of `TypeormEntityRepository` (`packages/typeorm/src/repository/`).
 
-- **The primary key comes from the entity metadata, never from a property named `id`**: the primary columns of the metadata for a query, `hasPrimaryKey` for new versus stored. `findMany` and every join of it group by all primary columns; one left out drops children on sqlite and is refused by postgres. An option for the id column was rejected: it can contradict the metadata.
+- **The primary key comes from the entity metadata, never from a property named `id`**: the primary columns of the metadata for a query, `hasPrimaryKey` for new versus stored. `findMany` and every join of it group by all primary columns; one left out drops children on sqlite and is refused by postgres. Without a join or a HAVING the grouping is dropped, since it defeats a sort index on postgres (#23), but only after `applyQuery`: rapiq refuses a query with `groups` by it. An option for the id column was rejected: it can contradict the metadata.
 - **The `isId` guard covers a single primary column only**; a composite key goes to the database as it is.
 - **Every write goes through `persist`**, which answers a unique violation with `EntityConflictError`; a write that skips it surfaces the driver error.
 - **`beforeRemove` and the removal share one transaction, on the instance of `withManager`** (#16). On the original instance a hook that writes through `this.repository` takes a second connection, and concurrent removals exhaust the pool. Without an override of the hook none is opened, so that a class `withManager` can not build still removes.

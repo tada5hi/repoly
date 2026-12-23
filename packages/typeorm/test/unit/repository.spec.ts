@@ -63,6 +63,13 @@ class ManyTokensRepository extends UserRepository {
     }
 }
 
+/** Narrows by a HAVING without a join. */
+class HavingRepository extends UserRepository {
+    protected override restrictQuery(qb: SelectQueryBuilder<UserEntity>): void {
+        qb.having('COUNT(user.id) >= 1');
+    }
+}
+
 describe('repository/module', () => {
     let dataSource: DataSource;
     let users: UserRepository;
@@ -303,6 +310,33 @@ describe('repository/module', () => {
             const { data } = await new ManyTokensRepository(dataSource.getRepository(UserEntity)).findMany(new Query());
 
             expect(data.map((entity) => entity.id)).toEqual([id]);
+        });
+
+        it('should group the rows only with a join or a HAVING', async () => {
+            const statements: string[] = [];
+
+            dataSource.logger = {
+                logQuery: (statement: string) => {
+                    statements.push(statement);
+                },
+            } as unknown as DataSource['logger'];
+
+            const isGrouped = async (repository: UserRepository, query: IQuery) => {
+                statements.length = 0;
+
+                await repository.findMany(query);
+
+                expect(statements.length).toBeGreaterThan(0);
+
+                return statements.some((statement) => statement.includes('GROUP BY'));
+            };
+
+            const having = new HavingRepository(dataSource.getRepository(UserEntity));
+
+            // postgres reads the whole table for a grouping, whatever index serves the sort
+            expect(await isGrouped(users, new Query({ pagination: new Pagination(1) }))).toBe(false);
+            expect(await isGrouped(users, new Query({ relations: new Relations([new Relation('tokens')]) }))).toBe(true);
+            expect(await isGrouped(having, new Query())).toBe(true);
         });
 
         it('should hide what a field condition denies', async () => {

@@ -108,6 +108,14 @@ export abstract class TypeormEntityRepository<
         this.restrictQuery(qb);
 
         const { pagination, complete } = this.applyQuery(qb, defineEntityQuery<T>(query));
+        const { joinAttributes, havings } = qb.expressionMap;
+
+        // one row per key already, and postgres reads the whole table to group it.
+        // Not before: `applyQuery` refuses a grouped query by the grouping
+        if (joinAttributes.length === 0 && havings.length === 0) {
+            qb.groupBy();
+        }
+
         const { data, total } = await fetchMany(qb, complete);
 
         await this.extendMany(data);
@@ -541,7 +549,8 @@ export abstract class TypeormEntityRepository<
      * narrow `findOneById`, `findOneBy` and `findManyBy`, which take their
      * condition from the caller, so it is no tenancy guard by itself.
      *
-     * The builder of `findMany` is grouped by the primary key, but typeorm counts
+     * The builder of `findMany` is grouped by the primary key (dropped again
+     * when neither a join nor a HAVING was added), but typeorm counts
      * without the grouping: a HAVING gives a wrong `total` on a full page, a
      * WHERE does not. The single-row reads (`findOneWithQuery` and a lookup by
      * name) are not grouped at all: a HAVING breaks them.
