@@ -139,7 +139,7 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 
   | Value | `findOneBy`, `findManyBy` | `findMany` |
   |---|---|---|
-  | Text | by the collation of the column | without regard to case |
+  | Text | by the collation of the column | without regard to case, unless `query.caseSensitive` lists the path |
   | `Date` in a column without a time zone | as the driver writes one of an entity | by its UTC digits, which are the stored ones only when the process runs in UTC |
   | Column with a `transformer` | in the form it stores | as given, untransformed |
   | uuid | as given | in lower case, which misses an upper case one on better-sqlite3 |
@@ -156,7 +156,7 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 | `nameProperty` | `string \| false` | `'name'` | The property a lookup by name matches. `false`: the entity has no name, `findOneByName` answers `null`. That is also the default for an entity without a `name` column; a property you name yourself has to exist. |
 | `scopeProperties` | `string[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, so a typo can not widen a lookup. |
 | `requiredProperties` | `string[]` | `[]` | Properties `findMany` and `findOneWithQuery` always select and leave on the row, whatever the query projects. |
-| `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. |
+| `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. `caseSensitive` lists the full paths (`name`, `references.refId`) whose text `findMany` and `findOneWithQuery` compare by the collation of the column instead of through `lower()`, so that a plain index of it serves the filter. |
 | `attributes` | `AttributeStore` | none | The [attribute store](#attribute-store) of the entity. |
 | `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
 | `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. |
@@ -176,12 +176,12 @@ Protected methods to override or call in a subclass:
 | `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
-| `beforeRemove(entity)` | override | Runs before a row is removed, e.g. to remove the rows that depend on it. |
+| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
 | `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
-| `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. |
+| `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
 | `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `restrictQuery`. |
 | `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `restrictQuery`. |

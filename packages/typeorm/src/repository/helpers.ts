@@ -50,6 +50,35 @@ export function bindDataSource(manager: EntityManager): DataSource {
 }
 
 /**
+ * The typeorm repository on another manager, e.g. the one of a transaction.
+ *
+ * @throws Error when typeorm can not rebuild it: a subclass with a constructor of its own.
+ */
+export function bindRepository<R extends Repository<any>>(manager: EntityManager, repository: R): R {
+    if (repository.manager === manager) {
+        return repository;
+    }
+
+    let cause: unknown;
+
+    try {
+        const output = manager.withRepository(repository);
+
+        // a constructor with other parameters takes the target for one of them, and may not fail
+        if (output.manager === manager) {
+            return output;
+        }
+    } catch (e) {
+        cause = e;
+    }
+
+    throw new Error(
+        `typeorm can not rebuild ${repository.constructor.name} on another manager: its constructor does not take (target, manager, queryRunner).`,
+        cause ? { cause } : undefined,
+    );
+}
+
+/**
  * Drop the object of a relation from the entity when the data merged into it
  * changes the reference value and names no object itself: typeorm stores the
  * reference of the object, not the value.
@@ -185,23 +214,78 @@ function deletePath(target: Record<string, any>, [key, ...rest]: string[]): void
 }
 
 /**
- * Save an entity and hand it back without the null `Repository.save` sets on
- * it for each nullable column it did not carry: saved again, that would erase
- * the stored values. An entity that misses a column of its primary key is a new
- * row, whose columns are null indeed, and keeps them.
+ * Remember the columns of a stored entity that it does not carry.
+ * `Repository.save` sets null on it for each nullable one, which would erase
+ * the stored value when it is saved again: the function answered removes them. An
+ * entity that misses a column of its primary key is a new row, whose columns
+ * are null indeed, and keeps them.
  */
-export async function saveEntity<T extends ObjectLiteral>(repository: Repository<T>, entity: T): Promise<T> {
-    const { metadata } = repository;
+function rememberMissingColumns(metadata: EntityMetadata, entity: ObjectLiteral): (saved: ObjectLiteral) => void {
     const missing = hasPrimaryKey(metadata, entity) ?
         metadata.columns.filter((column) => !column.isVirtual && typeof column.getEntityValue(entity) === 'undefined') :
         [];
+
+    return (saved) => {
+        for (const column of missing) {
+            if (column.getEntityValue(saved) === null) {
+                deletePath(saved, column.propertyPath.split('.'));
+            }
+        }
+    };
+}
+
+/** Save an entity and hand it back without the null typeorm sets (`rememberMissingColumns`). */
+export async function saveEntity<T extends ObjectLiteral>(repository: Repository<T>, entity: T): Promise<T> {
+    const clean = rememberMissingColumns(repository.metadata, entity);
     const saved = await repository.save(entity);
 
-    for (const column of missing) {
-        if (column.getEntityValue(saved) === null) {
-            deletePath(saved, column.propertyPath.split('.'));
-        }
-    }
+    clean(saved);
 
     return saved;
+}
+
+/** The parameters better-sqlite3 binds in one statement, the lowest bound of the databases. */
+const STATEMENT_PARAMETERS_MAX = 32_766;
+
+/**
+ * `saveEntity` for many entities, in one transaction of typeorm. A chunk holds
+ * fewer rows than `chunkSize` when their columns would not fit into one statement.
+ */
+export async function saveEntities<T extends ObjectLiteral>(
+    repository: Repository<T>,
+    entities: T[],
+    chunkSize: number,
+): Promise<T[]> {
+    const { metadata } = repository;
+    const cleans = entities.map((entity) => rememberMissingColumns(metadata, entity));
+    const chunk = Math.min(chunkSize, Math.max(1, Math.floor(STATEMENT_PARAMETERS_MAX / metadata.columns.length)));
+
+    try {
+        return await repository.save(entities, { chunk });
+    } finally {
+        // also when a later chunk is refused: typeorm set the null of the ones before it
+        cleans.forEach((clean, index) => clean(entities[index]!));
+    }
+}
+
+/**
+ * Remember the properties of entities, which a write completes. The function
+ * answered restores them after a rollback, so that the write can be repeated:
+ * an entity completed from a discarded row holds a generated id and stored
+ * attributes in place of the ones to write.
+ */
+export function rememberProperties(entities: ObjectLiteral[]): () => void {
+    const snapshots = entities.map((entity) => Object.getOwnPropertyDescriptors(entity));
+
+    return () => entities.forEach((entity, index) => {
+        const snapshot = snapshots[index]!;
+
+        for (const key of Object.keys(entity)) {
+            if (!Object.hasOwn(snapshot, key)) {
+                delete entity[key];
+            }
+        }
+
+        Object.defineProperties(entity, snapshot);
+    });
 }

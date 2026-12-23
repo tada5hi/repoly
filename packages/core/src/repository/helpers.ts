@@ -25,7 +25,7 @@ import {
     isFilters,
     isQuery,
 } from '@rapiq/core';
-import type { ObjectLiteral } from './types';
+import type { EntityRepositoryChunkOptions, ObjectLiteral } from './types';
 
 function assertOperand(field: string, value: unknown): void {
     if (typeof value === 'undefined' || (Array.isArray(value) && value.includes(undefined))) {
@@ -260,4 +260,26 @@ export function dropUnmatchableIds(
     const output = dropUnmatchable(filters, primaryProperty, (value) => typeof value !== 'string' || isId(value));
 
     return output && defineFilters(output);
+}
+
+/**
+ * Rows a statement can name on every database: better-sqlite3 refuses an
+ * expression of more than 1000 conditions.
+ */
+const CHUNK_SIZE_MAX = 900;
+
+/**
+ * The most rows `saveMany` and `removeMany` write per statement, 900 for a
+ * larger option.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when the option is no positive integer.
+ */
+export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptions = {}): number {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+        throw new TypeError(`The chunk size ${chunkSize} is no positive integer.`);
+    }
+
+    return Math.min(chunkSize, CHUNK_SIZE_MAX);
 }

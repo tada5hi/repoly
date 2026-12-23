@@ -22,6 +22,7 @@ import {
     not,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
@@ -36,11 +37,13 @@ import {
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
+    resolveChunkSize,
 } from 'repoly';
 import type { SQL } from 'drizzle-orm';
 import {
     and as andSQL,
     eq as eqSQL,
+    or as orSQL,
     relationsFilterToSQL,
     sql,
 } from 'drizzle-orm';
@@ -180,14 +183,48 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     async remove(entity: T): Promise<void> {
-        const where = this.buildPrimaryCondition(entity);
-        const id = this.primaryProperty && entity[this.primaryProperty];
+        const where = this.buildRemovalCondition(entity);
 
-        if (!where || (typeof id === 'string' && !this.isId(id))) {
+        if (where) {
+            await this.db.delete(this.table).where(where);
+        }
+    }
+
+    /** Runs `save` per entity in a transaction. The chunk size is checked, but has no effect. */
+    async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
+        resolveChunkSize(options);
+
+        if (entities.length === 0) {
+            return [];
+        }
+
+        return this.transaction(async (repository) => {
+            const output: T[] = [];
+
+            for (const entity of entities) {
+                output.push(await repository.save(entity));
+            }
+
+            return output;
+        });
+    }
+
+    /** Does not run `remove`: a subclass that overrides it overrides this as well. */
+    async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
+        const chunkSize = resolveChunkSize(options);
+        const conditions = entities
+            .map((entity) => this.buildRemovalCondition(entity))
+            .filter((condition) => !!condition);
+
+        if (conditions.length === 0) {
             return;
         }
 
-        await this.db.delete(this.table).where(where);
+        await this.transaction(async (repository) => {
+            for (let i = 0; i < conditions.length; i += chunkSize) {
+                await repository.db.delete(this.table).where(orSQL(...conditions.slice(i, i + chunkSize)));
+            }
+        });
     }
 
     /** Reads on the connection of the repository: in a transaction it sees the rows written there. */
@@ -375,6 +412,13 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         }
 
         return andSQL(...primaryProperties.map((property) => eqSQL(columns[property]!, entity[property])));
+    }
+
+    /** Undefined when no row can be the one of the entity: its primary key is unset, or an id `isId` refuses. */
+    private buildRemovalCondition(entity: T): SQL | undefined {
+        const id = this.primaryProperty && entity[this.primaryProperty];
+
+        return typeof id === 'string' && !this.isId(id) ? undefined : this.buildPrimaryCondition(entity);
     }
 
     private async persist<O>(write: () => Promise<O>): Promise<O> {

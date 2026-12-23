@@ -7,6 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq } from '@rapiq/core';
+import type { EntityRepositoryChunkOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -22,7 +23,7 @@ import type {
     SelectQueryBuilder,
 } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
-import { insertEntity, resolveLockMode } from '../../repository/helpers';
+import { bindRepository, insertEntity, resolveLockMode } from '../../repository/helpers';
 import { TypeormEntityRepository } from '../../repository/module';
 import { runInTransaction } from '../../transaction/module';
 import { createAttributeCapacityError, readAttributeParent } from '../capacity/module';
@@ -98,17 +99,23 @@ export abstract class TypeormAttributeRepository<
 
     /** An internal row is ignored like one that is not stored. */
     override async remove(entity: T): Promise<void> {
-        const { id } = entity;
+        await this.removeMany([entity]);
+    }
 
-        if (!id) {
-            return;
+    /** Internal rows are ignored, as by `remove`. */
+    override async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
+        const custom: T[] = [];
+
+        for (const entity of entities) {
+            // one by one: the database decides which row an id names (case, collation)
+            const [row] = entity.id ? await super.findManyBy(this.restrictToCustomRows(eq('id', entity.id))) : [];
+
+            if (row) {
+                custom.push(entity);
+            }
         }
 
-        const [row] = await super.findManyBy(this.restrictToCustomRows(eq('id', id)));
-
-        if (row) {
-            await super.remove(entity);
-        }
+        await super.removeMany(custom, options);
     }
 
     protected override async saveRow(entity: T): Promise<T> {
@@ -180,9 +187,7 @@ export abstract class TypeormAttributeRepository<
             (await this.findStoredRow(this.repository, entity.id, false))[foreignKey];
 
         const run = async (transaction: EntityManager): Promise<T> => {
-            const repository: Repository<T> = transaction === manager ?
-                this.repository :
-                transaction.withRepository(this.repository);
+            const repository: Repository<T> = bindRepository(transaction, this.repository);
 
             // the first read of the transaction, when this write opened it
             let parentId = givenParentId;

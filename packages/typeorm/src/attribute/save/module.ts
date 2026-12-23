@@ -13,7 +13,7 @@ import type {
     ObjectLiteral,
     Repository,
 } from 'typeorm';
-import { hasPrimaryKey, saveEntity } from '../../repository/helpers';
+import { bindRepository, hasPrimaryKey, saveEntity } from '../../repository/helpers';
 import { runInTransaction } from '../../transaction/module';
 import { preflightCustomAttributes, preflightNewCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
@@ -144,7 +144,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     }
 
     const run = async (transaction: EntityManager) => {
-        const target = transaction === manager ? repository : transaction.withRepository(repository);
+        const target = bindRepository(transaction, repository);
 
         if (isStored && store.custom) {
             await preflightCustomAttributes(transaction, store, primaryColumn.getEntityValue(entity), input[customProperty]);

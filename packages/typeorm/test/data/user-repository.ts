@@ -14,8 +14,6 @@ import { UserEntity } from './user';
 
 /** Marks the entities it extends, and serves query reads the active users only. */
 export class UserRepository extends TypeormEntityRepository<UserEntity> {
-    readonly removed: string[] = [];
-
     constructor(
         repository: Repository<UserEntity>,
         options: Partial<TypeormEntityRepositoryOptions> = {},
@@ -57,9 +55,5 @@ export class UserRepository extends TypeormEntityRepository<UserEntity> {
         for (const entity of entities) {
             entity.extended = 'many';
         }
-    }
-
-    protected override async beforeRemove(entity: UserEntity): Promise<void> {
-        this.removed.push(entity.id);
     }
 }
