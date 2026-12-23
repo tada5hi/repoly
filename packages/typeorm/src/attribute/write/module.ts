@@ -130,16 +130,19 @@ export async function writeAttributeStore(
 ): Promise<void> {
     const { properties, custom } = splitAttributeStoreInput(manager, store, input);
 
-    if (properties) {
-        await writeKind(manager, store, parent, AttributeKind.INTERNAL, properties);
-
-        if (options.replace) {
-            await replaceProperties(manager, store, parent, properties, options.replace);
-        }
-    }
-
+    // first, a refused custom value leaves the properties unwritten without a transaction too
     if (custom) {
         await writeKind(manager, store, parent, AttributeKind.CUSTOM, custom);
+    }
+
+    if (!properties) {
+        return;
+    }
+
+    await writeKind(manager, store, parent, AttributeKind.INTERNAL, properties);
+
+    if (options.replace) {
+        await replaceProperties(manager, store, parent, properties, options.replace);
     }
 }
 
@@ -175,19 +178,7 @@ export async function isAttributeStoreChanged(
         });
     };
 
-    if (properties) {
-        const rows = await findAttributeRows(repository, {
-            [store.foreignKey]: parentId,
-            kind: AttributeKind.INTERNAL,
-        });
-
-        const isReplaced = rows.some((row) => isAttributeRowReplaced(row, properties, options.replace));
-
-        if (isReplaced || isKindChanged(rows, properties)) {
-            return true;
-        }
-    }
-
+    // first, a changed property does not answer for an invalid custom value
     if (custom) {
         const names = Object.keys(custom);
         const rows = names.length > 0 ?
@@ -205,7 +196,22 @@ export async function isAttributeStoreChanged(
             }
         }
 
-        return isKindChanged(rows, custom);
+        if (isKindChanged(rows, custom)) {
+            return true;
+        }
+    }
+
+    if (properties) {
+        const rows = await findAttributeRows(repository, {
+            [store.foreignKey]: parentId,
+            kind: AttributeKind.INTERNAL,
+        });
+
+        const isReplaced = rows.some((row) => isAttributeRowReplaced(row, properties, options.replace));
+
+        if (isReplaced || isKindChanged(rows, properties)) {
+            return true;
+        }
     }
 
     return false;

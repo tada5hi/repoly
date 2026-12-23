@@ -581,6 +581,20 @@ describe('attribute/store: rows', () => {
             expect(await values(id, 'custom')).toEqual({ a: 'abcd', b: '1234' });
         });
 
+        it('should refuse a custom value over the bound before a property of the same input is written', async () => {
+            const store: AttributeStore = { ...STORE, customValueLengthMax: 3 };
+            const { id } = await create({ locale: 'de', attributes: { a: 'abcd' } });
+            const parent = { id, tenantId: 'a' };
+            const input = { locale: 'fr', attributes: { a: 'abce' } };
+
+            await expect(isAttributeStoreChanged(dataSource.manager, store, parent, input))
+                .rejects.toSatisfy(isEntityValidationError);
+            await expect(writeAttributeStore(dataSource.manager, store, parent, input))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect(await values(id)).toEqual({ locale: 'de', a: 'abcd' });
+        });
+
         it('should refuse a new entity with a value over the bound before it is written', async () => {
             const store: AttributeStore = { ...STORE, customValueLengthMax: 3 };
 
