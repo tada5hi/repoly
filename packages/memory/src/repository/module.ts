@@ -26,9 +26,9 @@ import {
     isGroupedQuery,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
-    EntityRepositoryRemoveManyOptions,
     EntityRepositoryTransactionOptions,
     IEntityRepository,
     ObjectLiteral,
@@ -209,8 +209,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
     }
 
-    /** Runs `save` per entity in a transaction, and waits for an open one of another flow. */
-    async saveMany(entities: T[]): Promise<T[]> {
+    /**
+     * Runs `save` per entity in a transaction, and waits for an open one of
+     * another flow. The chunk size is checked, but has no effect.
+     */
+    async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
+        resolveChunkSize(options);
+
         return this.transaction(async (repository) => {
             const output: T[] = [];
 
@@ -223,7 +228,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /** Runs `remove` per entity in a transaction. The chunk size is checked, but has no effect. */
-    async removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void> {
+    async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         resolveChunkSize(options);
 
         await this.transaction(async (repository) => {

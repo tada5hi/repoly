@@ -758,6 +758,19 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(other.id)).toEqual(other);
             });
 
+            it.each([1, 2, 100_000])('should store every entity with a chunk size of %s', async (chunkSize) => {
+                const data = ['a', 'b', 'c'].map((name) => buildData({ name }));
+
+                await repository.saveMany(data.map((entity) => repository.create(entity)), { chunkSize });
+
+                expect(ids(await repository.findManyBy({}))).toEqual(ids(data));
+            });
+
+            it.each([0, -1, 1.5, NaN])('should refuse a chunk size of %s', async (chunkSize) => {
+                await expect(repository.saveMany([repository.create(buildData())], { chunkSize })).rejects.toThrow(TypeError);
+                expect(await repository.findManyBy({})).toEqual([]);
+            });
+
             it('should do nothing without an entity', async () => {
                 expect(await repository.saveMany([])).toEqual([]);
             });

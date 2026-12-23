@@ -239,10 +239,33 @@ describe('repository/module: writes of several statements', () => {
             expect(await users.findManyBy({ tenantId: null })).toEqual([]);
         });
 
-        it('should store more rows than one statement can bind', async () => {
+        it('should start the subscriber hooks of one chunk before it is written', async () => {
+            const events: string[] = [];
+
+            dataSource.subscribers.push({
+                listenTo: () => UserEntity,
+                beforeInsert: () => {
+                    events.push('hook'); 
+                },
+            });
+            dataSource.logger = {
+                logQuery: (statement: string) => {
+                    if (/^insert/i.test(statement)) {
+                        events.push('insert');
+                    }
+                },
+            } as unknown as DataSource['logger'];
+
+            await users.saveMany(['a', 'b', 'c'].map((name) => users.create({ name })), { chunkSize: 2 });
+
+            expect(events.indexOf('insert')).toBe(2);
+            expect(events.filter((event) => event === 'hook')).toHaveLength(3);
+        });
+
+        it.each([undefined, 100_000])('should store more rows than one statement can bind (chunk size %s)', async (chunkSize) => {
             const count = 17_000;
 
-            await users.saveMany(Array.from({ length: count }, (_, i) => users.create({ name: `n${i}` })));
+            await users.saveMany(Array.from({ length: count }, (_, i) => users.create({ name: `n${i}` })), { chunkSize });
 
             expect(await dataSource.getRepository(UserEntity).count()).toBe(count);
         }, 60_000);

@@ -94,8 +94,8 @@ class ArticleService {
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. |
 | `remove(entity)` | Delete the row. |
-| `saveMany(entities)` | `save` for many entities, all or nothing. Answers them in the order passed. |
-| `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, `chunkSize` rows per statement (default: 500). |
+| `saveMany(entities, { chunkSize }?)` | `save` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500). Answers them in the order passed. |
+| `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500). |
 | `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityValidationError` for a missing one. |
 | `checkUniqueness(data, existing?)` | Check the unique keys before a write. |
 | `transaction(fn, options?)` | Run `fn` with a repository of the same class, bound to a transaction. |
@@ -213,7 +213,7 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `defineEntityFilters(where)` checks the `where` of `findOneBy` and `findManyBy`, and answers the filters.
 - `defineEntityQuery(query)` does the same for the input of `findMany`.
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
-- `resolveChunkSize(options)` answers the chunk size of a `removeMany`, and refuses one that is no positive integer.
+- `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
 
 Throw `EntityConflictError` for a taken key and `EntityValidationError` for a missing relation. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
 
@@ -301,10 +301,10 @@ isAttributeValueValid('x'.repeat(5000), 8192); // true
 |---|---|---|
 | `IEntityRepository` | interface | The contract. |
 | `EntityRepositoryFindManyResult`, `EntityRepositoryPaginationMeta` | types | The answer of `findMany`. |
-| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, and the chunk size of a `removeMany`. |
+| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, and the chunk size of a `saveMany` or `removeMany`. |
 | `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
-| `EntityRepositoryRemoveManyOptions` | type | The options of `removeMany`. |
+| `EntityRepositoryChunkOptions` | type | The options of `saveMany` and `removeMany`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
 | `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError` | classes | See [Errors](#errors). |
 | `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError` | functions | The guards. |

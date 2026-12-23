@@ -68,8 +68,11 @@ export type EntityRepositoryTransactionOptions = {
     join?: boolean,
 };
 
-export type EntityRepositoryRemoveManyOptions = {
-    /** Rows removed per statement, a positive integer. default: 500 */
+export type EntityRepositoryChunkOptions = {
+    /**
+     * The most rows written at once, a positive integer. An implementation may
+     * write fewer, down to one. default: 500
+     */
     chunkSize?: number,
 };
 
@@ -186,8 +189,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * entity freeing the unique key of another.
      *
      * @throws EntityConflictError when a unique key is already stored.
+     * @throws TypeError when `chunkSize` is no positive integer.
      */
-    saveMany(entities: T[]): Promise<T[]>;
+    saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]>;
 
     /**
      * `remove` for many entities, all or nothing as `saveMany`. One that is
@@ -195,7 +199,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      *
      * @throws TypeError when `chunkSize` is no positive integer.
      */
-    removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void>;
+    removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void>;
 
     /**
      * Check that every relation `data` refers to, by its reference value (e.g.

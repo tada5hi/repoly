@@ -22,10 +22,10 @@ import {
     not,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
-    EntityRepositoryRemoveManyOptions,
     EntityRepositoryTransactionOptions,
     IEntityRepository,
     ObjectLiteral,
@@ -190,8 +190,10 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         }
     }
 
-    /** Runs `save` per entity in a transaction. */
-    async saveMany(entities: T[]): Promise<T[]> {
+    /** Runs `save` per entity in a transaction. The chunk size is checked, but has no effect. */
+    async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
+        resolveChunkSize(options);
+
         if (entities.length === 0) {
             return [];
         }
@@ -208,7 +210,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     /** Does not run `remove`: a subclass that overrides it overrides this as well. */
-    async removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void> {
+    async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         const chunkSize = resolveChunkSize(options);
         const conditions = entities
             .map((entity) => this.buildRemovalCondition(entity))

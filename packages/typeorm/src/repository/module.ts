@@ -13,10 +13,10 @@ import type {
 } from '@rapiq/core';
 import { eq } from '@rapiq/core';
 import type {
+    EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
-    EntityRepositoryRemoveManyOptions,
     EntityRepositoryTransactionOptions,
     IEntityRepository,
     ObjectLiteral,
@@ -191,13 +191,16 @@ export abstract class TypeormEntityRepository<
 
     /**
      * With an attribute store or an override of `saveRow` the rows are written one after
-     * another by `saveRow`, on the instance of `withManager`. An override of
+     * another by `saveRow`, on the instance of `withManager`, and the chunk size
+     * has no effect. An override of
      * `save` is not run: override this as well.
      *
      * On better-sqlite3, which shares one connection, a refused write also
      * undoes what others wrote on it meanwhile.
      */
-    async saveMany(entities: T[]): Promise<T[]> {
+    async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
+        const chunkSize = resolveChunkSize(options);
+
         if (entities.length === 0) {
             return [];
         }
@@ -209,7 +212,7 @@ export abstract class TypeormEntityRepository<
 
         try {
             if (isPlain) {
-                return await this.persist(() => saveEntities(this.repository, entities));
+                return await this.persist(() => saveEntities(this.repository, entities, chunkSize));
             }
 
             return await this.persist(() => this.runAtomic(async (manager) => {
@@ -235,7 +238,7 @@ export abstract class TypeormEntityRepository<
      * Runs `beforeRemove` for every entity, then removes the rows. An
      * override of `remove` is not run: override this as well.
      */
-    async removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void> {
+    async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         const chunkSize = resolveChunkSize(options);
         // a composite key takes a nested condition per row, whose depth sqlite bounds
         const chunk = this.primaryProperty ? chunkSize : Math.min(chunkSize, 500);

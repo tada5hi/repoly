@@ -7,7 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq, inArray } from '@rapiq/core';
-import type { EntityRepositoryRemoveManyOptions } from 'repoly';
+import type { EntityRepositoryChunkOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -115,7 +115,7 @@ export abstract class TypeormAttributeRepository<
     }
 
     /** Internal rows are ignored, as by `remove`. */
-    override async removeMany(entities: T[], options?: EntityRepositoryRemoveManyOptions): Promise<void> {
+    override async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         const chunkSize = resolveChunkSize(options);
         const ids = entities.map(({ id }) => id).filter((id) => !!id);
         const customIds = new Set<string>();
