@@ -436,6 +436,31 @@ describe('attribute/repository', () => {
                 value: 'abc', 
             }))).toMatchObject({ value: 'abc' });
         });
+
+        it('should keep an unchanged value over the bound, and refuse a changed one', async () => {
+            const row = await add('a', 'abcd');
+            const store = { ...ACCOUNT_ATTRIBUTE_STORE, customValueLengthMax: 3 };
+            const bounded = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity), { store });
+            const loaded = (await bounded.findOneBy({ id: row.id }))!;
+
+            loaded.name = 'renamed';
+
+            expect(await bounded.save(loaded)).toMatchObject({ name: 'renamed', value: 'abcd' });
+
+            await expect(bounded.save(bounded.create({ id: row.id, value: 'abce' }))).rejects.toSatisfy(isEntityValidationError);
+
+            expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{ name: 'renamed', value: 'abcd' }]);
+        });
+
+        it('should compare the type of a value over the bound', async () => {
+            const { id } = await add('a', 1234);
+            const store = { ...ACCOUNT_ATTRIBUTE_STORE, customValueLengthMax: 3 };
+            const bounded = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity), { store });
+
+            await expect(bounded.save(bounded.create({ id, value: '1234' }))).rejects.toSatisfy(isEntityValidationError);
+
+            expect(await bounded.save(bounded.create({ id, value: 1234 }))).toMatchObject({ value: 1234 });
+        });
     });
 
     describe('partial update', () => {

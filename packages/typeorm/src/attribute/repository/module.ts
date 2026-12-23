@@ -14,6 +14,7 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
+    encodeAttributeValue,
 } from 'repoly';
 import type {
     EntityManager,
@@ -161,7 +162,10 @@ export abstract class TypeormAttributeRepository<
         }
 
         // a row can hold null, unlike a key of the map, where it deletes
-        if (typeof entity.value !== 'undefined' && entity.value !== null) {
+        const hasValue = typeof entity.value !== 'undefined' && entity.value !== null;
+
+        // the value of an update is compared with the stored one first
+        if (!isUpdate && hasValue) {
             assertAttributeCustomValue(store, entity.value);
         }
 
@@ -185,6 +189,15 @@ export abstract class TypeormAttributeRepository<
             let parentId = givenParentId;
             let parent = await readAttributeParent(transaction, store, parentId);
             const current = isUpdate ? await this.findStoredRow(repository, entity.id, hasLocks) : undefined;
+
+            // a stored value over the bound (lowered since) does not keep its row from being renamed or moved
+            if (current && hasValue) {
+                const { value, valueType } = encodeAttributeValue(entity.value);
+
+                if (value !== current.value || valueType !== current.valueType) {
+                    assertAttributeCustomValue(store, entity.value);
+                }
+            }
 
             // the row moved between the read without a lock and its lock, under
             // which it stays where it is. These locks are taken row first, the
