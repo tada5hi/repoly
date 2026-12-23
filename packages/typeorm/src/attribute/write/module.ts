@@ -10,7 +10,12 @@ import type { EntityManager } from 'typeorm';
 import { In } from 'typeorm';
 import { assertAttributeCapacity } from '../capacity/module';
 import type { AttributeStoreRow } from '../entity/types';
-import { buildAttributeScope, getAttributeParentId, splitAttributeStoreInput } from '../store/helpers';
+import {
+    assertAttributeCustomValue,
+    buildAttributeScope,
+    getAttributeParentId,
+    splitAttributeStoreInput,
+} from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
 import {
     encodeAttributeStoreColumns,
@@ -53,6 +58,10 @@ async function writeKind(
             }
 
             continue;
+        }
+
+        if (kind === AttributeKind.CUSTOM) {
+            assertAttributeCustomValue(store, value, row);
         }
 
         const columns = encodeAttributeStoreColumns(store, name, value);
@@ -121,16 +130,19 @@ export async function writeAttributeStore(
 ): Promise<void> {
     const { properties, custom } = splitAttributeStoreInput(manager, store, input);
 
-    if (properties) {
-        await writeKind(manager, store, parent, AttributeKind.INTERNAL, properties);
-
-        if (options.replace) {
-            await replaceProperties(manager, store, parent, properties, options.replace);
-        }
-    }
-
+    // first, a refused custom value leaves the properties unwritten without a transaction too
     if (custom) {
         await writeKind(manager, store, parent, AttributeKind.CUSTOM, custom);
+    }
+
+    if (!properties) {
+        return;
+    }
+
+    await writeKind(manager, store, parent, AttributeKind.INTERNAL, properties);
+
+    if (options.replace) {
+        await replaceProperties(manager, store, parent, properties, options.replace);
     }
 }
 
@@ -166,6 +178,29 @@ export async function isAttributeStoreChanged(
         });
     };
 
+    // first, a changed property does not answer for an invalid custom value
+    if (custom) {
+        const names = Object.keys(custom);
+        const rows = names.length > 0 ?
+            await findAttributeRows(repository, {
+                [store.foreignKey]: parentId,
+                kind: AttributeKind.CUSTOM,
+                name: In(names),
+            }) :
+            [];
+        const byName = new Map(rows.map((row) => [row.name, row]));
+
+        for (const name of names) {
+            if (custom[name] !== null && typeof custom[name] !== 'undefined') {
+                assertAttributeCustomValue(store, custom[name], byName.get(name));
+            }
+        }
+
+        if (isKindChanged(rows, custom)) {
+            return true;
+        }
+    }
+
     if (properties) {
         const rows = await findAttributeRows(repository, {
             [store.foreignKey]: parentId,
@@ -177,19 +212,6 @@ export async function isAttributeStoreChanged(
         if (isReplaced || isKindChanged(rows, properties)) {
             return true;
         }
-    }
-
-    if (custom) {
-        const names = Object.keys(custom);
-        const rows = names.length > 0 ?
-            await findAttributeRows(repository, {
-                [store.foreignKey]: parentId,
-                kind: AttributeKind.CUSTOM,
-                name: In(names),
-            }) :
-            [];
-
-        return isKindChanged(rows, custom);
     }
 
     return false;
