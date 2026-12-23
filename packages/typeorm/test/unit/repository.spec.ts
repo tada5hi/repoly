@@ -39,7 +39,7 @@ import { MembershipRepository } from '../data/membership-repository';
 import { TokenEntity } from '../data/token';
 import { UserEntity } from '../data/user';
 import { UserRepository } from '../data/user-repository';
-import { createTestDataSource } from '../data-source';
+import { createTestDataSource, databaseType } from '../data-source';
 
 const select = (...names: string[]): IQuery => new Query({ fields: new Fields(names.map((name) => new Field(name))) });
 
@@ -413,6 +413,36 @@ describe('repository/module', () => {
     });
 
     describe('query', () => {
+        // rapiq folds nothing on mysql, where the default collation ignores the case
+        it.skipIf(databaseType === 'mysql')('should compare the caseSensitive paths without folding them', async () => {
+            const entity = await store();
+            const statements: string[] = [];
+
+            await dataSource.getRepository(TokenEntity).insert({ name: 'token', userId: entity.id });
+            dataSource.logger = {
+                logQuery: (statement: string) => {
+                    statements.push(statement); 
+                }, 
+            } as unknown as DataSource['logger'];
+
+            const read = async (options?: Partial<TypeormEntityRepositoryOptions>) => {
+                statements.length = 0;
+
+                const { data } = await build(options).findMany({ filters: { 'tokens.name': 'token', name: entity.name } });
+
+                expect(data.map(({ id }) => id)).toEqual([entity.id]);
+
+                return statements.join(' ').match(/lower\(/gi)?.length;
+            };
+
+            const folded = await read();
+            const kept = await read({ query: { caseSensitive: ['tokens.name'] } });
+
+            expect(kept).toBeGreaterThan(0);
+            expect(kept).toBe(folded! / 2);
+            expect(await read({ query: { caseSensitive: ['tokens.name', 'name'] } })).toBeUndefined();
+        });
+
         it('should run a query with the schema of the options', async () => {
             await store({ secret: 'x' });
 

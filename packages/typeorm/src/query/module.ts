@@ -82,7 +82,11 @@ export function applyQuery(
     query: IQuery = new Query(),
     options: ApplyQueryOptions = {},
 ): ApplyQueryOutput {
-    const { requiredProperties = [], ...adapterOptions } = options;
+    const {
+        requiredProperties = [], 
+        caseSensitive, 
+        ...adapterOptions 
+    } = options;
 
     // before the adapter runs: it removes a column again that it selected itself
     selectHiddenColumns(queryBuilder, requiredProperties);
@@ -103,7 +107,10 @@ export function applyQuery(
         },
     });
 
-    const { pagination, complete } = adapter.execute(requireFields(query, requiredProperties));
+    const { pagination, complete } = adapter.execute(
+        requireFields(query, requiredProperties),
+        { caseSensitive },
+    );
 
     return { pagination, complete };
 }

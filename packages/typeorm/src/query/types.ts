@@ -9,7 +9,14 @@ import type { TypeormAdapterOptions } from '@rapiq/adapter-typeorm';
 import type { EntityRepositoryPaginationMeta, ObjectLiteral } from 'repoly';
 
 /** What rapiq knows of the entity a query runs on. Without a schema it runs schema-less. */
-export type TypeormQueryOptions = Pick<TypeormAdapterOptions, 'schema' | 'registry' | 'keyResolvers'>;
+export type TypeormQueryOptions = Pick<TypeormAdapterOptions, 'schema' | 'registry' | 'keyResolvers'> & {
+    /**
+     * Full paths (`name`, `references.refId`) whose text a filter compares by the
+     * collation of the column, instead of folded through `lower()`, which no
+     * plain index of the column serves. default: []
+     */
+    caseSensitive?: string[],
+};
 
 export type ApplyQueryOptions = TypeormQueryOptions & {
     /** See `TypeormEntityRepositoryOptions.requiredProperties`. */
