@@ -15,7 +15,7 @@ import type {
 } from 'typeorm';
 import { hasPrimaryKey, saveEntity } from '../../repository/helpers';
 import { runInTransaction } from '../../transaction/module';
-import { assertNewAttributeCapacity, preflightCustomAttributes } from '../capacity/module';
+import { preflightCustomAttributes, preflightNewCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
 import {
     getAttributeCustomProperty,
@@ -140,7 +140,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     splitAttributeStoreInput(manager, store, input);
 
     if (!isStored && store.custom) {
-        assertNewAttributeCapacity(store, input[customProperty]);
+        preflightNewCustomAttributes(store, input[customProperty]);
     }
 
     const run = async (transaction: EntityManager) => {

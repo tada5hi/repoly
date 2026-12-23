@@ -21,6 +21,7 @@ import {
     hydrateAttributeStore,
     isAttributeStoreChanged,
     saveWithAttributeStore,
+    writeAttributeStore,
 } from '../../../src';
 import { readAttributeRows, readAttributeValues } from '../../attribute';
 import { AccountEntity } from '../../data/account';
@@ -543,6 +544,49 @@ describe('attribute/store: rows', () => {
                 .rejects.toSatisfy(isEntityValidationError);
 
             expect(await values(id, 'custom')).toEqual({ a: '["a"]' });
+        });
+
+        it('should save an entity that carries an unchanged custom value over the bound', async () => {
+            const store: AttributeStore = { ...STORE, customValueLengthMax: 3 };
+            const { id } = await create({ attributes: { a: 'abcd', b: 1 } });
+            const entity = await hydrate(id, store);
+
+            entity.name = 'renamed';
+            entity.attributes = { ...entity.attributes, b: 2 };
+
+            await save(entity, store);
+
+            expect((await load(id)).name).toBe('renamed');
+            expect(await values(id, 'custom')).toEqual({ a: 'abcd', b: '2' });
+        });
+
+        it.each([
+            ['a changed value', { a: 'abce' }],
+            ['the same text of another type', { b: '1234' }],
+            ['the value of another key', { c: 'abcd' }],
+            ['a value without a text', { a: () => 1 }],
+        ])('should refuse %s over the bound before the entity is written', async (_, attributes) => {
+            const store: AttributeStore = { ...STORE, customValueLengthMax: 3 };
+            const { id, name } = await create({ attributes: { a: 'abcd', b: 1234 } });
+            const parent = { id, tenantId: 'a' };
+
+            await expect(save(Object.assign(await load(id), { name: 'refused', attributes }), store))
+                .rejects.toSatisfy(isEntityValidationError);
+            await expect(writeAttributeStore(dataSource.manager, store, parent, { attributes }))
+                .rejects.toSatisfy(isEntityValidationError);
+            await expect(isAttributeStoreChanged(dataSource.manager, store, parent, { attributes }))
+                .rejects.toSatisfy(isEntityValidationError);
+
+            expect((await load(id)).name).toBe(name);
+            expect(await values(id, 'custom')).toEqual({ a: 'abcd', b: '1234' });
+        });
+
+        it('should refuse a new entity with a value over the bound before it is written', async () => {
+            const store: AttributeStore = { ...STORE, customValueLengthMax: 3 };
+
+            await expect(create({ attributes: { a: 'abcd' } }, store)).rejects.toSatisfy(isEntityValidationError);
+
+            expect(await accounts.count()).toBe(0);
         });
 
         it('should check neither the key grammar nor the value of a property', async () => {

@@ -10,7 +10,12 @@ import type { EntityManager } from 'typeorm';
 import { In } from 'typeorm';
 import { assertAttributeCapacity } from '../capacity/module';
 import type { AttributeStoreRow } from '../entity/types';
-import { buildAttributeScope, getAttributeParentId, splitAttributeStoreInput } from '../store/helpers';
+import {
+    assertAttributeCustomValue,
+    buildAttributeScope,
+    getAttributeParentId,
+    splitAttributeStoreInput,
+} from '../store/helpers';
 import type { AttributeStore, AttributeStoreParent } from '../store/types';
 import {
     encodeAttributeStoreColumns,
@@ -53,6 +58,10 @@ async function writeKind(
             }
 
             continue;
+        }
+
+        if (kind === AttributeKind.CUSTOM) {
+            assertAttributeCustomValue(store, value, row);
         }
 
         const columns = encodeAttributeStoreColumns(store, name, value);
@@ -188,6 +197,13 @@ export async function isAttributeStoreChanged(
                 name: In(names),
             }) :
             [];
+        const byName = new Map(rows.map((row) => [row.name, row]));
+
+        for (const name of names) {
+            if (custom[name] !== null && typeof custom[name] !== 'undefined') {
+                assertAttributeCustomValue(store, custom[name], byName.get(name));
+            }
+        }
 
         return isKindChanged(rows, custom);
     }

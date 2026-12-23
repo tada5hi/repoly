@@ -11,6 +11,7 @@ import {
     ATTRIBUTE_NAME_LENGTH_MAX,
     ATTRIBUTE_VALUE_LENGTH_MAX,
     EntityValidationError,
+    encodeAttributeValue,
     isAttributeKeyValid,
     isAttributeValueValid,
 } from 'repoly';
@@ -206,8 +207,24 @@ export function assertAttributeCustomKey(key: string): void {
     }
 }
 
-/** Refuse a value without an encoded text (a function), and one whose text is longer than the store allows. */
-export function assertAttributeCustomValue(store: Pick<AttributeStore, 'customValueLengthMax'>, value: unknown): void {
+/**
+ * Refuse a value without an encoded text (a function), and one whose text is
+ * longer than the store allows, unless it is the one of the stored row: a
+ * bound lowered since does not keep the rest of a write from being stored.
+ */
+export function assertAttributeCustomValue(
+    store: Pick<AttributeStore, 'customValueLengthMax'>,
+    value: unknown,
+    stored?: Pick<AttributeRow, 'value' | 'valueType'>,
+): void {
+    if (stored) {
+        const encoded = encodeAttributeValue(value);
+
+        if (encoded.value === stored.value && encoded.valueType === stored.valueType) {
+            return;
+        }
+    }
+
     const max = store.customValueLengthMax ?? ATTRIBUTE_VALUE_LENGTH_MAX;
 
     if (!isAttributeValueValid(value, max)) {
@@ -218,9 +235,10 @@ export function assertAttributeCustomValue(store: Pick<AttributeStore, 'customVa
 /**
  * The keys of a write the store owns, by the kind of row they are stored as.
  * Refuses what no row can hold: a name out of bounds, a map of custom
- * attributes that is no object, and a key or value in it that is invalid. A
- * custom key that is deleted (null) may have any form: a stored row with an
- * invalid one can be removed.
+ * attributes that is no object, and a key in it that is invalid. A custom key
+ * that is deleted (null) may have any form: a stored row with an invalid one
+ * can be removed. The values are left to `assertAttributeCustomValue`, which
+ * takes the stored row.
  */
 export function splitAttributeStoreInput(
     manager: EntityManager,
@@ -250,7 +268,6 @@ export function splitAttributeStoreInput(
         for (const [key, value] of Object.entries(custom)) {
             if (value !== null && typeof value !== 'undefined') {
                 assertAttributeCustomKey(key);
-                assertAttributeCustomValue(store, value);
             }
         }
 

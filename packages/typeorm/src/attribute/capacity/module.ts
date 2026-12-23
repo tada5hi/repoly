@@ -12,6 +12,7 @@ import { In } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import { resolveLockMode } from '../../repository/helpers';
 import {
+    assertAttributeCustomValue,
     getAttributeCustomKeysMax,
     getAttributeParentColumn,
     getAttributeParentMetadata,
@@ -108,24 +109,26 @@ export async function assertAttributeCapacity(
 }
 
 /**
- * The capacity check of the custom attributes of an entity that is not
- * stored yet, ahead of its write: it holds no row, so the keys of the input
- * are all there is to count, without a lock.
+ * The check of the values and the capacity of the custom attributes of an
+ * entity that is not stored yet, ahead of its write: it holds no row, so the
+ * keys of the input are all there is to count, without a lock.
  */
-export function assertNewAttributeCapacity(store: AttributeStore, input: unknown): void {
+export function preflightNewCustomAttributes(store: AttributeStore, input: unknown): void {
     const max = getAttributeCustomKeysMax(store);
     const added = isObject(input) ?
-        Object.values(input).filter((value) => value !== null && typeof value !== 'undefined').length :
-        0;
+        Object.values(input).filter((value) => value !== null && typeof value !== 'undefined') :
+        [];
 
-    if (added > max) {
+    added.forEach((value) => assertAttributeCustomValue(store, value));
+
+    if (added.length > max) {
         throw createAttributeCapacityError(max);
     }
 }
 
 /**
- * The capacity check of a write of custom attributes, ahead of the save of
- * the parent: without a transaction (better-sqlite3) a refusal after it
+ * The check of the values and the capacity of a write of custom attributes,
+ * ahead of the save of the parent: without a transaction (better-sqlite3) a refusal after it
  * would leave the changes of the parent stored.
  */
 export async function preflightCustomAttributes(
@@ -152,7 +155,13 @@ export async function preflightCustomAttributes(
         kind: AttributeKind.CUSTOM,
         name: In(names),
     });
-    const stored = new Set(existing.map((row) => row.name));
+    const stored = new Map(existing.map((row) => [row.name, row]));
+
+    for (const name of names) {
+        if (input[name] !== null) {
+            assertAttributeCustomValue(store, input[name], stored.get(name));
+        }
+    }
 
     await assertAttributeCapacity(
         manager,

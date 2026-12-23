@@ -14,7 +14,6 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
-    encodeAttributeValue,
 } from 'repoly';
 import type {
     EntityManager,
@@ -190,13 +189,8 @@ export abstract class TypeormAttributeRepository<
             let parent = await readAttributeParent(transaction, store, parentId);
             const current = isUpdate ? await this.findStoredRow(repository, entity.id, hasLocks) : undefined;
 
-            // a stored value over the bound (lowered since) does not keep its row from being renamed or moved
             if (current && hasValue) {
-                const { value, valueType } = encodeAttributeValue(entity.value);
-
-                if (value !== current.value || valueType !== current.valueType) {
-                    assertAttributeCustomValue(store, entity.value);
-                }
+                assertAttributeCustomValue(store, entity.value, current);
             }
 
             // the row moved between the read without a lock and its lock, under
