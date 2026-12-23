@@ -120,8 +120,9 @@ export abstract class TypeormAttributeRepository<
         const chunkSize = resolveChunkSize(options);
         const ids = entities.map(({ id }) => id).filter((id) => !!id);
         const customIds = new Set<string>();
-        // a database compares a uuid without regard to case
-        const normalize = (id: string) => (isUUID(id) ? id.toLowerCase() : id);
+        // a server compares a uuid without regard to case, the text column of better-sqlite3 does not
+        const isFolded = isRowLockSupported(this.dataSource);
+        const normalize = (id: string) => (isFolded && isUUID(id) ? id.toLowerCase() : id);
 
         for (let i = 0; i < ids.length; i += chunkSize) {
             const rows = await super.findManyBy(this.restrictToCustomRows(inArray('id', ids.slice(i, i + chunkSize))));

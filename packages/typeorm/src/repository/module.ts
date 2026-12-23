@@ -205,13 +205,13 @@ export abstract class TypeormEntityRepository<
         // a bulk write would skip them
         const isPlain = !this.options.attributes && this.saveRow === TypeormEntityRepository.prototype.saveRow;
 
-        if (isPlain) {
-            return this.persist(() => saveEntities(this.repository, entities));
-        }
-
         const restore = rememberProperties(entities);
 
         try {
+            if (isPlain) {
+                return await this.persist(() => saveEntities(this.repository, entities));
+            }
+
             return await this.persist(() => this.runAtomic(async (manager) => {
                 const instance = manager === this.repository.manager ?
                     this :

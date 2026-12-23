@@ -30,6 +30,7 @@ import { AccountEntity } from '../data/account';
 import { AccountAttributeEntity } from '../data/account-attribute';
 import { AccountAttributeRepository } from '../data/account-attribute-repository';
 import { AccountRepository } from '../data/account-repository';
+import { CounterEntity } from '../data/counter';
 import { GroupEntity } from '../data/group';
 import { TokenEntity } from '../data/token';
 import { UserEntity } from '../data/user';
@@ -61,6 +62,16 @@ class DependentRepository extends TypeormEntityRepository<UserEntity> {
 
     protected override async beforeRemove(entity: UserEntity, manager: EntityManager): Promise<void> {
         await manager.getRepository(TokenEntity).delete({ userId: entity.id });
+    }
+}
+
+class CounterRepository extends TypeormEntityRepository<CounterEntity> {
+    constructor(repository: Repository<CounterEntity>) {
+        super(repository, {
+            alias: 'counter',
+            target: CounterEntity,
+            entity: 'counter',
+        });
     }
 }
 
@@ -96,6 +107,7 @@ describe('repository/module: writes of several statements', () => {
         dataSource = await createTestDataSource([
             AccountEntity,
             AccountAttributeEntity,
+            CounterEntity,
             GroupEntity,
             TokenEntity,
             UserEntity,
@@ -190,6 +202,25 @@ describe('repository/module: writes of several statements', () => {
     });
 
     describe('saveMany', () => {
+        it('should leave no generated key on the entities of a refused write', async () => {
+            const counters = new CounterRepository(dataSource.getRepository(CounterEntity));
+            const entities = Array.from({ length: 501 }, (_, i) => counters.create({ name: `n${i}` }));
+
+            entities[500]!.name = null as unknown as string;
+
+            await expect(counters.saveMany(entities)).rejects.toThrow();
+            expect(entities[0]!.no).toBeUndefined();
+
+            // may take a key of the discarded rows
+            const other = await counters.insert(counters.create({ name: 'other' }));
+
+            entities[500]!.name = 'n500';
+            await counters.saveMany(entities);
+
+            expect((await counters.findOneBy({ no: other.no }))?.name).toBe('other');
+            expect(await counters.findManyBy({})).toHaveLength(502);
+        });
+
         it('should leave no null on the entities of a refused write', async () => {
             const stored = await users.saveMany(Array.from({ length: 501 }, (_, i) => users.create({ name: `n${i}`, tenantId: 't' })));
 
@@ -200,7 +231,7 @@ describe('repository/module: writes of several statements', () => {
             entities[500]!.name = 'taken';
 
             await expect(users.saveMany(entities)).rejects.toBeInstanceOf(EntityConflictError);
-            expect(entities[0]).not.toHaveProperty('tenantId');
+            expect(entities[0]!.tenantId).toBeUndefined();
 
             entities[500]!.name = 'free';
             await users.saveMany(entities);
@@ -215,6 +246,25 @@ describe('repository/module: writes of several statements', () => {
 
             expect(await dataSource.getRepository(UserEntity).count()).toBe(count);
         }, 60_000);
+    });
+
+    describe('removeMany of ids that differ in case', () => {
+        it.skipIf(isRowLockSupported(databaseType))('should keep an internal row next to a custom one', async () => {
+            const { id: accountId } = await accounts.insert(accounts.create({ name: 'a', locale: 'de' }));
+            const attributes = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity));
+            const [internal] = await dataSource.getRepository(AccountAttributeEntity).findBy({ accountId });
+            const custom = await attributes.insert(attributes.create({
+                id: internal!.id.toUpperCase(),
+                accountId,
+                name: 'b',
+                value: 1,
+            }));
+
+            expect(custom.id).not.toBe(internal!.id);
+            await attributes.removeMany([internal!, custom]);
+
+            expect(await readAttributeValues(dataSource, accountId)).toEqual({ locale: 'de' });
+        });
     });
 
     describe('saveMany with an attribute store', () => {
