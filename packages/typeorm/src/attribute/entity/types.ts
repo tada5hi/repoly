@@ -8,7 +8,9 @@
 import type { AttributeKind, AttributeValue, AttributeValueType } from 'repoly';
 
 /**
- * An attribute row as a repository serves it: its value is decoded.
+ * An attribute row as a repository serves it: its value is decoded. The
+ * entity of an attribute store implements it: a column for each property,
+ * `valueHash` nullable and with `select: false`.
  */
 export type AttributeRow = {
     id: string,

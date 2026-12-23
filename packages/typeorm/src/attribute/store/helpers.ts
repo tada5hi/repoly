@@ -17,12 +17,16 @@ import {
 import { isObject } from 'smob';
 import type { EntityManager, EntityMetadata, ObjectLiteral } from 'typeorm';
 import { ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT } from '../constants';
+import type { AttributeRow } from '../entity/types';
 import type {
     AttributeParentId,
     AttributeStore,
     AttributeStoreInput,
     AttributeStoreParent,
 } from './types';
+
+/** The properties of a row the store reads and writes: an entity without one is refused. */
+const ATTRIBUTE_ROW_PROPERTIES: readonly (keyof AttributeRow)[] = ['id', 'name', 'kind', 'valueType', 'value', 'valueHash'];
 
 /** The property of the parent its custom attributes are served as. */
 export function getAttributeCustomProperty(store: Pick<AttributeStore, 'customProperty'>): string {
@@ -56,14 +60,23 @@ export function buildAttributeScope(
 /**
  * The metadata of the entity the rows of a store belong to: the target of
  * the relation behind `foreignKey`. Refuses a parent the one column of
- * `foreignKey` can not name: every read and write through the store gets
- * here, and every query of a repository that has one.
+ * `foreignKey` can not name, and an entity of the rows without the columns
+ * of one: every read and write through the store gets here, and every query
+ * of a repository that has one.
  */
 export function getAttributeParentMetadata(
     manager: EntityManager,
     store: Pick<AttributeStore, 'target' | 'foreignKey'>,
 ): EntityMetadata {
     const metadata = manager.dataSource.getMetadata(store.target);
+    const missing = ATTRIBUTE_ROW_PROPERTIES.filter((property) => !metadata.findColumnWithPropertyName(property));
+
+    if (missing.length > 0) {
+        throw new TypeError(
+            `The entity of an attribute store requires the properties of a row, ${metadata.name} lacks ${missing.join(', ')}.`,
+        );
+    }
+
     const column = metadata.findColumnWithPropertyName(store.foreignKey);
     const relation = column && metadata.manyToOneRelations.find(
         (candidate) => candidate.joinColumns.some((joinColumn) => joinColumn.databaseName === column.databaseName),

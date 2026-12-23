@@ -11,7 +11,7 @@ import {
     JoinColumn,
     ManyToOne,
 } from 'typeorm';
-import { AttributeEntity } from '../../src';
+import { AttributeEntity } from './attribute';
 import { OrderLineEntity } from './order-line';
 
 /** The rows of a parent an attribute store can not serve: its key is composite. */

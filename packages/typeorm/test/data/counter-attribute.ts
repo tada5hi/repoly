@@ -12,7 +12,7 @@ import {
     ManyToOne,
     Unique,
 } from 'typeorm';
-import { AttributeEntity } from '../../src';
+import { AttributeEntity } from './attribute';
 import { CounterEntity } from './counter';
 
 @Entity({ name: 'counter_attribute' })

@@ -16,7 +16,6 @@ import {
 } from 'vitest';
 import type { AttributeStore, AttributeStoreSaveOptions } from '../../../src';
 import {
-    AttributeEntity,
     buildAttributeKeySources,
     carryAttributeStoreKeys,
     hydrateAttributeStore,
@@ -71,32 +70,6 @@ describe('attribute/store', () => {
 
     afterEach(async () => {
         await dataSource.destroy();
-    });
-
-    describe('entity', () => {
-        it('should hand an entity that extends it its columns and the filter index', () => {
-            const metadata = dataSource.getMetadata(AccountAttributeEntity);
-
-            expect(metadata.columns.map((column) => column.propertyName).sort()).toEqual([
-                'accountId',
-                'createdAt',
-                'email',
-                'id',
-                'kind',
-                'name',
-                'note',
-                'origin',
-                'tenantId',
-                'updatedAt',
-                'value',
-                'valueHash',
-                'valueType',
-            ]);
-            expect(metadata.findColumnWithPropertyName('valueHash')?.isSelect).toBe(false);
-            expect(metadata.indices.map((index) => index.columns.map((column) => column.propertyName)))
-                .toContainEqual(['kind', 'name', 'valueHash']);
-            expect(Object.getPrototypeOf(AccountAttributeEntity)).toBe(AttributeEntity);
-        });
     });
 
     describe('keys', () => {

@@ -14,15 +14,9 @@ import {
     PrimaryGeneratedColumn,
     UpdateDateColumn,
 } from 'typeorm';
-import type { AttributeRow } from './types';
+import type { AttributeRow } from '../../src';
 
-/**
- * The columns of an attribute row. An entity extends it and adds the column
- * and the many-to-one relation of its parent (the `foreignKey` of the
- * store), a unique key over `name`, that column and `kind`, and the scope
- * columns its store copies from the parent. A column declared again in the
- * entity replaces the one here (another column name, a transformer).
- */
+/** The columns the attribute entities of the specs share. repoly ships no such class: a consumer declares its own. */
 @Index(['kind', 'name', 'valueHash'])
 export abstract class AttributeEntity implements AttributeRow {
     @PrimaryGeneratedColumn('uuid')

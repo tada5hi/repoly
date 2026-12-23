@@ -356,13 +356,13 @@ Values keep their type (string, number, boolean, JSON). The entity and its attri
 
 ### Define a store
 
-Extend `AttributeEntity` for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary property, of any name: with another key, a query, a write, and a read by name that finds a row throw a `TypeError`.
+Declare an entity for the table, describe the store, and hand it to the repository of the parent. The parent needs a single primary property, of any name: with another key, a query, a write, and a read by name that finds a row throw a `TypeError`.
 
 ```typescript
-import type { AttributeValue } from 'repoly';
-import type { AttributeStore } from '@repoly/typeorm';
-import { AttributeEntity, defineAttributeKeyResolvers, saveWithAttributeStore } from '@repoly/typeorm';
-import { JoinColumn, ManyToOne, UpdateDateColumn } from 'typeorm';
+import type { AttributeKind, AttributeValue, AttributeValueType } from 'repoly';
+import type { AttributeRow, AttributeStore } from '@repoly/typeorm';
+import { defineAttributeKeyResolvers, saveWithAttributeStore } from '@repoly/typeorm';
+import { Index, JoinColumn, ManyToOne, UpdateDateColumn } from 'typeorm';
 
 @Entity({ name: 'accounts' })
 class Account {
@@ -388,7 +388,26 @@ class Account {
 
 @Entity({ name: 'account_attributes' })
 @Unique(['name', 'accountId', 'kind'])
-class AccountAttribute extends AttributeEntity {
+@Index(['kind', 'name', 'valueHash'])
+class AccountAttribute implements AttributeRow {
+    @PrimaryGeneratedColumn('uuid')
+    id!: string;
+
+    @Column({ type: 'varchar', length: 255 })
+    name!: string;
+
+    @Column({ type: 'varchar', length: 16, default: 'custom' })
+    kind!: `${AttributeKind}`;
+
+    @Column({ name: 'value_type', type: 'varchar', length: 16 })
+    valueType!: `${AttributeValueType}`;
+
+    @Column({ type: 'text', nullable: true })
+    value!: AttributeValue;
+
+    @Column({ name: 'value_hash', type: 'varchar', length: 64, nullable: true, select: false })
+    valueHash?: string | null;
+
     @Column({ type: 'varchar' })
     accountId!: string;
 
@@ -436,7 +455,15 @@ class AccountRepository extends TypeormEntityRepository<Account> {
 }
 ```
 
-`AttributeEntity` brings the columns `id`, `name`, `kind`, `valueType`, `value`, `valueHash`, `createdAt` and `updatedAt`, and the index filters use. You add the foreign key with its many-to-one relation, the unique key over `name`, the foreign key and `kind`, and the scope properties. Declare a column again to change it, e.g. its database name.
+The entity of the rows is yours. The store goes by its property names only, so database names, defaults and further columns (dates, for example) are up to you:
+
+- **`id`, `name`, `kind`, `valueType`, `value` and `valueHash` are required** (the type `AttributeRow`). Without one of them, a query, a write, and a read by id or name that finds a row throw a `TypeError` that names it.
+- **`value` is a nullable text column without a `transformer`**: the store encodes and decodes it.
+- **`valueHash` is nullable and has `select: false`**, so that no read answers the hash. Filters compare it: the index over `kind`, `name` and `valueHash` serves them.
+- **The foreign key has a many-to-one relation to the parent**, and the unique key covers `name`, the foreign key and `kind`.
+- **The scope properties** of the store are columns as well.
+
+To share the columns between several tables, put them in an abstract class of your own. A column the entity declares again does not replace the one of its base class, TypeORM ignores it: leave out of the base class what differs.
 
 ### Store options
 
@@ -611,7 +638,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 
 | Export | Kind |
 |---|---|
-| `AttributeEntity`, `TypeormAttributeRepository` | abstract classes |
+| `TypeormAttributeRepository` | abstract class |
 | `AttributeStore`, `AttributeStoreParent`, `AttributeParentId`, `AttributeStoreInput`, `AttributeStoreWriteOptions`, `AttributeStoreSaveOptions`, `AttributeKeyResolverInput`, `TypeormAttributeRepositoryOptions` | types |
 | `AttributeRow` (decoded), `AttributeStoreRow` (stored), `AttributeColumns` | types |
 | `ATTRIBUTE_CUSTOM_PROPERTY_DEFAULT` | constant |
