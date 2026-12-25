@@ -473,6 +473,24 @@ describe('attribute/repository', () => {
             expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{ name: 'renamed', value: 'abcd' }]);
         });
 
+        it('should keep an unchanged value over the bound of a row without a type', async () => {
+            const { id } = await dataSource.getRepository(AccountAttributeEntity).save({
+                accountId,
+                name: 'a',
+                value: 'abcd',
+            });
+            const store = { ...ACCOUNT_ATTRIBUTE_STORE, customValueLengthMax: 3 };
+            const bounded = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity), { store });
+            const loaded = (await bounded.findOneBy({ id }))!;
+
+            expect(loaded).toMatchObject({ valueType: 'legacy', value: 'abcd' });
+
+            // the row as read: its value encodes as a text, the stored type is another
+            expect(await bounded.save(loaded)).toMatchObject({ value: 'abcd' });
+
+            await expect(bounded.save(bounded.create({ id, value: 'abce' }))).rejects.toSatisfy(isEntityValidationError);
+        });
+
         it('should compare the type of a value over the bound', async () => {
             const { id } = await add('a', 1234);
             const store = { ...ACCOUNT_ATTRIBUTE_STORE, customValueLengthMax: 3 };

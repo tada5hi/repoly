@@ -11,6 +11,7 @@ import {
     ATTRIBUTE_NAME_LENGTH_MAX,
     ATTRIBUTE_VALUE_LENGTH_MAX,
     EntityValidationError,
+    decodeAttributeValue,
     encodeAttributeValue,
     isAttributeKeyValid,
     isAttributeValueValid,
@@ -219,8 +220,10 @@ export function assertAttributeCustomValue(
 ): void {
     if (stored) {
         const encoded = encodeAttributeValue(value);
+        // encoded again: the value of a row of another type (`legacy`) is the same, read and handed back
+        const current = encodeAttributeValue(decodeAttributeValue(stored.valueType, stored.value));
 
-        if (encoded.value === stored.value && encoded.valueType === stored.valueType) {
+        if (encoded.value === current.value && encoded.valueType === current.valueType) {
             return;
         }
     }
