@@ -545,6 +545,9 @@ describe('repository/module', () => {
             expect(kept).toBeGreaterThan(0);
             expect(kept).toBe(folded! / 2);
             expect(await read({ query: { caseSensitive: ['tokens.name', 'name'] } })).toBeUndefined();
+            // every path, without a list to keep in step with the schema
+            expect(await read({ query: { caseSensitive: true } })).toBeUndefined();
+            expect(await read({ query: { caseSensitive: false } })).toBe(folded);
         });
 
         it('should run a query with the schema of the options', async () => {
