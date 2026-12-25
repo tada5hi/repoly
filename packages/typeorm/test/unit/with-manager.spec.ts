@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import type { EntityRepositoryLockMode } from 'repoly';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
+import { isRowLockSupported } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -21,7 +22,7 @@ import type { TypeormEntityRepositoryOptions } from '../../src';
 import { TypeormEntityRepository } from '../../src';
 import { RecordEntity } from '../data/record';
 import { RecordRepository } from '../data/record-repository';
-import { createTestDataSource } from '../data-source';
+import { createTestDataSource, databaseType } from '../data-source';
 
 class LockingRepository extends RecordRepository {
     bind(manager: EntityManager, lock: EntityRepositoryLockMode): this {
@@ -135,11 +136,27 @@ describe('repository/module: withManager', () => {
         expect(repository.getOptions()).toEqual(options);
     });
 
-    it('should lock the single-row reads of the instance', async () => {
+    it.skipIf(isRowLockSupported(databaseType))('should take no lock on a driver without row locks', async () => {
+        const { id } = await dataSource.getRepository(RecordEntity).save({ name: 'foo' });
+        const repository = new LockingRepository(dataSource.getRepository(RecordEntity));
+
+        await dataSource.transaction(async (manager) => {
+            const bound = repository.bind(manager, 'write');
+
+            await expect(bound.findOneBy({ id })).resolves.toMatchObject({ id });
+            await expect(bound.findOneById(id)).resolves.toMatchObject({ id });
+        });
+
+        const configured = new WithOptions(dataSource.getRepository(RecordEntity), { lock: 'write' });
+
+        await expect(configured.findOneBy({ id })).resolves.toMatchObject({ id });
+    });
+
+    it.skipIf(!isRowLockSupported(databaseType))('should lock the single-row reads of the instance', async () => {
         const repository = new LockingRepository(dataSource.getRepository(RecordEntity));
         const bound = repository.bind(dataSource.manager, 'write');
 
-        // no transaction is open: typeorm refuses to lock on any database
+        // no transaction is open: typeorm refuses to lock
         await expect(bound.findOneBy({ name: 'foo' })).rejects.toThrow(/lock/i);
         await expect(bound.findOneById(randomUUID())).rejects.toThrow(/lock/i);
         await expect(bound.findManyBy({ name: 'foo' })).resolves.toEqual([]);

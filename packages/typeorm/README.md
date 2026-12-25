@@ -159,7 +159,7 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 | `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. `caseSensitive` lists the full paths (`name`, `references.refId`) whose text `findMany` and `findOneWithQuery` compare by the collation of the column instead of through `lower()`, so that a plain index of it serves the filter. |
 | `attributes` | `AttributeStore` | none | The [attribute store](#attribute-store) of the entity. |
 | `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
-| `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. |
+| `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. A driver without row locks (better-sqlite3) takes none. |
 
 `nameProperty` and `scopeProperties` name columns of the entity, not names of its [attribute store](#attribute-store).
 

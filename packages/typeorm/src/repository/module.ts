@@ -161,7 +161,10 @@ export abstract class TypeormEntityRepository<
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
-        const mode = resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type);
+        // a driver without row locks refuses the lock, so one class serves both
+        const mode = isRowLockSupported(this.dataSource) ?
+            resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type) :
+            undefined;
         const qb = this.createFiltersQueryBuilder(where, {
             take: 1,
             // postgres refuses to lock a join: load eager relations apart
