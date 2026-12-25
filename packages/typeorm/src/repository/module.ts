@@ -263,7 +263,7 @@ export abstract class TypeormEntityRepository<
             idCondition;
 
         if (Object.keys(values).length === 0) {
-            return this.repository.existsBy(where);
+            return this.existsCurrently(where);
         }
 
         const { affected } = await this.persist(() => this.repository.update(where, values as Parameters<R['update']>[1]));
@@ -711,14 +711,16 @@ export abstract class TypeormEntityRepository<
     /**
      * Whether a property is a column of the entity itself: no relation (the
      * join column typeorm adds for one without a column of its own is
-     * virtual), no key of the attribute store. Only such a name may reach a
-     * statement as an identifier.
+     * virtual), no computed one (`@VirtualColumn`), no key of the attribute
+     * store. Only such a name may reach a statement as an identifier.
      */
     protected isStoredProperty(property: string): boolean {
         const { metadata } = this.repository;
 
         return !metadata.findRelationWithPropertyPath(property) &&
-            metadata.columns.some((column) => column.propertyPath === property && !column.isVirtual);
+            metadata.columns.some((column) => (
+                column.propertyPath === property && !column.isVirtual && !column.isVirtualProperty
+            ));
     }
 
     /**
@@ -763,7 +765,10 @@ export abstract class TypeormEntityRepository<
             return undefined;
         }
 
-        return { [primaryProperty]: id } as FindOptionsWhere<T>;
+        // typeorm reads the value of an embedded column (`key.code`) from the nested object
+        return primaryProperty
+            .split('.')
+            .reduceRight<unknown>((value, key) => ({ [key]: value }), id) as FindOptionsWhere<T>;
     }
 
     /** Whether a value can be one of the single primary property, by `options.isId`. */

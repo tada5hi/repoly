@@ -61,10 +61,13 @@ describe('updateById', () => {
             // on another connection
             await dataSource.getRepository(FolderEntity).delete({ id });
 
-            return repository.updateById(id, { name: 'outbox' });
+            return [
+                await repository.updateById(id, { name: 'outbox' }),
+                await repository.updateById(id, {}),
+            ];
         });
 
-        expect(output).toBe(false);
+        expect(output).toEqual([false, false]);
     });
 
     it('should run one update and nothing else', async () => {
