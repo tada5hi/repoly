@@ -1,6 +1,6 @@
 {
     "name": "@repoly/typeorm",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "type": "module",
     "description": "A TypeORM implementation of the repoly repository contract, with transactions and attribute stores.",
     "author": {
@@ -52,7 +52,7 @@
         "@rapiq/adapter-sql": "^2.12.0",
         "@rapiq/adapter-typeorm": "^2.12.0",
         "@rapiq/core": "^2.12.0",
-        "repoly": "^0.2.0",
+        "repoly": "^0.3.0",
         "smob": "^1.6.2",
         "typeorm-extension": "^4.8.0"
     },

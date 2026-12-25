@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/tada5hi/repoly/compare/memory-v0.2.0...memory-v0.3.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* IEntityRepository has the new members updateById and removeById. insert answers a copy and leaves its argument as it was. An error of validateRelations carries the code ENTITY_RELATION. withManager of the typeorm repository is public. transaction() of the typeorm repository opens a real transaction on better-sqlite3. findMany of the typeorm repository keeps the maxLimit of its schema.
+
+### Features
+
+* update and remove by id, relation errors, and real transactions on sqlite ([#38](https://github.com/tada5hi/repoly/issues/38)) ([51e47ee](https://github.com/tada5hi/repoly/commit/51e47ee0d982db01a283e488cd0da00f1dc8d378))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * repoly bumped from ^0.2.0 to ^0.3.0
+
 ## [0.2.0](https://github.com/tada5hi/repoly/compare/memory-v0.1.0...memory-v0.2.0) (2026-12-23)
 
 
