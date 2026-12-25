@@ -97,6 +97,17 @@ export abstract class TypeormAttributeRepository<
         return entities.map((entity) => this.decode(entity));
     }
 
+    /**
+     * Not served: a row is written through `save` alone, which encodes and
+     * hashes its value and checks it under the lock of the parent.
+     *
+     * @throws TypeError always.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    override async updateById(_id: string, _patch: Partial<T>): Promise<boolean> {
+        throw new TypeError(`The ${this.options.entity} can not be updated by id: write it through save.`);
+    }
+
     /** An internal row is ignored like one that is not stored. */
     override async remove(entity: T): Promise<void> {
         await this.removeMany([entity]);

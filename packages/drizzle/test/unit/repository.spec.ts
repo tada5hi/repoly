@@ -362,4 +362,48 @@ describe('repository/module', () => {
             await expect(members.findManyBy({}, { order: order as never })).rejects.toBeInstanceOf(TypeError);
         });
     });
+
+    describe('updateById', () => {
+        it('should renew the update date', async () => {
+            const { id } = await members.insert(members.create({ name: 'foo', updatedAt: new Date(0) }));
+
+            expect(await members.updateById(id, { name: 'bar' })).toBe(true);
+
+            const member = await members.findOneById(id);
+
+            expect(member?.name).toEqual('bar');
+            expect(member?.upperName).toEqual('BAR');
+            expect(member!.updatedAt.getTime()).toBeGreaterThan(0);
+        });
+
+        it('should set a column whose name differs from its property', async () => {
+            const { id } = await records.insert(records.create({ name: 'a', scopeId: 'x' }));
+
+            expect(await records.updateById(id, { scopeId: 'y' })).toBe(true);
+            expect((await records.findOneById(id))?.scopeId).toEqual('y');
+        });
+
+        it.each([
+            ['a generated column', { upperName: 'FOO' }],
+            ['a relation', { group: { id: randomUUID(), name: 'staff' } }],
+            ['a column by its database name', { group_id: randomUUID() }],
+            ['a key of every object', { constructor: 'foo' }],
+        ])('should refuse %s', async (_name, patch) => {
+            const { id } = await members.insert(members.create({ name: 'foo' }));
+
+            await expect(members.updateById(id, patch as never)).rejects.toBeInstanceOf(TypeError);
+        });
+
+        it('should answer a reference to nothing with a relation error', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+            const { id } = await members.insert(members.create({ name: 'foo' }));
+
+            const error = await members.updateById(id, { groupId: randomUUID() }).catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(EntityRelationError);
+            expect(readErrorCode((error as EntityRelationError).cause)).toEqual('23503');
+            expect(await members.updateById(id, { groupId: group.id })).toBe(true);
+            expect((await members.findOneById(id))?.groupId).toEqual(group.id);
+        });
+    });
 });

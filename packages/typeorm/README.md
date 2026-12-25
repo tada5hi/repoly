@@ -148,6 +148,19 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 
 - A binary value needs `eq('hash', buffer)`: in a record it reads as an object of fields.
 
+### Update by id
+
+`updateById(id, patch)` runs one `UPDATE` through `persist`, on the manager of the repository (so inside its transaction, when it is bound to one), and answers whether a row has the id:
+
+```typescript
+const found = await articles.updateById(id, { views: 10 });
+```
+
+- **The patch takes the columns of the entity itself.** The primary column, a relation, a column of an embedded object, a key of the [attribute store](#attribute-store) and a column declared with `update: false` throw a `TypeError` before the statement. Set a reference by its column (`groupId`).
+- An update date is set and a version column counted up, as by every update of TypeORM. No hook of the repository runs (`saveRow` is not called), and a subscriber of TypeORM gets the event without an entity.
+- **On mysql a missed id costs a second statement.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
+- A [`TypeormAttributeRepository`](#attribute-repository) refuses it with a `TypeError`: a row is written through `save`, which encodes and checks its value.
+
 ## Options
 
 | Option | Type | Default | Description |

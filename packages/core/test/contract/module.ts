@@ -1067,5 +1067,136 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 await expect(repository.findManyBy({ id: 'foo' }, { order: order as never })).rejects.toBeInstanceOf(TypeError);
             });
         });
+
+        describe('updateById', () => {
+            it('should set the properties of the patch and leave the others', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+                const other = await store({ name: 'other', value: 'old' });
+
+                expect(await repository.updateById(data.id, { name: 'bar', value: 'new' })).toBe(true);
+
+                expect(await repository.findOneById(data.id)).toEqual({
+                    ...data,
+                    name: 'bar',
+                    value: 'new',
+                });
+                expect(await repository.findOneById(other.id)).toEqual(other);
+            });
+
+            it('should never insert', async () => {
+                const data = await store();
+
+                expect(await repository.updateById(randomUUID(), { name: 'bar' })).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should answer true when the row holds the values already', async () => {
+                const data = await store({ value: 'same' });
+
+                expect(await repository.updateById(data.id, { name: data.name, value: 'same' })).toBe(true);
+                expect(await repository.updateById(data.id, { value: 'same' })).toBe(true);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should leave an undefined property alone and set null', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+
+                expect(await repository.updateById(data.id, { scopeId: undefined, value: null })).toBe(true);
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: null });
+            });
+
+            it('should answer whether the row exists for a patch without a defined property', async () => {
+                const data = await store({ value: 'old' });
+
+                expect(await repository.updateById(data.id, {})).toBe(true);
+                expect(await repository.updateById(data.id, { name: undefined, id: undefined })).toBe(true);
+                expect(await repository.updateById(randomUUID(), {})).toBe(false);
+                expect(await repository.updateById(randomUUID(), { value: undefined })).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should answer false for an id no row can have', async () => {
+                const data = await store();
+
+                expect(await repository.updateById('foo', { name: 'bar' })).toBe(false);
+                expect(await repository.updateById('foo', {})).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should refuse an undefined id', async () => {
+                const data = await store();
+
+                await expect(repository.updateById(undefined as unknown as string, { name: 'bar' }))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(undefined as unknown as string, {}))
+                    .rejects.toBeInstanceOf(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.each([
+                ['the primary property', { id: randomUUID() }],
+                ['the primary property next to another one', { name: 'bar', id: randomUUID() }],
+                ['a property the entity does not have', { name: 'bar', foo: 'bar' }],
+                ['the object of a relation', { name: 'bar', scope: { id: 'a' } }],
+                ['a path', { name: 'bar', 'scope.id': 'a' }],
+                ['an expression', { 'name = \'x\', value': 'bar' }],
+            ])('should refuse a patch that names %s before anything is written', async (_name, patch) => {
+                const data = await store();
+
+                await expect(repository.updateById(data.id, patch as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                // also where no row has the id, or can have it
+                await expect(repository.updateById(randomUUID(), patch as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById('foo', patch as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should refuse a patch that is no object', async () => {
+                const data = await store();
+
+                await expect(repository.updateById(data.id, null as unknown as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(data.id, ['name'] as unknown as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+            });
+
+            it('should throw when it violates the unique key', async () => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({ name: 'bar', scopeId: 'a' });
+
+                await expect(repository.updateById(data.id, { name: 'foo' })).rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should update in a transaction, which reads what it wrote', async () => {
+                const data = await store({ value: 'old' });
+
+                const result = await repository.transaction(async (tx) => {
+                    const updated = await tx.updateById(data.id, { value: 'new' });
+                    const entity = await tx.findOneById(data.id);
+
+                    return [updated, entity?.value];
+                });
+
+                expect(result).toEqual([true, 'new']);
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'new' });
+            });
+
+            it.runIf(rollback)('should undo the update when the transaction fails', async () => {
+                const data = await store({ value: 'old' });
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.updateById(data.id, { value: 'new' });
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+        });
     });
 }

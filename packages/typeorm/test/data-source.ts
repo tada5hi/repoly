@@ -38,14 +38,40 @@ function buildOptions(): DataSourceOptions {
     }
 }
 
-/** An initialized data source with an empty schema of the entities. */
-export async function createTestDataSource(entities: (new () => object)[]): Promise<DataSource> {
+/**
+ * An initialized data source with an empty schema of the entities. `options`
+ * are merged over the ones of the database (a logger, a flag of the driver).
+ */
+export async function createTestDataSource(
+    entities: (new () => object)[],
+    options: object = {},
+): Promise<DataSource> {
     const dataSource = new DataSource({
         ...buildOptions(),
+        ...options,
         entities,
         synchronize: true,
         dropSchema: true,
-    });
+    } as DataSourceOptions);
 
     return dataSource.initialize();
+}
+
+/** Options that collect the statements a data source runs into `statements`. */
+export function recordStatements(statements: string[]): Pick<DataSourceOptions, 'logging' | 'logger'> {
+    const ignore = () => undefined;
+
+    return {
+        logging: ['query'],
+        logger: {
+            logQuery: (query) => {
+                statements.push(query);
+            },
+            logQueryError: ignore,
+            logQuerySlow: ignore,
+            logSchemaBuild: ignore,
+            logMigration: ignore,
+            log: ignore,
+        },
+    };
 }

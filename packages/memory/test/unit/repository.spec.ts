@@ -473,4 +473,59 @@ describe('src/repository', () => {
             await expect(build({ properties: ['id', 'name'] }).findManyBy({}, { order: { name: 'ASC' } })).resolves.toEqual([]);
         });
     });
+
+    describe('updateById', () => {
+        it('should refuse a key the rows do not store only when the properties are set', async () => {
+            const open = build();
+            const strict = build({ properties: ['id', 'name', 'scopeId'] });
+            const patch = { foo: 'bar' } as Partial<Entity>;
+
+            const { id } = open.seed({ name: 'a' });
+            const { id: strictId } = strict.seed({ name: 'a' });
+
+            expect(await open.updateById(id, patch)).toBe(true);
+            expect(await open.findOneById(id)).toEqual({
+                id,
+                name: 'a',
+                foo: 'bar',
+            });
+            await expect(strict.updateById(strictId, patch)).rejects.toBeInstanceOf(TypeError);
+            expect(await strict.updateById(strictId, { scopeId: 'x' })).toBe(true);
+        });
+
+        it('should keep the class of the row and copy the values of the patch', async () => {
+            const repository = new MemoryEntityRepository<User & { tags?: string[] }>();
+            const { id } = await repository.insert(Object.assign(new User(), { name: 'a' }));
+            const tags = ['x'];
+
+            await repository.updateById(id, { tags });
+            tags.push('y');
+
+            const found = await repository.findOneById(id);
+
+            expect(found).toBeInstanceOf(User);
+            expect(found?.tags).toEqual(['x']);
+        });
+
+        it('should check the unique keys as an index does', async () => {
+            const repository = build({ uniqueProperties: [['name', 'scopeId']] });
+            const { id } = repository.seed({ name: 'a', scopeId: 'x' });
+
+            repository.seed({ name: 'b', scopeId: 'x' });
+            repository.seed({ name: 'c', scopeId: null });
+
+            await expect(repository.updateById(id, { name: 'b' })).rejects.toBeInstanceOf(EntityConflictError);
+            expect(await repository.updateById(id, { name: 'c', scopeId: null })).toBe(true);
+        });
+
+        it('should take the ids of the entity', async () => {
+            const repository = build({ isId: (value) => /^\d+$/.test(value) });
+
+            repository.seed({ id: '1', name: 'a' });
+
+            expect(await repository.updateById('1', { name: 'b' })).toBe(true);
+            expect(await repository.updateById('one', { name: 'c' })).toBe(false);
+            expect(await repository.findOneById('1')).toEqual({ id: '1', name: 'b' });
+        });
+    });
 });

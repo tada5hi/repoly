@@ -31,12 +31,14 @@ import {
     isUUID,
     resolveChunkSize,
     resolveEntityOrder,
+    resolveEntityPatch,
 } from 'repoly';
 import type {
     DataSource,
     DeepPartial,
     EntityManager,
     FindOneOptions,
+    FindOptionsWhere,
     Repository,
     SelectQueryBuilder,
 } from 'typeorm';
@@ -55,6 +57,7 @@ import { applyFilters } from '../filters';
 import type { ApplyQueryOutput } from '../query';
 import { applyQuery, fetchMany, fetchOne } from '../query';
 import { runInTransaction } from '../transaction';
+import { isMySQLFamily } from '../transaction/helpers';
 import {
     bindDataSource,
     bindRepository,
@@ -198,6 +201,43 @@ export abstract class TypeormEntityRepository<
 
     async insert(entity: T): Promise<T> {
         return this.persist(() => this.insertRow(entity));
+    }
+
+    /**
+     * One UPDATE through `persist`, on the manager of the repository, so in
+     * its transaction when it is bound to one. It sets an update date and
+     * counts a version column up, as every update of typeorm does. No hook of
+     * the repository runs, the subscribers of typeorm get the event without
+     * an entity, and `saveRow` is not called.
+     *
+     * The patch takes the columns of the entity itself. A relation, a column
+     * of an embedded object, a key of the attribute store, and a column
+     * declared with `update: false` throw a `TypeError`.
+     *
+     * On mysql a driver configured to count changed rows (without its
+     * `FOUND_ROWS` flag) reports none for a row that holds the values
+     * already, and typeorm hands on nothing else of its answer. So when no
+     * row is reported there, a second statement reads whether the row exists.
+     */
+    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
+
+        if (!where) {
+            return false;
+        }
+
+        if (Object.keys(values).length === 0) {
+            return this.repository.existsBy(where);
+        }
+
+        const { affected } = await this.persist(() => this.repository.update(where, values as Parameters<R['update']>[1]));
+
+        if (affected) {
+            return true;
+        }
+
+        return isMySQLFamily(this.dataSource.options.type) && this.repository.existsBy(where);
     }
 
     async remove(entity: T): Promise<void> {
@@ -617,6 +657,38 @@ export abstract class TypeormEntityRepository<
 
         return !metadata.findRelationWithPropertyPath(property) &&
             metadata.columns.some((column) => column.propertyPath === property && !column.isVirtual);
+    }
+
+    /** Whether `updateById` may set a property: a column of the entity itself that is neither primary nor declared with `update: false`. */
+    protected isUpdatableProperty(property: string): boolean {
+        const column = this.repository.metadata.findColumnWithPropertyPath(property);
+
+        return !!column && column.isUpdate && !column.isPrimary && this.isStoredProperty(property);
+    }
+
+    /**
+     * The condition of a write by id, undefined when no row can have the id.
+     *
+     * @throws TypeError when the entity has no single primary property, or the id is `undefined`.
+     */
+    private buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity} has ${this.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id === 'undefined') {
+            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        }
+
+        if (id === null || (typeof id === 'string' && !this.isId(id))) {
+            return undefined;
+        }
+
+        return { [primaryProperty]: id } as FindOptionsWhere<T>;
     }
 
     /** Whether a value can be one of the single primary property, by `options.isId`. */

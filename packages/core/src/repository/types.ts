@@ -195,6 +195,27 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     insert(entity: T): Promise<T>;
 
     /**
+     * Set the properties `patch` names on the entity of that primary key,
+     * which has to be a single property, in one statement: nothing is read
+     * first, and no entity is inserted when none has the id. A property that
+     * is `undefined` in the patch is left alone, `null` sets it to null. What
+     * the store generates for an update (e.g. an update date) is set as well.
+     *
+     * Answers whether an entity has the id, also when the patch changed none
+     * of its values. An id no entity can have answers `false`. A patch without
+     * a defined property writes nothing and answers whether the entity exists.
+     *
+     * @throws TypeError when the entity has no single primary property, the id
+     * is `undefined`, or the patch names the primary property or anything but
+     * a property the entity itself stores (the object of a relation, an
+     * unknown key), before anything is written.
+     * @throws EntityConflictError when a unique key is already stored.
+     * @throws EntityRelationError when the store refuses a reference to an
+     * entity that does not exist.
+     */
+    updateById(id: string, patch: Partial<T>): Promise<boolean>;
+
+    /**
      * Removing an entity that is not stored is a no-op. The entity passed keeps its primary key.
      *
      * @throws EntityRelationError when the store refuses the removal of an

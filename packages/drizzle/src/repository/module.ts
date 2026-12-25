@@ -40,6 +40,7 @@ import {
     isUUID,
     resolveChunkSize,
     resolveEntityOrder,
+    resolveEntityPatch,
 } from 'repoly';
 import type { SQL } from 'drizzle-orm';
 import {
@@ -196,6 +197,33 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
 
     async insert(entity: T): Promise<T> {
         return this.persist(() => this.insertRow(entity));
+    }
+
+    /**
+     * An `$onUpdate` column the patch does not name is renewed. A
+     * `generatedAlwaysAs` column is refused like a key that is no column.
+     */
+    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+        const columns = getTableColumns(this.table);
+        const where = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => (
+            Object.hasOwn(columns, property) &&
+            !columns[property]!.generated &&
+            property !== this.primaryProperty
+        ));
+
+        if (!where) {
+            return false;
+        }
+
+        const key = { id: columns[this.primaryProperty!]! };
+
+        // drizzle refuses an update without a value
+        const rows = Object.keys(values).length === 0 ?
+            await this.db.select(key).from(this.table).where(where).limit(1) :
+            await this.persist(() => this.db.update(this.table).set(values).where(where).returning(key));
+
+        return rows.length > 0;
     }
 
     async remove(entity: T): Promise<void> {
@@ -446,6 +474,31 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         }
 
         return andSQL(...primaryProperties.map((property) => eqSQL(columns[property]!, entity[property])));
+    }
+
+    /**
+     * The condition of a write by id, undefined when no row can have the id.
+     *
+     * @throws TypeError when the primary key is composite, or the id is `undefined`.
+     */
+    private buildIdCondition(id: string, action: string): SQL | undefined {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity} has ${this.description.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id === 'undefined') {
+            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        }
+
+        if (isUnset(id) || (typeof id === 'string' && !this.isId(id))) {
+            return undefined;
+        }
+
+        return eqSQL(getTableColumns(this.table)[primaryProperty]!, id);
     }
 
     /** Undefined when no row can be the one of the entity: its primary key is unset, or an id `isId` refuses. */

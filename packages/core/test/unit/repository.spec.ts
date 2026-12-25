@@ -30,6 +30,7 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveEntityOrder,
+    resolveEntityPatch,
 } from '../../src';
 
 type Group = {
@@ -277,6 +278,38 @@ describe('src/repository', () => {
             ];
 
             expectTypeOf(calls).toBeFunction();
+        });
+    });
+
+    describe('resolveEntityPatch', () => {
+        const isProperty = (property: string) => ['name', 'age', 'name.first'].includes(property);
+
+        it('should answer the properties that are defined', () => {
+            expect(resolveEntityPatch<User>({
+                name: 'a',
+                age: null,
+                createdAt: undefined,
+            }, isProperty)).toEqual({ name: 'a', age: null });
+            expect(resolveEntityPatch<User>({}, isProperty)).toEqual({});
+        });
+
+        it('should take an instance of a class', () => {
+            class Patch {
+                name = 'a';
+            }
+
+            expect(resolveEntityPatch<User>(new Patch(), isProperty)).toEqual({ name: 'a' });
+        });
+
+        it.each([
+            ['a property that is refused', { id }],
+            ['a path', { 'name.first': 'a' }],
+            ['the object of a relation', { group: { id, name: 'a' } }],
+            ['a list', ['name']],
+            ['null', null],
+            ['text', 'name'],
+        ])('should refuse %s', (_name, patch) => {
+            expect(() => resolveEntityPatch(patch as never, isProperty)).toThrow(TypeError);
         });
     });
 });

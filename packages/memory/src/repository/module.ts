@@ -42,6 +42,7 @@ import {
     isUUID,
     resolveChunkSize,
     resolveEntityOrder,
+    resolveEntityPatch,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
@@ -233,6 +234,32 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return this.append(entity);
     }
 
+    /**
+     * A key of the patch the rows do not store is refused only when
+     * `options.properties` is set; without it every key but the primary
+     * property is stored.
+     */
+    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+        const index = this.findIndexById(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => (
+            property !== this.primaryProperty && this.isProperty(property)
+        ));
+        const stored = this.store[index];
+
+        if (!stored) {
+            return false;
+        }
+
+        if (Object.keys(values).length > 0) {
+            const row: T = Object.assign(cloneRow(stored), clone(values));
+
+            this.assertIndexed(row, row);
+            this.store[index] = row;
+        }
+
+        return true;
+    }
+
     async remove(entity: T): Promise<void> {
         if (!this.isMatchable(entity)) {
             return;
@@ -389,6 +416,31 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     private findIndex(entity: T): number {
         return this.store.findIndex((row) => this.isSameRow(row, entity));
+    }
+
+    /**
+     * The index of the row of an id, -1 when none has it or can have it.
+     *
+     * @throws TypeError when the primary key is composite, or the id is `undefined`.
+     */
+    private findIndexById(id: string, action: string): number {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity ?? 'entity'} has ${this.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id === 'undefined') {
+            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        }
+
+        if (isUnset(id) || (typeof id === 'string' && !this.isId(id))) {
+            return -1;
+        }
+
+        return this.store.findIndex((row) => isEqual(row[primaryProperty], id));
     }
 
     private assertInsertable(entity: T): void {

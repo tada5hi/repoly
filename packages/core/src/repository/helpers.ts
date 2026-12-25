@@ -335,3 +335,32 @@ export function resolveEntityOrder<T extends ObjectLiteral = ObjectLiteral>(
         return [property, direction];
     });
 }
+
+/**
+ * The properties an `updateById` sets, without the ones that are `undefined`.
+ * `isProperty` answers whether the entity itself stores a property and an
+ * update may set it: not for the primary property, a relation or a key stored
+ * elsewhere. Only a name it accepts may reach a statement.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when the patch is no object, or names a path
+ * (`contact.email`) or a property `isProperty` refuses.
+ */
+export function resolveEntityPatch<T extends ObjectLiteral = ObjectLiteral>(
+    patch: Partial<T>,
+    isProperty: (property: string) => boolean,
+): ObjectLiteral {
+    if (!isObject(patch) || Array.isArray(patch)) {
+        throw new TypeError('The patch is no object.');
+    }
+
+    const entries = Object.entries(patch).filter(([, value]) => typeof value !== 'undefined');
+    const refused = entries.find(([property]) => property.includes('.') || !isProperty(property));
+
+    if (refused) {
+        throw new TypeError(`The patch names ${JSON.stringify(refused[0])}, which is no stored property of the entity an update can set.`);
+    }
+
+    return Object.fromEntries(entries);
+}
