@@ -57,8 +57,11 @@ const decoded = new WeakSet<object>();
  * ones of its parent, whatever the row carries.
  *
  * A write locks the parent row first and counts its custom rows under that
- * lock, in a transaction of its own or the one that is open (on
- * better-sqlite3 in none, the bound is racy there). `save` of a row with an
+ * lock, in a transaction of its own or the one that is open. On
+ * better-sqlite3 it takes no lock and opens no transaction: its statements
+ * run in the one that is open on the connection (the one of `transaction`
+ * or `saveMany` of a repository), and in none otherwise. The bound is racy
+ * there either way. `save` of a row with an
  * id updates it and refuses one that is not stored any more
  * (`EntityNotFoundError`); what such a row leaves out (its value, its
  * parent) stays as it is stored. A new row has to name its parent, which has

@@ -89,10 +89,12 @@ function touch(repository: Repository<ObjectLiteral>, entity: Record<string, unk
 
 /**
  * Write an entity row and the keys of its store it carries in one
- * transaction: joined when one is open on the manager of the repository,
- * none on a driver without row locks (better-sqlite3 shares one connection,
- * so a transaction would nest in whatever else runs on it; there a refused
- * row leaves the parent stored, and the bound of custom attributes is racy).
+ * transaction: joined when one is open on the manager of the repository.
+ * On a driver without row locks none is opened (better-sqlite3 shares one
+ * connection, so a transaction would nest in whatever else runs on it): a
+ * write runs in the one a repository opened there (`transaction`,
+ * `saveMany`), a single write in none, where a refused row leaves the parent
+ * stored. The bound of custom attributes is racy on that driver either way.
  *
  * A write that changes attribute rows only sets the update date of the
  * entity, so that the change is recorded like one of a column; a write that

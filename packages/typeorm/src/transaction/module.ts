@@ -39,8 +39,11 @@ async function assertNotAborted(manager: EntityManager): Promise<void> {
  * On postgres a transaction this function opened rejects when a statement of
  * it failed, also when `fn` caught the error.
  *
- * On a driver without row locks (better-sqlite3) `fn` runs on `manager`
- * itself without a transaction, and a throw undoes nothing.
+ * On a driver without row locks (better-sqlite3) none is opened: `fn` runs
+ * on `manager` itself. A throw undoes nothing, unless a transaction is open
+ * on the shared connection (a repository opens one there for `transaction`
+ * and `saveMany`), which then covers the statements of `fn` and is rolled
+ * back or committed by whoever opened it.
  */
 export async function runInTransaction<O>(
     manager: EntityManager,
