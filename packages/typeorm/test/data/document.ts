@@ -53,4 +53,8 @@ export class DocumentEntity {
     @ManyToOne(() => FolderEntity, { nullable: true })
     @JoinColumn({ name: 'folderId' })
     folder?: FolderEntity | null;
+
+    /** A relation without a property for its reference value. */
+    @ManyToOne(() => FolderEntity, { nullable: true })
+    archive?: FolderEntity | null;
 }

@@ -14,6 +14,7 @@ import type {
 import { eq } from '@rapiq/core';
 import type {
     EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
@@ -29,6 +30,7 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityOrder,
 } from 'repoly';
 import type {
     DataSource,
@@ -155,8 +157,14 @@ export abstract class TypeormEntityRepository<
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        const qb = this.createFiltersQueryBuilder(where);
+    /**
+     * `options.order` takes the columns of the entity itself: not a relation,
+     * not a column of an embedded object (a path), not a key of the attribute
+     * store.
+     */
+    async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
+        const order = resolveEntityOrder<T>(options, (property) => this.isStoredProperty(property));
+        const qb = this.createFiltersQueryBuilder(where, { order: Object.fromEntries(order) as FindOneOptions<T>['order'] });
 
         return qb ? qb.getMany() : [];
     }
@@ -596,6 +604,19 @@ export abstract class TypeormEntityRepository<
      */
     protected get primaryProperty(): string | undefined {
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
+    }
+
+    /**
+     * Whether a property is a column of the entity itself: no relation (the
+     * join column typeorm adds for one without a column of its own is
+     * virtual), no key of the attribute store. Only such a name may reach a
+     * statement as an identifier.
+     */
+    protected isStoredProperty(property: string): boolean {
+        const { metadata } = this.repository;
+
+        return !metadata.findRelationWithPropertyPath(property) &&
+            metadata.columns.some((column) => column.propertyPath === property && !column.isVirtual);
     }
 
     /** Whether a value can be one of the single primary property, by `options.isId`. */

@@ -89,7 +89,7 @@ class ArticleService {
 | `findOneById(id)` | The entity of that primary key, or `null`. Throws a `TypeError` for an entity without a single primary property. |
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
 | `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary property by name only. `scope` narrows the lookup by name only. |
-| `findOneBy(where)`, `findManyBy(where)` | By a record of property values or a built condition, see [Conditions](#conditions). |
+| `findOneBy(where)`, `findManyBy(where, { order }?)` | By a record of property values or a built condition, see [Conditions](#conditions). `findManyBy` takes an [order](#order). |
 | `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. |
@@ -148,6 +148,20 @@ eq<Article>('tenantId', 'a');
 - In generic code (`<T extends { id: string }>`) a record does not type-check: use `eq('id', id)`.
 
 `findMany` takes the same record or condition as `filters`, and refuses an `undefined` value of it as well. A query that is already decoded is taken as it is.
+
+### Order
+
+`findManyBy` answers the rows in the order of the store, unless you name one:
+
+```typescript
+declare const articles: IEntityRepository<Article>;
+
+await articles.findManyBy({ tenantId: 'a' }, { order: { views: 'DESC', name: 'ASC' } });
+```
+
+- Several properties apply in the order they are written.
+- **Only a property the entity itself stores can be named**, with `'ASC'` or `'DESC'`. A relation, a property of one (`author.name`), an unknown property or another direction throws a `TypeError` before anything is read, so nothing but the name of a stored property reaches a statement.
+- Where an unset value sorts, and how text collates, is up to the store.
 
 ### Writes
 
@@ -215,6 +229,7 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `defineEntityQuery(query)` does the same for the input of `findMany`.
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
 - `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
+- `resolveEntityOrder(options, isProperty)` answers the order of a `findManyBy` as pairs of property and direction. It refuses a path and another direction, and every property your `isProperty` does not know as a stored one: pass no name on that it refused.
 
 Throw `EntityConflictError` for a taken key and `EntityRelationError` for a missing relation and for a removal the store refuses because the entity is still referred to. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
 
@@ -304,10 +319,11 @@ isAttributeValueValid('x'.repeat(5000), 8192); // true
 |---|---|---|
 | `IEntityRepository` | interface | The contract. |
 | `EntityRepositoryFindManyResult`, `EntityRepositoryPaginationMeta` | types | The answer of `findMany`. |
-| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, and the chunk size of a `saveMany` or `removeMany`. |
+| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize`, `resolveEntityOrder` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, the chunk size of a `saveMany` or `removeMany`, and the checked order of a `findManyBy`. |
 | `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
 | `EntityRepositoryChunkOptions` | type | The options of `saveMany` and `removeMany`. |
+| `EntityRepositoryFindManyByOptions`, `EntityRepositoryOrderDirection` | types | `{ order }` of `findManyBy`, and `'ASC' \| 'DESC'`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
 | `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError`, `EntityRelationError` | classes | See [Errors](#errors). |
 | `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError`, `isEntityRelationError` | functions | The guards. |

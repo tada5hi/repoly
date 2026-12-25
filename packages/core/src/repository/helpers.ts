@@ -25,7 +25,12 @@ import {
     isFilters,
     isQuery,
 } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions, ObjectLiteral } from './types';
+import type {
+    EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
+    EntityRepositoryOrderDirection,
+    ObjectLiteral,
+} from './types';
 
 function assertOperand(field: string, value: unknown): void {
     if (typeof value === 'undefined' || (Array.isArray(value) && value.includes(undefined))) {
@@ -282,4 +287,51 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
     }
 
     return Math.min(chunkSize, CHUNK_SIZE_MAX);
+}
+
+/**
+ * The order of a `findManyBy`, as pairs of property and direction in the order
+ * written; empty without one. `isProperty` answers whether the entity itself
+ * stores a property, from what the implementation knows of it: only a name it
+ * accepts may reach a statement.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when the options or the order are no plain object, a
+ * direction is neither `'ASC'` nor `'DESC'`, or a property is a path
+ * (`group.name`) or one `isProperty` refuses.
+ */
+export function resolveEntityOrder<T extends ObjectLiteral = ObjectLiteral>(
+    options: EntityRepositoryFindManyByOptions<T> | undefined,
+    isProperty: (property: string) => boolean,
+): [property: string, direction: EntityRepositoryOrderDirection][] {
+    if (typeof options === 'undefined') {
+        return [];
+    }
+
+    if (!isRecord(options)) {
+        throw new TypeError('The options of the read are no plain object.');
+    }
+
+    const { order } = options;
+
+    if (typeof order === 'undefined') {
+        return [];
+    }
+
+    if (!isRecord(order)) {
+        throw new TypeError('The order is no plain object.');
+    }
+
+    return Object.entries(order).map(([property, direction]) => {
+        if (property.includes('.') || !isProperty(property)) {
+            throw new TypeError(`The order names ${JSON.stringify(property)}, which is no stored property of the entity.`);
+        }
+
+        if (direction !== 'ASC' && direction !== 'DESC') {
+            throw new TypeError(`The direction of the order by ${property} is neither ASC nor DESC.`);
+        }
+
+        return [property, direction];
+    });
 }

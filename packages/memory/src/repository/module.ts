@@ -27,6 +27,7 @@ import {
 } from '@rapiq/core';
 import type {
     EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
     EntityRepositoryTransactionOptions,
@@ -40,6 +41,7 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityOrder,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
@@ -64,6 +66,21 @@ function cloneRow<T extends ObjectLiteral>(row: T): T {
 /** The properties of data that are not `undefined`. */
 function pickDefined(data: ObjectLiteral): ObjectLiteral {
     return Object.fromEntries(Object.entries(data).filter(([, value]) => typeof value !== 'undefined'));
+}
+
+/** Compare two values of a property for an ascending order. An unset one comes last. */
+function compareValues(a: unknown, b: unknown): number {
+    if (isUnset(a) || isUnset(b)) {
+        return Number(isUnset(a)) - Number(isUnset(b));
+    }
+
+    const [left, right] = [a, b].map((value) => (value instanceof Date ? value.getTime() : value)) as [any, any];
+
+    if (left < right) {
+        return -1;
+    }
+
+    return left > right ? 1 : 0;
 }
 
 /**
@@ -156,10 +173,29 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        return this.store
-            .filter(this.compileWhere(where))
-            .map(cloneRow);
+    /**
+     * Text is ordered by its code units, as a column with a binary collation
+     * is, and an unset value comes last in an ascending order. A property the
+     * rows do not have is refused only when `options.properties` is set.
+     */
+    async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
+        const order = resolveEntityOrder<T>(options, (property) => this.isProperty(property));
+        const rows = this.store.filter(this.compileWhere(where));
+
+        // stable: rows that compare equal keep the order they were stored in
+        rows.sort((a, b) => {
+            for (const [property, direction] of order) {
+                const result = compareValues(a[property], b[property]);
+
+                if (result !== 0) {
+                    return direction === 'ASC' ? result : -result;
+                }
+            }
+
+            return 0;
+        });
+
+        return rows.map(cloneRow);
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
@@ -398,6 +434,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     /** The only property of the primary key, undefined when it is composite. */
     private get primaryProperty(): string | undefined {
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
+    }
+
+    /** Whether a row stores the property, as far as the options say: without `properties` every one is taken. */
+    private isProperty(property: string): boolean {
+        const { properties } = this.options;
+
+        return !properties || (properties as string[]).includes(property);
     }
 
     private get uniqueProperties(): string[][] {

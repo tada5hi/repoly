@@ -17,6 +17,7 @@ defineEntityRepositoryContractSuite({
     setup: async () => ({
         repository: new MemoryEntityRepository<ContractEntity>({
             defaults: { scopeId: null, value: null },
+            properties: ['id', 'name', 'scopeId', 'value'],
             scopeProperties: ['scopeId'],
             uniqueProperties: [['name', 'scopeId']],
         }),

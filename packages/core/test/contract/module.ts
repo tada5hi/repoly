@@ -992,5 +992,80 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([]);
             });
         });
+
+        describe('findManyBy with an order', () => {
+            const names = (entities: ContractEntity[]) => entities.map((entity) => entity.name);
+
+            it('should order the rows by a property, in both directions', async () => {
+                await store({ name: 'b', value: '2' });
+                await store({ name: 'c', value: '1' });
+                await store({ name: 'a', value: '3' });
+
+                expect(names(await repository.findManyBy({}, { order: { name: 'ASC' } }))).toEqual(['a', 'b', 'c']);
+                expect(names(await repository.findManyBy({}, { order: { name: 'DESC' } }))).toEqual(['c', 'b', 'a']);
+                expect(names(await repository.findManyBy({}, { order: { value: 'ASC' } }))).toEqual(['c', 'b', 'a']);
+            });
+
+            it('should apply several properties in the order written', async () => {
+                await store({
+                    name: 'b', 
+                    scopeId: 'x', 
+                    value: '1',
+                });
+                await store({
+                    name: 'a', 
+                    scopeId: 'x', 
+                    value: '2',
+                });
+                await store({
+                    name: 'b', 
+                    scopeId: 'y', 
+                    value: '2',
+                });
+                await store({
+                    name: 'a', 
+                    scopeId: 'y', 
+                    value: '1',
+                });
+
+                const byNameFirst = await repository.findManyBy({}, { order: { name: 'ASC', value: 'DESC' } });
+                const byValueFirst = await repository.findManyBy({}, { order: { value: 'DESC', name: 'ASC' } });
+
+                expect(byNameFirst.map(({ name, value }) => `${name}${value}`)).toEqual(['a2', 'a1', 'b2', 'b1']);
+                expect(byValueFirst.map(({ name, value }) => `${name}${value}`)).toEqual(['a2', 'b2', 'a1', 'b1']);
+            });
+
+            it('should order the rows of a condition only', async () => {
+                await store({ name: 'b', scopeId: 'x' });
+                await store({ name: 'c', scopeId: 'y' });
+                await store({ name: 'a', scopeId: 'x' });
+
+                expect(names(await repository.findManyBy({ scopeId: 'x' }, { order: { name: 'DESC' } }))).toEqual(['b', 'a']);
+                expect(names(await repository.findManyBy(eq('scopeId', 'x'), { order: { name: 'ASC' } }))).toEqual(['a', 'b']);
+            });
+
+            it('should answer every row without an order', async () => {
+                const stored = [await store({ name: 'b' }), await store({ name: 'a' })];
+
+                expect(ids(await repository.findManyBy({}, {}))).toEqual(ids(stored));
+                expect(ids(await repository.findManyBy({}, { order: {} }))).toEqual(ids(stored));
+            });
+
+            it.each([
+                ['a property the entity does not have', { foo: 'ASC' }],
+                ['a path', { 'scope.name': 'ASC' }],
+                ['a path of the entity itself', { 'record.name': 'ASC' }],
+                ['an expression', { 'name; DROP TABLE record': 'ASC' }],
+                ['a direction in lower case', { name: 'asc' }],
+                ['a direction that is undefined', { name: undefined }],
+                ['a direction that is an expression', { name: 'ASC, value DESC' }],
+            ])('should refuse %s before anything is read', async (_name, order) => {
+                await store();
+
+                await expect(repository.findManyBy({}, { order: order as never })).rejects.toBeInstanceOf(TypeError);
+                // also where the condition can match nothing
+                await expect(repository.findManyBy({ id: 'foo' }, { order: order as never })).rejects.toBeInstanceOf(TypeError);
+            });
+        });
     });
 }

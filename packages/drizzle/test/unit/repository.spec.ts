@@ -342,4 +342,24 @@ describe('repository/module', () => {
             expect(isInserted).toBe(true);
         });
     });
+
+    describe('findManyBy with an order', () => {
+        it('should order by a column whose name differs from its property', async () => {
+            await records.insert(records.create({ name: 'a', scopeId: 'y' }));
+            await records.insert(records.create({ name: 'b', scopeId: 'z' }));
+            await records.insert(records.create({ name: 'c', scopeId: 'x' }));
+
+            const rows = await records.findManyBy({}, { order: { scopeId: 'DESC' } });
+
+            expect(rows.map((row) => row.name)).toEqual(['b', 'a', 'c']);
+        });
+
+        it.each([
+            ['a relation', { group: 'ASC' }],
+            ['a column by its database name', { group_id: 'ASC' }],
+            ['a key of every object', { constructor: 'ASC' }],
+        ])('should refuse %s', async (_name, order) => {
+            await expect(members.findManyBy({}, { order: order as never })).rejects.toBeInstanceOf(TypeError);
+        });
+    });
 });

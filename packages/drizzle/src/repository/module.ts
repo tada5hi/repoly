@@ -23,6 +23,7 @@ import {
 } from '@rapiq/core';
 import type {
     EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
@@ -38,6 +39,7 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityOrder,
 } from 'repoly';
 import type { SQL } from 'drizzle-orm';
 import {
@@ -149,8 +151,21 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        return this.read(where);
+    /** `options.order` takes the columns of the table: not a relation. */
+    async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
+        const columns = getTableColumns(this.table);
+        const order = resolveEntityOrder<T>(options, (property) => Object.hasOwn(columns, property));
+        const filters = this.defineFilters(where);
+
+        if (!filters) {
+            return [];
+        }
+
+        const orderBy = Object.fromEntries(order.map(([property, direction]) => (
+            [property, direction === 'ASC' ? 'asc' as const : 'desc' as const]
+        )));
+
+        return await this.readTable(this.options.table, filters, { orderBy }) as T[];
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
@@ -249,7 +264,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             const [entity] = await this.readTable(
                 target,
                 and(...properties.map(([, property], index) => eq(property, values[index]))),
-                1,
+                { limit: 1 },
             );
 
             if (!entity) {
@@ -309,21 +324,35 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         limit?: number,
         lock: EntityRepositoryLockMode = 'none',
     ): Promise<T[]> {
-        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
+        const filters = this.defineFilters(where);
 
         if (!filters) {
             return [];
         }
 
-        return await this.readTable(this.options.table, filters, limit, lock) as T[];
+        return await this.readTable(this.options.table, filters, { limit, lock }) as T[];
     }
 
+    /** The checked filters of a `where`, undefined when they require an id no row can have. */
+    private defineFilters(where: FiltersBuildInput<T> | ICondition): ICondition | undefined {
+        return dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
+    }
+
+    /** `orderBy` maps columns of the table to `asc` or `desc`; a locking read takes none. */
     private async readTable(
         name: string,
         where: ICondition,
-        limit?: number,
-        lock: EntityRepositoryLockMode = 'none',
+        options: {
+            limit?: number, 
+            lock?: EntityRepositoryLockMode, 
+            orderBy?: Record<string, 'asc' | 'desc'> 
+        } = {},
     ): Promise<ObjectLiteral[]> {
+        const {
+            limit, 
+            lock = 'none', 
+            orderBy = {}, 
+        } = options;
         const { relations } = this.db._;
         const adapter = new DrizzleAdapter({
             provider: 'pg',
@@ -338,7 +367,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         }
 
         if (lock === 'none') {
-            return this.db.query[name]!.findMany({ ...config, ...(limit ? { limit } : {}) } as object);
+            return this.db.query[name]!.findMany({
+                ...config,
+                ...(limit ? { limit } : {}),
+                ...(Object.keys(orderBy).length > 0 ? { orderBy } : {}),
+            } as object);
         }
 
         // a relational query takes no lock
