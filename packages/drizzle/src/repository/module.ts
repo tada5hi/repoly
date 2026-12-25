@@ -56,6 +56,7 @@ import {
     describeTable,
     getTable,
     getTableColumns,
+    isDrizzleObject,
     isForeignKeyViolationError,
     isUniqueViolationError,
     isUnset,
@@ -205,6 +206,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     /**
      * An `$onUpdate` column the patch does not name is renewed. A
      * `generatedAlwaysAs` column is refused like a key that is no column.
+     * A value is data: an object of drizzle (an SQL expression, a column, a
+     * query) is refused, drizzle would run it in the statement.
+     *
+     * @throws TypeError as the contract, and when a value of the patch is an
+     * object of drizzle.
      */
     async updateById(id: string, patch: Partial<T>): Promise<boolean> {
         const columns = getTableColumns(this.table);
@@ -214,6 +220,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             !columns[property]!.generated &&
             property !== this.primaryProperty
         ));
+        const executable = Object.keys(values).find((property) => isDrizzleObject(values[property]));
+
+        if (executable) {
+            throw new TypeError(`The value of ${executable} in the patch is an SQL expression or another object of drizzle.`);
+        }
 
         if (!where) {
             return false;
@@ -496,7 +507,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     /**
      * The condition of a write by id, undefined when no row can have the id.
      *
-     * @throws TypeError when the primary key is composite, or the id is `undefined`.
+     * @throws TypeError when the primary key is composite, or the id is no string.
      */
     private buildIdCondition(id: string, action: string): SQL | undefined {
         const { primaryProperty } = this;
@@ -507,11 +518,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             );
         }
 
-        if (typeof id === 'undefined') {
-            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        if (typeof id !== 'string') {
+            throw new TypeError(`The ${primaryProperty} is no string.`);
         }
 
-        if (isUnset(id) || (typeof id === 'string' && !this.isId(id))) {
+        if (!this.isId(id)) {
             return undefined;
         }
 

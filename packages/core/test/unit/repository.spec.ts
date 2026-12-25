@@ -268,6 +268,12 @@ describe('src/repository', () => {
             expect(() => resolveEntityOrder(options as never, isProperty)).toThrow(TypeError);
         });
 
+        it('should refuse the prototype as a property, whatever isProperty answers', () => {
+            const options = JSON.parse('{"order":{"__proto__":"ASC"}}');
+
+            expect(() => resolveEntityOrder(options, () => true)).toThrow(TypeError);
+        });
+
         it('should take the keys of the entity only', () => {
             const calls = (users: IEntityRepository<User>) => [
                 users.findManyBy({}, { order: { name: 'ASC', createdAt: 'DESC' } }),
@@ -308,8 +314,16 @@ describe('src/repository', () => {
             ['a list', ['name']],
             ['null', null],
             ['text', 'name'],
+            ['a function as a value', { name: () => 'a' }],
+            ['a class as a value', { name: Date }],
         ])('should refuse %s', (_name, patch) => {
             expect(() => resolveEntityPatch(patch as never, isProperty)).toThrow(TypeError);
+        });
+
+        it('should refuse the prototype as a property, whatever isProperty answers', () => {
+            const patch = JSON.parse('{"name":"a","__proto__":{"role":"admin"}}');
+
+            expect(() => resolveEntityPatch(patch, () => true)).toThrow(TypeError);
         });
     });
 });

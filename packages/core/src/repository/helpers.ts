@@ -290,6 +290,15 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
 }
 
 /**
+ * Whether a key names one property of an entity. A path does not, and
+ * `__proto__` is refused whatever the implementation stores: assigned to an
+ * object, it replaces the prototype.
+ */
+function isPropertyName(key: string): boolean {
+    return key !== '__proto__' && !key.includes('.');
+}
+
+/**
  * The order of a `findManyBy`, as pairs of property and direction in the order
  * written; empty without one. `isProperty` answers whether the entity itself
  * stores a property, from what the implementation knows of it: only a name it
@@ -299,7 +308,7 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
  *
  * @throws TypeError when the options or the order are no plain object, a
  * direction is neither `'ASC'` nor `'DESC'`, or a property is a path
- * (`group.name`) or one `isProperty` refuses.
+ * (`group.name`), `__proto__` or one `isProperty` refuses.
  */
 export function resolveEntityOrder<T extends ObjectLiteral = ObjectLiteral>(
     options: EntityRepositoryFindManyByOptions<T> | undefined,
@@ -324,7 +333,7 @@ export function resolveEntityOrder<T extends ObjectLiteral = ObjectLiteral>(
     }
 
     return Object.entries(order).map(([property, direction]) => {
-        if (property.includes('.') || !isProperty(property)) {
+        if (!isPropertyName(property) || !isProperty(property)) {
             throw new TypeError(`The order names ${JSON.stringify(property)}, which is no stored property of the entity.`);
         }
 
@@ -344,8 +353,12 @@ export function resolveEntityOrder<T extends ObjectLiteral = ObjectLiteral>(
  *
  * Meant for implementers of `IEntityRepository`.
  *
- * @throws TypeError when the patch is no object, or names a path
- * (`contact.email`) or a property `isProperty` refuses.
+ * A value that is a function is refused: an implementation may run it in
+ * place of storing it (typeorm reads one as a raw SQL expression).
+ *
+ * @throws TypeError when the patch is no object, names a path
+ * (`contact.email`), `__proto__` or a property `isProperty` refuses, or holds
+ * a function as a value.
  */
 export function resolveEntityPatch<T extends ObjectLiteral = ObjectLiteral>(
     patch: Partial<T>,
@@ -356,10 +369,16 @@ export function resolveEntityPatch<T extends ObjectLiteral = ObjectLiteral>(
     }
 
     const entries = Object.entries(patch).filter(([, value]) => typeof value !== 'undefined');
-    const refused = entries.find(([property]) => property.includes('.') || !isProperty(property));
+    const refused = entries.find(([property]) => !isPropertyName(property) || !isProperty(property));
 
     if (refused) {
         throw new TypeError(`The patch names ${JSON.stringify(refused[0])}, which is no stored property of the entity an update can set.`);
+    }
+
+    const executable = entries.find(([, value]) => typeof value === 'function');
+
+    if (executable) {
+        throw new TypeError(`The value of ${executable[0]} in the patch is a function.`);
     }
 
     return Object.fromEntries(entries);

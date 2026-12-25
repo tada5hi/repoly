@@ -38,28 +38,54 @@ function replaceQueryParts(query: IQuery, parts: QueryContext): IQuery {
     });
 }
 
+/** The schema of the options, resolved through the registry when it is given by name. */
+function resolveQuerySchema({ schema, registry }: Pick<TypeormQueryOptions, 'schema' | 'registry'>) {
+    if (typeof schema !== 'string') {
+        return schema;
+    }
+
+    const resolved = registry?.get(schema);
+
+    if (!resolved) {
+        throw new TypeError(`The schema ${JSON.stringify(schema)} is not registered${registry ? '' : ': the options hold no registry'}.`);
+    }
+
+    return resolved;
+}
+
 /**
  * Keep the page of a query within the `maxLimit` of the schema, also for a
  * query that was built in code and never decoded with it: one without a limit
- * gets the bound. Without a schema, or one without a `maxLimit`, the query is
- * answered as it is.
+ * (`undefined` or `null`) gets the bound. Without a schema, or one without a
+ * `maxLimit`, the query is answered as it is.
  *
- * @throws EntityValidationError when the limit of the query is above the bound.
+ * Under a bound the limit has to be a positive integer, as rapiq decodes one.
+ * Any other value is refused and not handed on: typeorm reads a limit of 0 as
+ * none, and a comparison with the bound is false for what is no number.
+ *
+ * @throws EntityValidationError when the limit of the query is above the
+ * bound, or no positive integer.
+ * @throws TypeError when the schema is given by name and the registry is
+ * missing or does not hold it: the read would run without the bound.
  */
 export function boundQueryPagination(
     query: IQuery,
     options: Pick<TypeormQueryOptions, 'schema' | 'registry'> = {},
 ): IQuery {
-    const schema = typeof options.schema === 'string' ? options.registry?.get(options.schema) : options.schema;
-    const maxLimit = schema?.pagination.maxLimit;
-    const { limit, offset } = query.pagination;
+    const maxLimit = resolveQuerySchema(options)?.pagination.maxLimit;
+    // typed as a number, but a query built in code holds whatever it was handed
+    const { limit, offset }: { limit?: unknown, offset?: number } = query.pagination;
 
     if (typeof maxLimit === 'undefined') {
         return query;
     }
 
-    if (typeof limit === 'undefined') {
+    if (typeof limit === 'undefined' || limit === null) {
         return replaceQueryParts(query, { pagination: new Pagination(maxLimit, offset) });
+    }
+
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
+        throw new EntityValidationError('The limit of the query is no positive integer.');
     }
 
     if (limit > maxLimit) {

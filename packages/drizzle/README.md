@@ -91,7 +91,7 @@ What TypeORM keeps in its entity metadata is read from the table definition and 
 | **References** of `validateRelations` | A to-one relation whose columns have a foreign key, or point at the primary key of the other table. A Drizzle relation does not say which side holds the reference. |
 | **Properties** of the `order` of `findManyBy` | The columns of the table, by their property name. A relation throws a `TypeError`. |
 | **Store generated values** | `$onUpdate` columns are renewed by every `save` that writes another column, whatever the entity carries, and by an `updateById` whose patch does not name them. A `generatedAlwaysAs` column is never written: `save` skips it, `updateById` refuses it with a `TypeError`. |
-| **Properties** of the patch of `updateById` | The columns of the table, by their property name, without the primary one. |
+| **Properties** of the patch of `updateById` | The columns of the table, by their property name, without the primary one. A value is data: an `sql` expression, a column or another object of Drizzle throws a `TypeError`, Drizzle would run it in the statement. |
 
 ## Options
 

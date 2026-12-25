@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { EntityRelationError } from 'repoly';
 import type { DataSource, Repository } from 'typeorm';
+import { IsNull, Not } from 'typeorm';
 import { isDatabaseForeignKeyViolationError } from 'typeorm-extension';
 import {
     afterEach,
@@ -24,6 +25,8 @@ import { AccountAttributeRepository } from '../data/account-attribute-repository
 import { AccountRepository } from '../data/account-repository';
 import { DocumentEntity } from '../data/document';
 import { DocumentRepository } from '../data/document-repository';
+import { DraftEntity } from '../data/draft';
+import { DraftRepository } from '../data/draft-repository';
 import { FolderEntity } from '../data/folder';
 import { FolderRepository } from '../data/folder-repository';
 import { createTestDataSource, recordStatements } from '../data-source';
@@ -56,7 +59,7 @@ describe('removeById', () => {
     beforeEach(async () => {
         statements = [];
         dataSource = await createTestDataSource(
-            [FolderEntity, DocumentEntity, AccountEntity, AccountAttributeEntity],
+            [FolderEntity, DocumentEntity, AccountEntity, AccountAttributeEntity, DraftEntity],
             recordStatements(statements),
         );
         folders = new FolderRepository(dataSource.getRepository(FolderEntity));
@@ -86,8 +89,41 @@ describe('removeById', () => {
         statements.length = 0;
 
         expect(await folders.removeById('foo')).toBe(false);
-        expect(await folders.removeById(null as unknown as string)).toBe(false);
         expect(statements).toHaveLength(0);
+    });
+
+    it.each([
+        ['null', null],
+        ['zero', 0],
+        ['a list', ['foo']],
+        ['an operator of typeorm', Not(IsNull())],
+    ])('should run nothing for %s as id', async (_name, id) => {
+        const folder = await folders.insert(folders.create({ name: 'inbox' }));
+
+        statements.length = 0;
+
+        await expect(folders.removeById(id as never)).rejects.toBeInstanceOf(TypeError);
+        expect(statements).toHaveLength(0);
+        expect(await folders.findManyBy({})).toEqual([folder]);
+    });
+
+    it('should delete a soft-deleted row, as remove does', async () => {
+        const drafts = new DraftRepository(dataSource.getRepository(DraftEntity));
+        const rows = dataSource.getRepository(DraftEntity);
+        const first = await drafts.insert(drafts.create({ name: 'foo' }));
+        const second = await drafts.insert(drafts.create({ name: 'bar' }));
+
+        await rows.softDelete([first.id, second.id]);
+
+        expect(await drafts.findManyBy({})).toEqual([]);
+        expect(await rows.count({ withDeleted: true })).toBe(2);
+
+        expect(await drafts.removeById(first.id)).toBe(true);
+        expect(await rows.count({ withDeleted: true })).toBe(1);
+
+        await drafts.remove(second);
+
+        expect(await rows.count({ withDeleted: true })).toBe(0);
     });
 
     it('should not run the hook of a removal', async () => {

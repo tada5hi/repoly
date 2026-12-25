@@ -125,7 +125,7 @@ The primary key comes from the entity metadata, whatever its columns are named. 
 
 `findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists and defaults apply when the query is decoded, not in the repository.
 
-The one bound the repository keeps itself is the `maxLimit` of `options.query.schema`, for every query of `findMany`, decoded or built in code: a query without a limit is paged at `maxLimit` (`meta.limit` says so), and a higher limit throws `EntityValidationError` before anything is read. Without a schema, or without a `maxLimit` in it, a list is not bounded. `findOneWithQuery` reads one row and is not concerned.
+The one bound the repository keeps itself is the `maxLimit` of `options.query.schema`, for every query of `findMany`, decoded or built in code: a query without a limit (`undefined` or `null`) is paged at `maxLimit` (`meta.limit` says so), and a higher limit, or one that is no positive integer (`0`, `-1`, `1.5`, `'10'`), throws `EntityValidationError` before anything is read. Without a schema, or without a `maxLimit` in it, a list is not bounded. A schema given by name has to be in `options.query.registry`: one that is not found throws a `TypeError`. `findOneWithQuery` reads one row and is not concerned.
 
 `findOneBy` and `findManyBy` take a record or a built condition, see [conditions in repoly](https://github.com/tada5hi/repoly/tree/master/packages/core#conditions):
 
@@ -159,7 +159,8 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 const found = await articles.updateById(id, { views: 10 });
 ```
 
-- **The patch takes the columns of the entity itself.** The primary column, a relation, a column of an embedded object, a key of the [attribute store](#attribute-store) and a column declared with `update: false` throw a `TypeError` before the statement. Set a reference by its column (`groupId`).
+- **The patch takes the columns of the entity itself.** The primary column, a relation, a column of an embedded object, a key of the [attribute store](#attribute-store), a column declared with `update: false` and a column TypeORM writes itself (create, update and delete date, version) throw a `TypeError` before the statement. So does a function as a value, which TypeORM would run as an SQL expression, and an id that is no string. Set a reference by its column (`groupId`).
+- **A soft-deleted row is not updated.** For an entity with a delete date column the statement matches a row without a delete date only, as the reads do: the answer is `false`.
 - An update date is set and a version column counted up, as by every update of TypeORM. No hook of the repository runs (`saveRow` is not called), and a subscriber of TypeORM gets the event without an entity.
 - **On mysql a missed id costs a second statement.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
 - A [`TypeormAttributeRepository`](#attribute-repository) refuses it with a `TypeError`: a row is written through `save`, which encodes and checks its value.
@@ -174,6 +175,8 @@ const removed = await articles.removeById(id);
 
 - **The row is not read, so `beforeRemove` does not run**, and a subscriber of TypeORM gets the event without an entity. Use `remove(entity)` when the hook has to run.
 - **What depends on the row is left to the database**, as by `remove`: a foreign key with `onDelete: 'CASCADE'` takes the dependent rows along (the rows of an [attribute store](#attribute-store) go with their parent this way, nothing in the repository deletes them), and a row that is still referred to without such a rule throws `EntityRelationError`.
+- **A soft-deleted row is deleted like any other**, and answers `true`: the statement is a `DELETE`, as the one of `remove`, and neither sets a delete date.
+- An id that is no string throws a `TypeError` before the statement.
 - A [`TypeormAttributeRepository`](#attribute-repository) removes custom rows only: the id of an internal row answers `false`.
 
 ## Options
@@ -297,7 +300,7 @@ await runInTransaction(dataSource.manager, async (manager) => {
 });
 ```
 
-A third argument of `false` nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` opens none, unlike `transaction`: the callback runs on the manager as it is, and a throw undoes nothing.
+A third argument of `false` nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` opens none, unlike `transaction`: the callback runs on the manager as it is, and a throw undoes nothing unless a transaction is open on the shared connection.
 
 ### Locks
 

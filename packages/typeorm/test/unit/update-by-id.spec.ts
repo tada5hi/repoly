@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { EntityRelationError } from 'repoly';
 import type { DataSource } from 'typeorm';
+import { IsNull, Not } from 'typeorm';
 import { isDatabaseForeignKeyViolationError } from 'typeorm-extension';
 import {
     afterEach,
@@ -23,12 +24,14 @@ import { AccountAttributeRepository } from '../data/account-attribute-repository
 import { AccountRepository } from '../data/account-repository';
 import { DocumentEntity } from '../data/document';
 import { DocumentRepository } from '../data/document-repository';
+import { DraftEntity } from '../data/draft';
+import { DraftRepository } from '../data/draft-repository';
 import { FolderEntity } from '../data/folder';
 import { FolderRepository } from '../data/folder-repository';
 import { LabelEntity } from '../data/label';
 import { createTestDataSource, databaseType, recordStatements } from '../data-source';
 
-const ENTITIES = [FolderEntity, DocumentEntity, AccountEntity, AccountAttributeEntity, LabelEntity];
+const ENTITIES = [FolderEntity, DocumentEntity, AccountEntity, AccountAttributeEntity, LabelEntity, DraftEntity];
 
 describe('updateById', () => {
     let dataSource: DataSource;
@@ -78,8 +81,71 @@ describe('updateById', () => {
         statements.length = 0;
 
         expect(await documents.updateById('foo', { name: 'bar' })).toBe(false);
-        expect(await documents.updateById(null as unknown as string, { name: 'bar' })).toBe(false);
         expect(statements).toHaveLength(0);
+    });
+
+    it.each([
+        ['null', null],
+        ['zero', 0],
+        ['a list', ['foo']],
+        ['an operator of typeorm', Not(IsNull())],
+    ])('should run nothing for %s as id', async (_name, id) => {
+        await documents.insert(documents.create({ name: 'foo' }));
+
+        statements.length = 0;
+
+        await expect(documents.updateById(id as never, { name: 'bar' })).rejects.toBeInstanceOf(TypeError);
+        await expect(documents.updateById(id as never, {})).rejects.toBeInstanceOf(TypeError);
+        expect(statements).toHaveLength(0);
+    });
+
+    describe('columns typeorm writes itself', () => {
+        let drafts: DraftRepository;
+
+        const readDraft = (id: string) => dataSource.getRepository(DraftEntity).findOne({ where: { id }, withDeleted: true });
+
+        beforeEach(() => {
+            drafts = new DraftRepository(dataSource.getRepository(DraftEntity));
+        });
+
+        it('should count the version up', async () => {
+            const { id } = await drafts.insert(drafts.create({ name: 'foo' }));
+
+            expect(await drafts.updateById(id, { name: 'bar' })).toBe(true);
+            expect(await readDraft(id)).toMatchObject({ name: 'bar', version: 2 });
+        });
+
+        it.each([
+            ['the create date', { createdAt: new Date(0) }],
+            ['the update date', { updatedAt: new Date(0) }],
+            ['the delete date', { deletedAt: new Date(0) }],
+            ['the delete date as null', { deletedAt: null }],
+            ['the version', { version: 10 }],
+            ['a function as a value', { name: () => 'upper(name)' }],
+        ])('should refuse %s', async (_name, patch) => {
+            const { id } = await drafts.insert(drafts.create({ name: 'foo' }));
+
+            statements.length = 0;
+
+            await expect(drafts.updateById(id, { name: 'bar', ...patch } as never)).rejects.toBeInstanceOf(TypeError);
+            expect(statements).toHaveLength(0);
+            expect(await readDraft(id)).toMatchObject({ name: 'foo', version: 1 });
+        });
+
+        it('should answer false for a soft-deleted row and write nothing, as the reads do', async () => {
+            const { id } = await drafts.insert(drafts.create({ name: 'foo' }));
+
+            await dataSource.getRepository(DraftEntity).softDelete({ id });
+
+            const stored = await readDraft(id);
+
+            expect(stored?.deletedAt).toBeInstanceOf(Date);
+            expect(await drafts.findOneById(id)).toBeNull();
+
+            expect(await drafts.updateById(id, { name: 'bar' })).toBe(false);
+            expect(await drafts.updateById(id, {})).toBe(false);
+            expect(await readDraft(id)).toEqual(stored);
+        });
     });
 
     it('should set the update date as the database does for an update', async () => {

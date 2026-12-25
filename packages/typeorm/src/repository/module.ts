@@ -42,6 +42,7 @@ import type {
     Repository,
     SelectQueryBuilder,
 } from 'typeorm';
+import { IsNull } from 'typeorm';
 import {
     EntityRelationLookupError,
     isDatabaseForeignKeyViolationError,
@@ -113,7 +114,10 @@ export abstract class TypeormEntityRepository<
      * The `maxLimit` of the schema (`options.query.schema`) holds for every
      * query, built in code or decoded: one without a limit is paged at it.
      *
-     * @throws EntityValidationError when the limit of the query is above it.
+     * @throws EntityValidationError when the limit of the query is above it,
+     * or no positive integer.
+     * @throws TypeError when the schema is given by a name the registry of the
+     * options does not hold.
      */
     async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
         const { alias } = this.options;
@@ -231,8 +235,12 @@ export abstract class TypeormEntityRepository<
      * an entity, and `saveRow` is not called.
      *
      * The patch takes the columns of the entity itself. A relation, a column
-     * of an embedded object, a key of the attribute store, and a column
-     * declared with `update: false` throw a `TypeError`.
+     * of an embedded object, a key of the attribute store, a column declared
+     * with `update: false`, and a column typeorm writes itself (create,
+     * update and delete date, version) throw a `TypeError`.
+     *
+     * A soft-deleted row (one with a delete date) is not matched, as it is
+     * not found by a read: it is left as it is, and the answer is `false`.
      *
      * On mysql a driver configured to count changed rows (without its
      * `FOUND_ROWS` flag) reports none for a row that holds the values
@@ -240,12 +248,18 @@ export abstract class TypeormEntityRepository<
      * row is reported there, a second statement reads whether the row exists.
      */
     async updateById(id: string, patch: Partial<T>): Promise<boolean> {
-        const where = this.buildIdCondition(id, 'An update');
+        const idCondition = this.buildIdCondition(id, 'An update');
         const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
 
-        if (!where) {
+        if (!idCondition) {
             return false;
         }
+
+        const { deleteDateColumn } = this.repository.metadata;
+        // an UPDATE of typeorm matches a soft-deleted row, a read does not
+        const where = deleteDateColumn ?
+            ({ ...idCondition, [deleteDateColumn.propertyName]: IsNull() } as FindOptionsWhere<T>) :
+            idCondition;
 
         if (Object.keys(values).length === 0) {
             return this.repository.existsBy(where);
@@ -269,6 +283,10 @@ export abstract class TypeormEntityRepository<
      * parent through the foreign key of the row entity (`onDelete: 'CASCADE'`),
      * nothing here deletes them, and a row that is still referred to without
      * such a rule is refused with an `EntityRelationError`.
+     *
+     * A soft-deleted row (one with a delete date) is deleted like any other,
+     * and answers `true`: the statement is a DELETE, as the one of `remove`,
+     * and no delete date is set by either.
      */
     async removeById(id: string): Promise<boolean> {
         const where = this.buildIdCondition(id, 'A removal');
@@ -702,11 +720,21 @@ export abstract class TypeormEntityRepository<
             metadata.columns.some((column) => column.propertyPath === property && !column.isVirtual);
     }
 
-    /** Whether `updateById` may set a property: a column of the entity itself that is neither primary nor declared with `update: false`. */
+    /**
+     * Whether `updateById` may set a property: a column of the entity itself
+     * that is neither primary, nor declared with `update: false`, nor written
+     * by typeorm (create, update and delete date, version).
+     */
     protected isUpdatableProperty(property: string): boolean {
         const column = this.repository.metadata.findColumnWithPropertyPath(property);
 
-        return !!column && column.isUpdate && !column.isPrimary && this.isStoredProperty(property);
+        if (!column || !column.isUpdate || column.isPrimary) {
+            return false;
+        }
+
+        const isManaged = column.isCreateDate || column.isUpdateDate || column.isDeleteDate || column.isVersion;
+
+        return !isManaged && this.isStoredProperty(property);
     }
 
     /**
@@ -714,7 +742,7 @@ export abstract class TypeormEntityRepository<
      * can have the id. A repository that serves a part of the rows narrows it
      * in an override.
      *
-     * @throws TypeError when the entity has no single primary property, or the id is `undefined`.
+     * @throws TypeError when the entity has no single primary property, or the id is no string.
      */
     protected buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
         const { primaryProperty } = this;
@@ -725,11 +753,12 @@ export abstract class TypeormEntityRepository<
             );
         }
 
-        if (typeof id === 'undefined') {
-            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        // any other value would reach the statement: mysql compares the number 0 with text as equal
+        if (typeof id !== 'string') {
+            throw new TypeError(`The ${primaryProperty} is no string.`);
         }
 
-        if (id === null || (typeof id === 'string' && !this.isId(id))) {
+        if (!this.isId(id)) {
             return undefined;
         }
 

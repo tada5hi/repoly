@@ -434,7 +434,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     /**
      * The index of the row of an id, -1 when none has it or can have it.
      *
-     * @throws TypeError when the primary key is composite, or the id is `undefined`.
+     * @throws TypeError when the primary key is composite, or the id is no string.
      */
     private findIndexById(id: string, action: string): number {
         const { primaryProperty } = this;
@@ -445,11 +445,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             );
         }
 
-        if (typeof id === 'undefined') {
-            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        if (typeof id !== 'string') {
+            throw new TypeError(`The ${primaryProperty} is no string.`);
         }
 
-        if (isUnset(id) || (typeof id === 'string' && !this.isId(id))) {
+        if (!this.isId(id)) {
             return -1;
         }
 

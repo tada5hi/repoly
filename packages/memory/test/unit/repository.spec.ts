@@ -493,6 +493,22 @@ describe('src/repository', () => {
             expect(await strict.updateById(strictId, { scopeId: 'x' })).toBe(true);
         });
 
+        it('should refuse the prototype as a key and keep the one of the row, also without the properties', async () => {
+            const repository = build({ isId: () => true });
+            const patch = JSON.parse('{"__proto__":{"role":"admin"}}');
+
+            repository.seed({ id: '1', name: 'a' });
+
+            await expect(repository.updateById('1', patch)).rejects.toBeInstanceOf(TypeError);
+
+            const [row] = repository.getAll();
+
+            expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+            expect((row as { role?: string }).role).toBeUndefined();
+            await expect(repository.findManyBy({}, { order: JSON.parse('{"__proto__":"ASC"}') }))
+                .rejects.toBeInstanceOf(TypeError);
+        });
+
         it('should keep the class of the row and copy the values of the patch', async () => {
             const repository = new MemoryEntityRepository<User & { tags?: string[] }>();
             const { id } = await repository.insert(Object.assign(new User(), { name: 'a' }));

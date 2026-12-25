@@ -35,6 +35,7 @@ import {
     it,
 } from 'vitest';
 import type { TypeormEntityRepositoryOptions } from '../../src';
+import { boundQueryPagination } from '../../src';
 import { GroupEntity } from '../data/group';
 import { MembershipEntity } from '../data/membership';
 import { MembershipRepository } from '../data/membership-repository';
@@ -406,6 +407,60 @@ describe('repository/module', () => {
             await expect(bounded.findMany({ pagination: { limit: 3 } })).rejects.toBeInstanceOf(EntityValidationError);
             await expect(bounded.findMany(new Query({ pagination: new Pagination(1000) })))
                 .rejects.toThrow('The limit 1000 exceeds the maximum of 2.');
+        });
+
+        it('should page a limit of null at the bound, as a query without one', async () => {
+            const bounded = build({ query: { schema } });
+
+            for (const query of [
+                { pagination: { limit: null } },
+                new Query({ pagination: new Pagination(null as never) }),
+                new Query({ pagination: new Pagination(null as never, 1) }),
+            ]) {
+                const { data, meta } = await bounded.findMany(query as never);
+
+                expect(data).toHaveLength(2);
+                expect(meta).toMatchObject({ total: 3, limit: 2 });
+            }
+        });
+
+        it.each([
+            ['zero', 0],
+            ['a negative number', -1],
+            ['a fraction', 1.5],
+            ['NaN', NaN],
+            ['infinity', Infinity],
+            ['text', '1'],
+            ['a list', [1]],
+            ['an object', { valueOf: () => 1 }],
+            ['a boolean', true],
+        ])('should refuse a limit that is %s before anything is read', async (_name, limit) => {
+            const bounded = build({ query: { schema } });
+
+            // a read would fail with another error
+            await dataSource.destroy();
+
+            await expect(bounded.findMany({ pagination: { limit: limit as never } }))
+                .rejects.toBeInstanceOf(EntityValidationError);
+            await expect(bounded.findMany(new Query({ pagination: new Pagination(limit as never) })))
+                .rejects.toBeInstanceOf(EntityValidationError);
+        });
+
+        it('should refuse a schema named without a registry that holds it, in place of an unbounded read', async () => {
+            const registry = new SchemaRegistry();
+
+            registry.add(schema);
+
+            expect(() => boundQueryPagination(new Query(), { schema: 'user' })).toThrow(TypeError);
+            expect(() => boundQueryPagination(new Query(), { schema: 'foo', registry })).toThrow(TypeError);
+            expect(boundQueryPagination(new Query(), { schema: 'user', registry }).pagination.limit).toBe(2);
+
+            // a read would fail with another error
+            await dataSource.destroy();
+
+            await expect(build({ query: { schema: 'user' } }).findMany()).rejects.toBeInstanceOf(TypeError);
+            await expect(build({ query: { schema: 'foo', registry } }).findMany({ pagination: { limit: 1 } }))
+                .rejects.toBeInstanceOf(TypeError);
         });
 
         it('should keep the bound of a schema named through the registry', async () => {

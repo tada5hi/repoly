@@ -208,9 +208,10 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * a defined property writes nothing and answers whether the entity exists.
      *
      * @throws TypeError when the entity has no single primary property, the id
-     * is `undefined`, or the patch names the primary property or anything but
-     * a property the entity itself stores (the object of a relation, an
-     * unknown key), before anything is written.
+     * is no string (`undefined`, `null`, a number, an object), or the patch
+     * names the primary property or anything but a property the entity itself
+     * stores (the object of a relation, an unknown key, `__proto__`) or holds
+     * a function as a value, before anything is written.
      * @throws EntityConflictError when a unique key is already stored.
      * @throws EntityRelationError when the store refuses a reference to an
      * entity that does not exist.
@@ -235,7 +236,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * `remove` (a hook) runs here.
      *
      * @throws TypeError when the entity has no single primary property, or the
-     * id is `undefined`.
+     * id is no string (`undefined`, `null`, a number, an object), before
+     * anything is deleted.
      * @throws EntityRelationError when the store refuses the removal of an
      * entity that is still referred to.
      */

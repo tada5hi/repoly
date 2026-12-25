@@ -180,10 +180,10 @@ await articles.findManyBy({ tenantId: 'a' }, { order: { views: 'DESC', name: 'AS
 
   - It answers whether a row has the id, also when the patch changed none of its values. An id no row can have answers `false`.
   - A property that is `undefined` in the patch is left alone, `null` sets it to null. A patch without a defined property writes nothing and answers whether the row exists.
-  - **The patch takes the properties the entity itself stores, without the primary one.** The primary property, the object of a relation, a path (`author.name`) or an unknown key throws a `TypeError` before anything is written. So does an `undefined` id, and an entity without a single primary property.
+  - **The patch takes the properties the entity itself stores, without the primary one.** The primary property, the object of a relation, a path (`author.name`), `__proto__` or an unknown key throws a `TypeError` before anything is written. So does a function as a value, an id that is no string (`undefined`, `null`, a number, an object), and an entity without a single primary property.
   - It throws `EntityConflictError` and `EntityRelationError` as `save` does, and sets what the store generates for an update (an update date). No hook of an implementation runs.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
-- **`removeById` answers whether it deleted a row**, in one statement and without reading it: of two callers that remove the same id at once, one gets `true`. An id no row can have answers `false`; an `undefined` id and an entity without a single primary property throw a `TypeError`. It takes no entity, so what an implementation runs for one before `remove` (a hook) does not run.
+- **`removeById` answers whether it deleted a row**, in one statement and without reading it: of two callers that remove the same id at once, one gets `true`. An id no row can have answers `false`; an id that is no string (`undefined`, `null`, a number, an object) and an entity without a single primary property throw a `TypeError`. It takes no entity, so what an implementation runs for one before `remove` (a hook) does not run.
 - **A write the store refuses for a relation throws `EntityRelationError`**: a reference to an entity that does not exist, or the removal of an entity that is still referred to. `validateRelations` throws the same error for the first before the write, with a message that names the relation.
 
 ### Uniqueness
@@ -243,7 +243,7 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `defineEntityQuery(query)` does the same for the input of `findMany`.
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
 - `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
-- `resolveEntityPatch(patch, isProperty)` answers the properties an `updateById` sets, without the ones that are `undefined`. It refuses a path, and every property your `isProperty` does not know as a stored one an update may set (not the primary one).
+- `resolveEntityPatch(patch, isProperty)` answers the properties an `updateById` sets, without the ones that are `undefined`. It refuses a path, `__proto__`, a function as a value, and every property your `isProperty` does not know as a stored one an update may set (not the primary one).
 - `resolveEntityOrder(options, isProperty)` answers the order of a `findManyBy` as pairs of property and direction. It refuses a path and another direction, and every property your `isProperty` does not know as a stored one: pass no name on that it refused.
 
 Throw `EntityConflictError` for a taken key and `EntityRelationError` for a missing relation and for a removal the store refuses because the entity is still referred to. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.

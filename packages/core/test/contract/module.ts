@@ -45,6 +45,18 @@ function buildData(data: Partial<ContractEntity> = {}): ContractEntity {
     };
 }
 
+/** What is no id, built from the id of a stored row: a write by id refuses it. */
+const NON_STRING_IDS: [name: string, build: (id: string) => unknown][] = [
+    ['undefined', () => undefined],
+    ['null', () => null],
+    ['zero', () => 0],
+    ['a number', () => 1],
+    ['a boolean', () => true],
+    ['a list', (id) => [id]],
+    ['an object', (id) => ({ id })],
+    ['an object that prints as the id', (id) => ({ toString: () => id })],
+];
+
 /**
  * Specify the behaviour `IEntityRepository` promises, for one implementation.
  */
@@ -1069,6 +1081,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 ['a direction in lower case', { name: 'asc' }],
                 ['a direction that is undefined', { name: undefined }],
                 ['a direction that is an expression', { name: 'ASC, value DESC' }],
+                ['the prototype', JSON.parse('{"__proto__":"ASC"}')],
             ])('should refuse %s before anything is read', async (_name, order) => {
                 await store();
 
@@ -1133,13 +1146,12 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
-            it('should refuse an undefined id', async () => {
+            it.each(NON_STRING_IDS)('should refuse %s as id before anything is written', async (_name, build) => {
                 const data = await store();
+                const id = build(data.id) as string;
 
-                await expect(repository.updateById(undefined as unknown as string, { name: 'bar' }))
-                    .rejects.toBeInstanceOf(TypeError);
-                await expect(repository.updateById(undefined as unknown as string, {}))
-                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(id, { name: 'bar' })).rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(id, {})).rejects.toBeInstanceOf(TypeError);
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
@@ -1150,6 +1162,8 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 ['the object of a relation', { name: 'bar', scope: { id: 'a' } }],
                 ['a path', { name: 'bar', 'scope.id': 'a' }],
                 ['an expression', { 'name = \'x\', value': 'bar' }],
+                ['a function as a value', { name: () => 'bar' }],
+                ['the prototype', JSON.parse('{"__proto__":{"value":"bar"}}')],
             ])('should refuse a patch that names %s before anything is written', async (_name, patch) => {
                 const data = await store();
 
@@ -1251,10 +1265,10 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
-            it('should refuse an undefined id', async () => {
+            it.each(NON_STRING_IDS)('should refuse %s as id before anything is removed', async (_name, build) => {
                 const data = await store();
 
-                await expect(repository.removeById(undefined as unknown as string)).rejects.toBeInstanceOf(TypeError);
+                await expect(repository.removeById(build(data.id) as string)).rejects.toBeInstanceOf(TypeError);
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 

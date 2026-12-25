@@ -8,7 +8,12 @@
 import type { Datamodel } from '@rapiq/adapter-drizzle';
 import type { ObjectLiteral } from 'repoly';
 import type { AnyRelations } from 'drizzle-orm';
-import { getColumns, is } from 'drizzle-orm';
+import {
+    entityKind,
+    getColumns,
+    is,
+    isSQLWrapper,
+} from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
 import type { TableDescription, TableReference } from './types';
@@ -136,6 +141,21 @@ export function buildDatamodel(relations: AnyRelations): Datamodel {
             }])),
         }];
     }));
+}
+
+/**
+ * Whether a value is an object of drizzle and no data: an SQL expression, a
+ * column, a table, a query, a placeholder. As the value of a write, drizzle
+ * runs the first two in the statement in place of binding them.
+ */
+export function isDrizzleObject(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+
+    const { constructor } = Object.getPrototypeOf(value) ?? {};
+
+    return isSQLWrapper(value) || (typeof constructor === 'function' && entityKind in constructor);
 }
 
 /** The properties of data that are set, `null` included. */

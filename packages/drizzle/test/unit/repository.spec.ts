@@ -21,6 +21,7 @@ import {
 import { DrizzleEntityRepository } from '../../src';
 import { readErrorCode } from '../../src/repository/helpers';
 import type { TestDatabase } from '../database';
+import * as schema from '../data/schema';
 import { createTestDatabase, isServer } from '../database';
 
 type Group = { id: string, name: string };
@@ -392,6 +393,24 @@ describe('repository/module', () => {
             const { id } = await members.insert(members.create({ name: 'foo' }));
 
             await expect(members.updateById(id, patch as never)).rejects.toBeInstanceOf(TypeError);
+        });
+
+        it.each([
+            ['an SQL expression', () => sql`upper(name)`],
+            ['an aliased SQL expression', () => sql`upper(name)`.as('name')],
+            ['a column', () => schema.members.ownerId],
+            ['a table', () => schema.members],
+            ['a subquery', () => context.db.select().from(schema.members).as('m')],
+            ['a query', () => context.db.select({ name: schema.members.name }).from(schema.members)],
+            ['a placeholder', () => sql.placeholder('name')],
+            ['a parameter', () => sql.param('bar')],
+        ])('should refuse %s as a value before the statement', async (_name, build) => {
+            const { id } = await members.insert(members.create({ name: 'foo' }));
+
+            await expect(members.updateById(id, { name: build() as never })).rejects.toBeInstanceOf(TypeError);
+            // also where no row has the id
+            await expect(members.updateById(randomUUID(), { name: build() as never })).rejects.toBeInstanceOf(TypeError);
+            expect((await members.findOneById(id))?.name).toEqual('foo');
         });
 
         it('should answer a reference to nothing with a relation error', async () => {
