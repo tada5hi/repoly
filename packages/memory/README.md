@@ -181,6 +181,7 @@ An unset (`null` or `undefined`) property of a unique key is read in two ways, a
 ## Limits
 
 - **Nothing is persisted, and nothing is evicted.** The rows are held until you remove them or the process ends.
+- **`load` of `updateById` and `removeById` changes nothing.** The repository has no hook and no subscriber, and `save` and `remove` do nothing for an entity that a write by id leaves out, so both values write the same way. An override of `save` or `remove` in a subclass is not run by them.
 - **Every read scans the rows**, there is no index. A write scans them too, to check the keys.
 - **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. A query with groups or aggregates throws an `AdapterError`, as with `@repoly/typeorm`. Null sorts and text collates as rapiq orders it in memory, which differs per database.
 - **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid in a column other than the primary one misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.

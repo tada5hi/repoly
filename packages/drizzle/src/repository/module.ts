@@ -22,6 +22,7 @@ import {
     not,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryByIdOptions,
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
@@ -194,10 +195,16 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
      * A value is data: an object of drizzle (an SQL expression, a column, a
      * query) is refused, drizzle would run it in the statement.
      *
+     * One UPDATE with either value of `load`: the repository has no hook,
+     * drizzle has no subscriber, and `save` does nothing for an entity that
+     * this statement leaves out, so nothing needs the row. An override of
+     * `save` in a subclass is not run.
+     *
      * @throws TypeError as the contract, and when a value of the patch is an
      * object of drizzle.
      */
-    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    async updateById(id: string, patch: Partial<T>, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
         const columns = getTableColumns(this.table);
         const where = this.buildIdCondition(id, 'An update');
         const values = resolveEntityPatch<T>(patch, (property) => (
@@ -225,8 +232,15 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return rows.length > 0;
     }
 
-    /** One DELETE, whose answer tells whether it deleted a row. */
-    async removeById(id: string): Promise<boolean> {
+    /**
+     * One DELETE, whose answer tells whether it deleted a row, with either
+     * value of `load`: the repository has no hook, drizzle has no
+     * subscriber, and `remove` does nothing for an entity that this
+     * statement leaves out, so nothing needs the row. An override of
+     * `remove` in a subclass is not run, as by `removeMany`.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    async removeById(id: string, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
         const where = this.buildIdCondition(id, 'A removal');
 
         if (!where) {

@@ -76,6 +76,18 @@ export type EntityRepositoryChunkOptions = {
     chunkSize?: number,
 };
 
+/** Options of the writes that take an id in place of an entity (`updateById`, `removeById`). */
+export type EntityRepositoryByIdOptions = {
+    /**
+     * Whether the implementation may read the entity before it writes, so
+     * that what it runs for an entity on a `save` or a `remove` (a hook, a
+     * subscriber of its store, an override of a subclass) runs with it. With
+     * `false` it writes without reading the entity where it can, and what
+     * needs the entity gets none or does not run. default: true
+     */
+    load?: boolean,
+};
+
 /**
  * A read that finds nothing answers `null`, it never throws. The primary key
  * is the one of the entity: a single property of any name, or several.
@@ -185,10 +197,17 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
 
     /**
      * Set the properties `patch` names on the entity of that primary key,
-     * which has to be a single property, in one statement: nothing is read
-     * first, and no entity is inserted when none has the id. A property that
-     * is `undefined` in the patch is left alone, `null` sets it to null. What
-     * the store generates for an update (e.g. an update date) is set as well.
+     * which has to be a single property. No entity is inserted when none has
+     * the id. A property that is `undefined` in the patch is left alone,
+     * `null` sets it to null. What the store generates for an update (e.g. an
+     * update date) is set as well; an implementation that read the entity may
+     * write nothing when the patch changes none of its values.
+     *
+     * By default an implementation may read the entity first and write it as
+     * `save` does, so that what it runs for an entity (a hook, a subscriber
+     * of its store) runs. With `load: false` it writes in one statement
+     * without that read where it can, and such a hook or subscriber gets no
+     * entity or does not run. Both answer the same, and refuse the same.
      *
      * Answers whether an entity has the id, also when the patch changed none
      * of its values. An id no entity can have answers `false`. A patch without
@@ -203,7 +222,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * @throws EntityRelationError when the store refuses a reference to an
      * entity that does not exist.
      */
-    updateById(id: string, patch: Partial<T>): Promise<boolean>;
+    updateById(id: string, patch: Partial<T>, options?: EntityRepositoryByIdOptions): Promise<boolean>;
 
     /**
      * Removing an entity that is not stored is a no-op. The entity passed keeps its primary key.
@@ -215,12 +234,15 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
 
     /**
      * Delete the entity of that primary key, which has to be a single
-     * property, in one statement, without reading it first. Answers whether an
-     * entity was deleted: of two callers that remove the same id at once, one
-     * gets `true`. An id no entity can have answers `false`.
+     * property. Answers whether an entity was deleted: of two callers that
+     * remove the same id at once, one gets `true`. An id no entity can have
+     * answers `false`.
      *
-     * It takes no entity, so nothing an implementation runs for one before
-     * `remove` (a hook) runs here.
+     * By default an implementation may read the entity first and remove it
+     * as `remove` does, so that what it runs for an entity (a hook, a
+     * subscriber of its store) runs. With `load: false` it deletes in one
+     * statement without that read where it can, and such a hook or
+     * subscriber gets no entity or does not run. Both answer the same.
      *
      * @throws TypeError when the entity has no single primary property, or the
      * id is no string (`undefined`, `null`, a number, an object), before
@@ -228,7 +250,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * @throws EntityRelationError when the store refuses the removal of an
      * entity that is still referred to.
      */
-    removeById(id: string): Promise<boolean>;
+    removeById(id: string, options?: EntityRepositoryByIdOptions): Promise<boolean>;
 
     /**
      * `save` for many entities, all or nothing: when one is refused, none is

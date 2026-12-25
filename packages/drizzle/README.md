@@ -115,6 +115,7 @@ What TypeORM keeps in its entity metadata is read from the table definition and 
 
 - **Postgres only.** Constraints, row locks and error codes are read the postgres way.
 - **No attribute store, no key resolvers, no hooks.** Those are features of `@repoly/typeorm`, not of the contract.
+- **`load` of `updateById` and `removeById` changes nothing.** The repository has no hook, Drizzle has no subscriber, and `save` and `remove` do nothing for an entity that a write by id leaves out. So both values run the same single `UPDATE` or `DELETE`, and no row is read. An override of `save` or `remove` in a subclass is not run by them.
 - **A relation object is not written.** `create({ group: { id } })` stores no reference: set `groupId`.
 - **Entities are plain objects**, not instances of a class.
 

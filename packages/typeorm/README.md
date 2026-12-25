@@ -152,29 +152,36 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 
 ### Update by id
 
-`updateById(id, patch)` runs one `UPDATE` through `persist`, on the manager of the repository (so inside its transaction, when it is bound to one), and answers whether a row has the id:
+`updateById(id, patch)` answers whether a row has the id, and never inserts one:
 
 ```typescript
 const found = await articles.updateById(id, { views: 10 });
+const quick = await articles.updateById(id, { views: 10 }, { load: false });
 ```
+
+- **By default the row is read and written as `save` writes it**, in one transaction (an open one is joined) on the instance of `withManager`: the read takes a write lock where the driver has row locks, the patch is set on the entity, and `saveRow` stores it through `persist`. So an override of `saveRow` and the [attribute store](#attribute-store) run, and a subscriber of TypeORM gets the entity and the stored one (`databaseEntity`). TypeORM writes what changed: a patch that changes no value runs no `UPDATE` and sets no update date and no version. A class `withManager` can not build throws a `TypeError`.
+- **`{ load: false }` runs one `UPDATE`** through `persist`, on the manager of the repository (so inside its transaction, when it is bound to one), without a read: `saveRow` is not called, and a subscriber of TypeORM gets the event without an entity. An update date is set and a version column counted up, as by every update of TypeORM.
+- **It never inserts.** The lock keeps the row between the read and the write. On better-sqlite3, which has no row locks, and for a row the transaction itself removes in between, the insert of the entity that was read is refused before its statement, and the answer is `false`. An override of `saveRow` that hands TypeORM a copy of the entity is not covered by that.
 
 - **The patch takes the columns of the entity itself.** The primary column, a relation, a column of an embedded object, a key of the [attribute store](#attribute-store), a column declared with `update: false` and a column TypeORM writes itself (create, update and delete date, version) throw a `TypeError` before the statement. So does a function as a value, which TypeORM would run as an SQL expression, and an id that is no string. Set a reference by its column (`groupId`).
 - **A soft-deleted row is not updated.** For an entity with a delete date column the statement matches a row without a delete date only, as the reads do: the answer is `false`.
-- An update date is set and a version column counted up, as by every update of TypeORM. No hook of the repository runs (`saveRow` is not called), and a subscriber of TypeORM gets the event without an entity.
-- **On mysql a missed id costs a second statement.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
-- A [`TypeormAttributeRepository`](#attribute-repository) refuses it with a `TypeError`: a row is written through `save`, which encodes and checks its value.
+- **On mysql a missed id costs a second statement with `load: false`.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
+- A [`TypeormAttributeRepository`](#attribute-repository) writes the patch through its `save`, which encodes and checks the value under the lock of the parent, and refuses `load: false` with a `TypeError`.
 
 ### Remove by id
 
-`removeById(id)` runs one `DELETE` through `persist`, on the manager of the repository, and answers whether it deleted a row:
+`removeById(id)` answers whether it deleted a row:
 
 ```typescript
 const removed = await articles.removeById(id);
+const quick = await articles.removeById(id, { load: false });
 ```
 
-- **The row is not read, so `beforeRemove` does not run**, and a subscriber of TypeORM gets the event without an entity. Use `remove(entity)` when the hook has to run.
+- **By default the row is read and removed as `remove` removes it**, in one transaction (an open one is joined) on the instance of `withManager`: the read takes a write lock where the driver has row locks, `beforeRemove` runs for the entity, and TypeORM removes that entity, so its subscribers get the entity and the stored one (`databaseEntity`). A class `withManager` can not build throws a `TypeError`.
+- **`{ load: false }` runs one `DELETE`** through `persist`, on the manager of the repository, without a read: `beforeRemove` does not run, and a subscriber of TypeORM gets the event without an entity.
+- **Of several callers for one id, one gets `true`** and runs the hook: the others wait for the lock and find no row. On better-sqlite3 the callers of `removeById` on one data source wait for each other in the process instead. A `remove(entity)` or a `load: false` that deletes the row there between the read and the removal is not noticed: both report the removal, and the hook has run.
 - **What depends on the row is left to the database**, as by `remove`: a foreign key with `onDelete: 'CASCADE'` takes the dependent rows along (the rows of an [attribute store](#attribute-store) go with their parent this way, nothing in the repository deletes them), and a row that is still referred to without such a rule throws `EntityRelationError`.
-- **A soft-deleted row is deleted like any other**, and answers `true`: the statement is a `DELETE`, as the one of `remove`, and neither sets a delete date.
+- **A soft-deleted row is deleted like any other**, and answers `true`, with and without the read: the statement is a `DELETE`, as the one of `remove`, and neither sets a delete date. The hook and the subscribers get such a row too.
 - An id that is no string throws a `TypeError` before the statement.
 - A [`TypeormAttributeRepository`](#attribute-repository) removes custom rows only: the id of an internal row answers `false`.
 
@@ -208,7 +215,7 @@ Protected methods to override or call in a subclass:
 | `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
-| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row (not before `removeById`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
+| `beforeRemove(entity, manager)` | override | Runs before `remove`, `removeMany` and `removeById` remove a row (not for a `removeById` with `load: false`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock?)` | call, override | The repository on another manager, public: `transaction` hands it to its callback, and you call it to bind the repository to [a transaction opened elsewhere](#a-transaction-opened-elsewhere). Override it for [repositories with dependencies](#repositories-with-dependencies). |
 | `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`. |
@@ -619,7 +626,7 @@ await accountAttributes.save(accountAttributes.create({
 }));
 ```
 
-- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save`, `remove` and `removeById` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it, `removeById` answers `false`. `updateById` is refused for every row, see [Update by id](#update-by-id).
+- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save`, `remove` and `removeById` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it, `removeById` answers `false`. `updateById` writes a custom row through `save` and answers `false` for an internal one; its patch takes the name, the value and the parent, and `load: false` is refused, see [Update by id](#update-by-id). The row `beforeRemove` gets from `removeById` is the stored one, not decoded.
 - `save` and `insert` check the key and the value a row carries like a write of the store does; what an update leaves out is not checked again. A `null` value is stored here, while it deletes a key of the map.
 - A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.

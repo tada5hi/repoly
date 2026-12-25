@@ -5,9 +5,12 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
+/* eslint-disable max-classes-per-file */
+
 import { randomUUID } from 'node:crypto';
-import { EntityRelationError } from 'repoly';
-import type { DataSource } from 'typeorm';
+import type { EntityRepositoryByIdOptions } from 'repoly';
+import { EntityConflictError, EntityRelationError } from 'repoly';
+import type { DataSource, Repository, UpdateEvent } from 'typeorm';
 import { IsNull, Not } from 'typeorm';
 import { isDatabaseForeignKeyViolationError } from 'typeorm-extension';
 import {
@@ -30,10 +33,40 @@ import { FolderEntity } from '../data/folder';
 import { FolderRepository } from '../data/folder-repository';
 import { LabelEntity } from '../data/label';
 import { createTestDataSource, databaseType, recordStatements } from '../data-source';
+import { isRowLocked } from '../lock';
 
 const ENTITIES = [FolderEntity, DocumentEntity, AccountEntity, AccountAttributeEntity, LabelEntity, DraftEntity];
 
-describe('updateById', () => {
+const hasRowLocks = databaseType !== 'better-sqlite3';
+
+/** The first word of each statement. */
+const readVerbs = (statements: string[]) => statements.map((statement) => statement.split(' ')[0]);
+
+/** Removes the row of the entity before it is written, as another flow of the transaction would. */
+class RacingFolderRepository extends FolderRepository {
+    protected override async saveRow(entity: FolderEntity): Promise<FolderEntity> {
+        await this.repository.delete({ id: entity.id });
+
+        return super.saveRow(entity);
+    }
+}
+
+/** A class `withManager` can not build. */
+class NamedFolderRepository extends FolderRepository {
+    readonly label: string;
+
+    constructor(repository: Repository<FolderEntity>, label: string) {
+        super(repository);
+
+        this.label = label;
+    }
+}
+
+describe.each<[string, EntityRepositoryByIdOptions | undefined]>([
+    ['with the entity loaded', undefined],
+    ['in one statement', { load: false }],
+])('updateById %s', (_title, options) => {
+    const isLoading = options?.load !== false;
     let dataSource: DataSource;
     let folders: FolderRepository;
     let documents: DocumentRepository;
@@ -62,29 +95,181 @@ describe('updateById', () => {
             await dataSource.getRepository(FolderEntity).delete({ id });
 
             return [
-                await repository.updateById(id, { name: 'outbox' }),
-                await repository.updateById(id, {}),
+                await repository.updateById(id, { name: 'outbox' }, options),
+                await repository.updateById(id, {}, options),
             ];
         });
 
         expect(output).toEqual([false, false]);
     });
 
-    it('should run one update and nothing else', async () => {
+    it.runIf(!isLoading)('should run one update and nothing else', async () => {
         const { id } = await documents.insert(documents.create({ name: 'foo' }));
 
         statements.length = 0;
 
-        expect(await documents.updateById(id, { name: 'bar', note: null })).toBe(true);
+        expect(await documents.updateById(id, { name: 'bar', note: null }, options)).toBe(true);
         expect(statements).toHaveLength(1);
         expect(statements[0]).toMatch(/^UPDATE /);
 
         statements.length = 0;
 
-        expect(await documents.updateById(randomUUID(), { name: 'baz' })).toBe(false);
+        expect(await documents.updateById(randomUUID(), { name: 'baz' }, options)).toBe(false);
         // mysql may count changed rows: an update that reports none is followed by a read
         expect(statements.map((statement) => statement.split(' ')[0]))
             .toEqual(databaseType === 'mysql' ? ['UPDATE', 'SELECT'] : ['UPDATE']);
+    });
+
+    it.runIf(isLoading)('should read the row under a lock and write it in one transaction', async () => {
+        const { id } = await documents.insert(documents.create({ name: 'foo' }));
+
+        statements.length = 0;
+
+        expect(await documents.updateById(id, { name: 'bar', note: null })).toBe(true);
+
+        const verbs = readVerbs(statements);
+
+        expect(verbs.slice(0, 2)).toEqual([databaseType === 'better-sqlite3' ? 'BEGIN' : 'START', 'SELECT']);
+        expect(verbs.at(-1)).toEqual('COMMIT');
+        expect(verbs.filter((verb) => verb === 'UPDATE')).toHaveLength(1);
+        expect(verbs).not.toContain('INSERT');
+        expect(verbs.filter((verb) => verb === 'COMMIT')).toHaveLength(1);
+
+        if (hasRowLocks) {
+            expect(statements[1]).toMatch(/FOR (NO KEY )?UPDATE$/);
+        }
+
+        expect(await documents.findOneById(id)).toMatchObject({ name: 'bar', note: null });
+    });
+
+    it.runIf(isLoading)('should read and write nothing else for an id no row has', async () => {
+        const document = await documents.insert(documents.create({ name: 'foo' }));
+
+        statements.length = 0;
+
+        expect(await documents.updateById(randomUUID(), { name: 'baz' })).toBe(false);
+        // postgres is asked whether a statement aborted the transaction
+        expect(readVerbs(statements).filter((_verb, index) => databaseType !== 'postgres' || index !== 2))
+            .toEqual([databaseType === 'better-sqlite3' ? 'BEGIN' : 'START', 'SELECT', 'COMMIT']);
+        expect(await documents.findManyBy({})).toEqual([document]);
+    });
+
+    it.runIf(isLoading)('should write nothing for a row that holds the values already', async () => {
+        const { id } = await documents.insert(documents.create({ name: 'foo' }));
+
+        statements.length = 0;
+
+        expect(await documents.updateById(id, { name: 'foo' })).toBe(true);
+        expect(readVerbs(statements)).not.toContain('UPDATE');
+    });
+
+    it.runIf(isLoading)('should hand a subscriber the entity and the stored one', async () => {
+        const events: UpdateEvent<DocumentEntity>[] = [];
+        const transactions: boolean[] = [];
+
+        dataSource.subscribers.push({
+            listenTo: () => DocumentEntity,
+            afterUpdate: (event: UpdateEvent<DocumentEntity>) => {
+                events.push(event);
+                transactions.push(event.queryRunner.isTransactionActive);
+            },
+        });
+
+        const { id } = await documents.insert(documents.create({ name: 'foo' }));
+
+        expect(await documents.updateById(id, { name: 'bar' })).toBe(true);
+
+        expect(events).toHaveLength(1);
+        expect(events[0]!.entity).toBeInstanceOf(DocumentEntity);
+        expect(events[0]!.entity).toMatchObject({ id, name: 'bar' });
+        expect(events[0]!.databaseEntity).toMatchObject({ id, name: 'foo' });
+        expect(events[0]!.updatedColumns.map((column) => column.propertyName)).toEqual(['name']);
+        expect(transactions).toEqual([true]);
+    });
+
+    it.runIf(!isLoading)('should hand a subscriber no stored entity', async () => {
+        const events: UpdateEvent<DocumentEntity>[] = [];
+
+        dataSource.subscribers.push({
+            listenTo: () => DocumentEntity,
+            afterUpdate: (event: UpdateEvent<DocumentEntity>) => {
+                events.push(event);
+            },
+        });
+
+        const { id } = await documents.insert(documents.create({ name: 'foo' }));
+
+        expect(await documents.updateById(id, { name: 'bar' }, options)).toBe(true);
+        expect(events.map((event) => event.databaseEntity)).toEqual([undefined]);
+        expect(events[0]!.entity).not.toBeInstanceOf(DocumentEntity);
+    });
+
+    it.runIf(isLoading)('should not insert a row that is removed between its read and its write', async () => {
+        const racing = new RacingFolderRepository(dataSource.getRepository(FolderEntity));
+        const { id } = await racing.insert(racing.create({ name: 'inbox' }));
+
+        statements.length = 0;
+
+        expect(await racing.updateById(id, { name: 'outbox' })).toBe(false);
+        expect(readVerbs(statements)).not.toContain('INSERT');
+        expect(await dataSource.getRepository(FolderEntity).count()).toBe(0);
+
+        // the guard is gone with the call: the same id can be stored again
+        await racing.insert(racing.create({ id, name: 'inbox' }));
+
+        expect(await dataSource.getRepository(FolderEntity).count()).toBe(1);
+    });
+
+    it.runIf(isLoading)('should run on the repository of a transaction, and write nothing after its rollback', async () => {
+        const { id } = await folders.insert(folders.create({ name: 'inbox' }));
+        const error = new Error('foo');
+
+        statements.length = 0;
+
+        await expect(folders.transaction(async (repository) => {
+            expect(await repository.updateById(id, { name: 'outbox' })).toBe(true);
+            expect((await repository.findOneById(id))?.name).toEqual('outbox');
+
+            throw error;
+        }, { lock: 'none' })).rejects.toBe(error);
+
+        // joined: no transaction of its own
+        expect(readVerbs(statements).filter((verb) => verb === 'ROLLBACK')).toHaveLength(1);
+        expect(readVerbs(statements)).not.toContain('COMMIT');
+        expect(readVerbs(statements)).not.toContain('SAVEPOINT');
+        expect((await folders.findOneById(id))?.name).toEqual('inbox');
+    });
+
+    it.runIf(isLoading && hasRowLocks)('should hold the lock of the row until the transaction ends', async () => {
+        const { id } = await folders.insert(folders.create({ name: 'inbox' }));
+
+        await folders.transaction(async (repository) => {
+            expect(await repository.updateById(id, { name: 'inbox' })).toBe(true);
+            // nothing was written: the lock is the one of the read
+            expect(await isRowLocked(dataSource, FolderEntity, id)).toBe(true);
+        }, { lock: 'none' });
+
+        expect(await isRowLocked(dataSource, FolderEntity, id)).toBe(false);
+    });
+
+    it('should answer a taken unique key with a conflict', async () => {
+        const accountsA = await accounts.insert(accounts.create({ name: 'foo', locale: 'de' }));
+        const { id } = await accounts.insert(accounts.create({ name: 'bar', locale: 'de' }));
+
+        await expect(accounts.updateById(id, { name: accountsA.name }, options)).rejects.toBeInstanceOf(EntityConflictError);
+        expect((await accounts.findOneById(id))?.name).toEqual('bar');
+    });
+
+    it('should need withManager for a class it can not build only when it loads the entity', async () => {
+        const named = new NamedFolderRepository(dataSource.getRepository(FolderEntity), 'foo');
+        const { id } = await named.insert(named.create({ name: 'inbox' }));
+
+        if (isLoading) {
+            await expect(named.updateById(id, { name: 'outbox' }, options)).rejects.toThrow(/has to override withManager/);
+            expect((await named.findOneById(id))?.name).toEqual('inbox');
+        } else {
+            expect(await named.updateById(id, { name: 'outbox' }, options)).toBe(true);
+        }
     });
 
     it('should run one read for a patch without a defined property, and nothing for an id no row can have', async () => {
@@ -92,13 +277,13 @@ describe('updateById', () => {
 
         statements.length = 0;
 
-        expect(await documents.updateById(id, { name: undefined })).toBe(true);
+        expect(await documents.updateById(id, { name: undefined }, options)).toBe(true);
         expect(statements).toHaveLength(1);
         expect(statements[0]).toMatch(/^SELECT /);
 
         statements.length = 0;
 
-        expect(await documents.updateById('foo', { name: 'bar' })).toBe(false);
+        expect(await documents.updateById('foo', { name: 'bar' }, options)).toBe(false);
         expect(statements).toHaveLength(0);
     });
 
@@ -112,8 +297,8 @@ describe('updateById', () => {
 
         statements.length = 0;
 
-        await expect(documents.updateById(id as never, { name: 'bar' })).rejects.toBeInstanceOf(TypeError);
-        await expect(documents.updateById(id as never, {})).rejects.toBeInstanceOf(TypeError);
+        await expect(documents.updateById(id as never, { name: 'bar' }, options)).rejects.toBeInstanceOf(TypeError);
+        await expect(documents.updateById(id as never, {}, options)).rejects.toBeInstanceOf(TypeError);
         expect(statements).toHaveLength(0);
     });
 
@@ -129,7 +314,7 @@ describe('updateById', () => {
         it('should count the version up', async () => {
             const { id } = await drafts.insert(drafts.create({ name: 'foo' }));
 
-            expect(await drafts.updateById(id, { name: 'bar' })).toBe(true);
+            expect(await drafts.updateById(id, { name: 'bar' }, options)).toBe(true);
             expect(await readDraft(id)).toMatchObject({ name: 'bar', version: 2 });
         });
 
@@ -145,7 +330,7 @@ describe('updateById', () => {
 
             statements.length = 0;
 
-            await expect(drafts.updateById(id, { name: 'bar', ...patch } as never)).rejects.toBeInstanceOf(TypeError);
+            await expect(drafts.updateById(id, { name: 'bar', ...patch } as never, options)).rejects.toBeInstanceOf(TypeError);
             expect(statements).toHaveLength(0);
             expect(await readDraft(id)).toMatchObject({ name: 'foo', version: 1 });
         });
@@ -160,8 +345,8 @@ describe('updateById', () => {
             expect(stored?.deletedAt).toBeInstanceOf(Date);
             expect(await drafts.findOneById(id)).toBeNull();
 
-            expect(await drafts.updateById(id, { name: 'bar' })).toBe(false);
-            expect(await drafts.updateById(id, {})).toBe(false);
+            expect(await drafts.updateById(id, { name: 'bar' }, options)).toBe(false);
+            expect(await drafts.updateById(id, {}, options)).toBe(false);
             expect(await readDraft(id)).toEqual(stored);
         });
     });
@@ -171,7 +356,7 @@ describe('updateById', () => {
 
         expect((await documents.findOneById(id))?.updatedAt.getFullYear()).toBe(new Date(0).getFullYear());
 
-        await documents.updateById(id, { position: 2 });
+        await documents.updateById(id, { position: 2 }, options);
 
         const document = await documents.findOneById(id);
 
@@ -184,8 +369,8 @@ describe('updateById', () => {
         const { id } = await labels.save({ text: 'old' });
 
         class LabelRepository extends DocumentRepository {
-            constructor() {
-                super(labels as never);
+            constructor(repository: Repository<LabelEntity> = labels) {
+                super(repository as never);
                 this.options = {
                     alias: 'label',
                     target: LabelEntity,
@@ -194,7 +379,7 @@ describe('updateById', () => {
             }
         }
 
-        expect(await new LabelRepository().updateById(id, { text: 'new' } as never)).toBe(true);
+        expect(await new LabelRepository(labels).updateById(id, { text: 'new' } as never, options)).toBe(true);
 
         const [row] = await dataSource.query('SELECT text FROM label');
 
@@ -213,7 +398,7 @@ describe('updateById', () => {
 
         statements.length = 0;
 
-        await expect(documents.updateById(id, patch as never)).rejects.toBeInstanceOf(TypeError);
+        await expect(documents.updateById(id, patch as never, options)).rejects.toBeInstanceOf(TypeError);
         expect(statements).toHaveLength(0);
     });
 
@@ -221,13 +406,13 @@ describe('updateById', () => {
         const folder = await folders.save(folders.create({ name: 'inbox' }));
         const { id } = await documents.insert(documents.create({ name: 'foo' }));
 
-        const error = await documents.updateById(id, { folderId: randomUUID() }).catch((e: unknown) => e);
+        const error = await documents.updateById(id, { folderId: randomUUID() }, options).catch((e: unknown) => e);
 
         expect(error).toBeInstanceOf(EntityRelationError);
         expect(isDatabaseForeignKeyViolationError((error as EntityRelationError).cause)).toBe(true);
         expect((await documents.findOneById(id))?.folderId).toBeNull();
 
-        expect(await documents.updateById(id, { folderId: folder.id })).toBe(true);
+        expect(await documents.updateById(id, { folderId: folder.id }, options)).toBe(true);
         expect((await documents.findOneById(id))?.folderId).toEqual(folder.id);
     });
 
@@ -239,7 +424,7 @@ describe('updateById', () => {
                 attributes: { department: 'it' },
             }));
 
-            expect(await accounts.updateById(id, { name: 'bar', tenantId: 'a' })).toBe(true);
+            expect(await accounts.updateById(id, { name: 'bar', tenantId: 'a' }, options)).toBe(true);
 
             const account = await accounts.findOneById(id);
 
@@ -260,11 +445,11 @@ describe('updateById', () => {
         ])('should refuse %s', async (_name, patch) => {
             const { id } = await accounts.insert(accounts.create({ name: 'foo', locale: 'de' }));
 
-            await expect(accounts.updateById(id, patch as never)).rejects.toBeInstanceOf(TypeError);
+            await expect(accounts.updateById(id, patch as never, options)).rejects.toBeInstanceOf(TypeError);
             expect((await accounts.findOneById(id))?.locale).toEqual('de');
         });
 
-        it('should refuse an update by id of an attribute row', async () => {
+        it('should update an attribute row through its save alone', async () => {
             const attributes = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity));
             const { id: accountId } = await accounts.insert(accounts.create({ name: 'foo', locale: 'de' }));
             const { id } = await attributes.save(attributes.create({
@@ -273,12 +458,53 @@ describe('updateById', () => {
                 value: 'it',
             }));
 
-            await expect(attributes.updateById(id, { value: 'hr' })).rejects.toBeInstanceOf(TypeError);
-            expect((await attributes.findOneById(id))?.value).toEqual('it');
+            if (!isLoading) {
+                await expect(attributes.updateById(id, { value: 'hr' }, options)).rejects.toBeInstanceOf(TypeError);
+                expect((await attributes.findOneById(id))?.value).toEqual('it');
+
+                return;
+            }
+
+            expect(await attributes.updateById(id, { value: 5 }, options)).toBe(true);
+            expect(await attributes.findOneById(id)).toMatchObject({
+                accountId,
+                name: 'department',
+                value: 5,
+                valueType: 'number',
+            });
+            expect(await readAttributeValues(dataSource, accountId)).toEqual({ department: '5', locale: 'de' });
+
+            expect(await attributes.updateById(id, {}, options)).toBe(true);
+            expect(await attributes.updateById(id, { name: 'team' }, options)).toBe(true);
+            expect(await readAttributeValues(dataSource, accountId)).toEqual({ team: '5', locale: 'de' });
+        });
+
+        it.runIf(isLoading)('should update no internal attribute row, insert none and refuse what the write sets itself', async () => {
+            const attributes = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity));
+            const { id: accountId } = await accounts.insert(accounts.create({
+                name: 'foo',
+                locale: 'de',
+                attributes: { department: 'it' },
+            }));
+            const rows = await dataSource.getRepository(AccountAttributeEntity).findBy({ accountId });
+            const internal = rows.find((row) => row.name === 'locale')!;
+            const custom = rows.find((row) => row.name === 'department')!;
+
+            expect(await attributes.updateById(internal.id, { value: 'en' })).toBe(false);
+            expect(await attributes.updateById(internal.id, {})).toBe(false);
+            expect(await attributes.updateById(randomUUID(), { value: 'en' })).toBe(false);
+
+            for (const patch of [{ kind: 'internal' }, { valueType: 'number' }, { valueHash: 'foo' }]) {
+                await expect(attributes.updateById(custom.id, { value: 'hr', ...patch } as never))
+                    .rejects.toBeInstanceOf(TypeError);
+            }
+
+            expect(await dataSource.getRepository(AccountAttributeEntity).countBy({ accountId })).toBe(2);
+            expect(await readAttributeValues(dataSource, accountId)).toEqual({ department: 'it', locale: 'de' });
         });
     });
 
-    describe.runIf(databaseType === 'mysql')('a driver that counts changed rows', () => {
+    describe.runIf(databaseType === 'mysql' && !isLoading)('a driver that counts changed rows', () => {
         let changed: DataSource;
 
         beforeEach(async () => {
@@ -298,14 +524,14 @@ describe('updateById', () => {
 
             statements.length = 0;
 
-            expect(await repository.updateById(id, { name: 'inbox' })).toBe(true);
+            expect(await repository.updateById(id, { name: 'inbox' }, options)).toBe(true);
             expect(statements.map((statement) => statement.split(' ')[0])).toEqual(['UPDATE', 'SELECT']);
 
-            expect(await repository.updateById(randomUUID(), { name: 'inbox' })).toBe(false);
+            expect(await repository.updateById(randomUUID(), { name: 'inbox' }, options)).toBe(false);
 
             statements.length = 0;
 
-            expect(await repository.updateById(id, { name: 'outbox' })).toBe(true);
+            expect(await repository.updateById(id, { name: 'outbox' }, options)).toBe(true);
             expect(statements).toHaveLength(1);
         });
     });

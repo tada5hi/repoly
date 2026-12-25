@@ -13,6 +13,7 @@ import type {
 } from '@rapiq/core';
 import { eq } from '@rapiq/core';
 import type {
+    EntityRepositoryByIdOptions,
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
@@ -73,9 +74,11 @@ import {
     rememberPrimaryKey,
     rememberProperties,
     resolveLockMode,
+    runQueued,
     saveEntities,
     saveEntity,
     translateWhereConditions,
+    writeStoredEntity,
 } from './helpers';
 import type { TypeormEntityRepositoryOptions } from './types';
 
@@ -220,27 +223,41 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * One UPDATE through `persist`, on the manager of the repository, so in
-     * its transaction when it is bound to one. It sets an update date and
-     * counts a version column up, as every update of typeorm does. No hook of
-     * the repository runs, the subscribers of typeorm get the event without
-     * an entity, and `saveRow` is not called.
+     * By default the row is read by its id and written as `save` writes it,
+     * in one transaction (the open one is joined) on the instance of
+     * `withManager`: the read takes a write lock where the driver has row
+     * locks, the patch is set on the entity it answers, and `saveRow` stores
+     * it through `persist`. So an override of `saveRow` and the attribute
+     * store run, and a subscriber of typeorm gets the entity and the stored
+     * one. `Repository.save` writes what changed: a patch that changes no
+     * value runs no UPDATE, and sets no update date and no version. It never
+     * inserts: the lock keeps the row, and an insert of the entity that was
+     * read is refused before its statement (`writeStoredEntity`), which
+     * answers `false` for a row that is gone by then.
      *
-     * The patch takes the columns of the entity itself. A relation, a column
-     * of an embedded object, a key of the attribute store, a column declared
-     * with `update: false`, and a column typeorm writes itself (create,
-     * update and delete date, version) throw a `TypeError`.
-     *
-     * A soft-deleted row (one with a delete date) is not matched, as it is
-     * not found by a read: it is left as it is, and the answer is `false`.
-     *
+     * With `load: false` it is one UPDATE through `persist`, on the manager
+     * of the repository, without a read. It sets an update date and counts a
+     * version column up, as every update of typeorm does. `saveRow` is not
+     * called, and a subscriber of typeorm gets the event without an entity.
      * On mysql a driver configured to count changed rows (without its
      * `FOUND_ROWS` flag) reports none for a row that holds the values
      * already, and typeorm hands on nothing else of its answer. So when no
      * row is reported there, a second statement reads whether the row exists,
      * in a transaction with a share lock: a plain read answers from the snapshot.
+     *
+     * Both check the id and the patch before any statement. The patch takes
+     * the columns of the entity itself. A relation, a column of an embedded
+     * object, a key of the attribute store, a column declared with
+     * `update: false`, and a column typeorm writes itself (create, update and
+     * delete date, version) throw a `TypeError`.
+     *
+     * A soft-deleted row (one with a delete date) is not matched, as it is
+     * not found by a read: it is left as it is, and the answer is `false`.
+     *
+     * @throws TypeError as the contract, and by default for a class
+     * `withManager` can not build.
      */
-    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+    async updateById(id: string, patch: Partial<T>, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
         const idCondition = this.buildIdCondition(id, 'An update');
         const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
 
@@ -258,6 +275,20 @@ export abstract class TypeormEntityRepository<
             return this.existsCurrently(where);
         }
 
+        if (options.load !== false) {
+            return this.persist(() => this.runBound(async (instance) => {
+                const entity = await instance.findOneForWrite(idCondition, false);
+
+                if (!entity) {
+                    return false;
+                }
+
+                Object.assign(entity, values);
+
+                return writeStoredEntity(instance.dataSource, entity, () => instance.saveRow(entity));
+            }));
+        }
+
         const { affected } = await this.persist(() => this.repository.update(where, values as Parameters<R['update']>[1]));
 
         if (affected) {
@@ -268,29 +299,72 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * One DELETE through `persist`, on the manager of the repository, so in
-     * its transaction when it is bound to one. The row is not read:
-     * `beforeRemove` does not run, and a subscriber of typeorm gets the
-     * event without an entity. What depends on the row is left to the
-     * database, as by `remove`: the rows of an attribute store go with their
-     * parent through the foreign key of the row entity (`onDelete: 'CASCADE'`),
-     * nothing here deletes them, and a row that is still referred to without
-     * such a rule is refused with an `EntityRelationError`.
+     * By default the row is read by its id and removed as `remove` removes
+     * it, in one transaction (the open one is joined) on the instance of
+     * `withManager`: the read takes a write lock where the driver has row
+     * locks, `beforeRemove` runs for the entity it answers, and typeorm
+     * removes that entity, so its subscribers get the entity and the stored
+     * one. An id without a row answers `false` after the read. Of several
+     * callers one gets `true` and runs the hook: the others wait for the
+     * lock and find no row. On better-sqlite3 they wait in the process
+     * (`runQueued`), which holds for the callers of this method on one data
+     * source: a `remove` or a `load: false` that deletes the row between the
+     * read and the removal is not noticed, and both report the removal.
      *
-     * A soft-deleted row (one with a delete date) is deleted like any other,
-     * and answers `true`: the statement is a DELETE, as the one of `remove`,
-     * and no delete date is set by either.
+     * With `load: false` it is one DELETE through `persist`, on the manager
+     * of the repository, without a read: `beforeRemove` does not run, and a
+     * subscriber of typeorm gets the event without an entity.
+     *
+     * What depends on the row is left to the database, as by `remove`: the
+     * rows of an attribute store go with their parent through the foreign
+     * key of the row entity (`onDelete: 'CASCADE'`), nothing here deletes
+     * them, and a row that is still referred to without such a rule is
+     * refused with an `EntityRelationError`.
+     *
+     * A soft-deleted row (one with a delete date) is deleted like any other
+     * and answers `true`, with and without the read: the statement is a
+     * DELETE, as the one of `remove`, and no delete date is set by either.
+     * The hook and the subscribers get such a row too.
+     *
+     * @throws TypeError as the contract, and by default for a class
+     * `withManager` can not build.
      */
-    async removeById(id: string): Promise<boolean> {
+    async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
         const where = this.buildIdCondition(id, 'A removal');
 
         if (!where) {
             return false;
         }
 
-        const { affected } = await this.persist(() => this.repository.delete(where));
+        if (options.load === false) {
+            const { affected } = await this.persist(() => this.repository.delete(where));
 
-        return !!affected;
+            return !!affected;
+        }
+
+        const remove = () => this.persist(() => this.runBound(async (instance) => {
+            const entity = await instance.findOneForWrite(where, true);
+
+            if (!entity) {
+                return false;
+            }
+
+            // typeorm clears it, and the hook or a subscriber may keep the entity
+            const restore = rememberPrimaryKey(instance.repository.metadata, entity);
+
+            try {
+                await instance.beforeRemove(entity, instance.repository.manager);
+                await instance.repository.remove(entity);
+            } finally {
+                restore();
+            }
+
+            return true;
+        }));
+
+        return isRowLockSupported(this.dataSource) ?
+            remove() :
+            runQueued(this.dataSource, `${this.repository.metadata.name}:${id}`, remove);
     }
 
     async remove(entity: T): Promise<void> {
@@ -644,8 +718,9 @@ export abstract class TypeormEntityRepository<
     /* eslint-disable @typescript-eslint/no-unused-vars -- the hooks declare what an override receives */
 
     /**
-     * Runs before a row is removed, e.g. to remove the rows that depend on it,
-     * in the transaction of the removal: when the row is refused, what the hook
+     * Runs before a row is removed (by `remove`, `removeMany`, and
+     * `removeById` unless it is called with `load: false`), e.g. to remove
+     * the rows that depend on it, in the transaction of the removal: when the row is refused, what the hook
      * wrote is undone. It runs on the instance of `withManager`, as a callback
      * of `transaction` does, so write through `this.repository` or `manager`,
      * which is the one of it, and keep no state on the instance.
@@ -733,9 +808,9 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * The condition of `updateById` and `removeById`, undefined when no row
-     * can have the id. A repository that serves a part of the rows narrows it
-     * in an override.
+     * The condition of `updateById` and `removeById`, for their read and for
+     * their single statement, undefined when no row can have the id. A
+     * repository that serves a part of the rows narrows it in an override.
      *
      * @throws TypeError when the entity has no single primary property, or the id is no string.
      */
@@ -834,6 +909,31 @@ export abstract class TypeormEntityRepository<
             .getRawMany();
 
         return rows.length > 0;
+    }
+
+    /**
+     * The row of a write by id, read with a write lock where the driver has
+     * row locks, in the transaction of the write. By the condition of
+     * `buildIdCondition`, not through `findOneBy`: a removal matches a
+     * soft-deleted row, as its DELETE does. An update loads no eager
+     * relation: its object would win over a reference value of the patch.
+     */
+    private async findOneForWrite(where: FindOptionsWhere<T>, isRemoval: boolean): Promise<T | null> {
+        const mode = isRowLockSupported(this.dataSource) ?
+            resolveLockMode(isRemoval ? 'write' : 'write-non-key', this.dataSource.options.type) :
+            undefined;
+
+        return this.repository
+            .createQueryBuilder(this.options.alias)
+            .setFindOptions({
+                where,
+                take: 1,
+                withDeleted: isRemoval,
+                loadEagerRelations: isRemoval,
+                // postgres refuses to lock a join: load eager relations apart
+                ...(mode ? { lock: { mode }, relationLoadStrategy: 'query' } : {}),
+            })
+            .getOne();
     }
 
     /** Whether a row can be the one of the entity. Typeorm refuses an entity without its key. */

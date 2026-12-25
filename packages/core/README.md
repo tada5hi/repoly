@@ -93,9 +93,9 @@ class ArticleService {
 | `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. Answers a copy, the entity passed is left as it was. |
-| `updateById(id, patch)` | Set the properties of `patch` on the row of that primary key, in one statement, without a read and without ever inserting. Answers whether a row has the id. |
+| `updateById(id, patch, { load }?)` | Set the properties of `patch` on the row of that primary key, without ever inserting. Answers whether a row has the id. With `load: false` in one statement, without a read. |
 | `remove(entity)` | Delete the row. |
-| `removeById(id)` | Delete the row of that primary key in one statement, without a read. Answers whether a row was deleted. |
+| `removeById(id, { load }?)` | Delete the row of that primary key. Answers whether a row was deleted. With `load: false` in one statement, without a read. |
 | `saveMany(entities, { chunkSize }?)` | `save` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). Answers them in the order passed. |
 | `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). |
 | `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityRelationError` (an `EntityValidationError`) for a missing one. |
@@ -158,7 +158,7 @@ eq<Article>('tenantId', 'a');
 - **A relation is written by its reference value** (`accountId`), not by an object (`account: { id }`): an implementation may ignore the object, and then stores no reference. Change a reference with `merge(entity, { accountId })`: the new value wins over an account `validateRelations` attached before.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
 - **`insert` hands back a copy**, of the same class, with every property as it is stored (a generated id, `null` for a nullable property the entity did not carry). The entity you passed is left as it was, so a frozen one works: go on with the answer.
-- **`updateById` writes the patch and nothing else.** A caller that holds an id and the values to change says "update, never insert" with it, where `save` reads the row first and inserts one that is missing:
+- **`updateById` writes the patch and never inserts.** A caller that holds an id and the values to change says "update, never insert" with it, where `save` inserts a row that is missing:
 
   ```typescript
   const found = await articles.updateById(id, { views: 10, summary: null });
@@ -167,9 +167,10 @@ eq<Article>('tenantId', 'a');
   - It answers whether a row has the id, also when the patch changed none of its values. An id no row can have answers `false`.
   - A property that is `undefined` in the patch is left alone, `null` sets it to null. A patch without a defined property writes nothing and answers whether the row exists.
   - **The patch takes the properties the entity itself stores, without the primary one.** The primary property, the object of a relation, a path (`author.name`), `__proto__` or an unknown key throws a `TypeError` before anything is written. So does a function as a value, an id that is no string (`undefined`, `null`, a number, an object), and an entity without a single primary property.
-  - It throws `EntityConflictError` and `EntityRelationError` as `save` does, and sets what the store generates for an update (an update date). No hook of an implementation runs.
+  - It throws `EntityConflictError` and `EntityRelationError` as `save` does, and sets what the store generates for an update (an update date). An implementation that read the entity may write nothing when the patch changes none of its values.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
-- **`removeById` answers whether it deleted a row**, in one statement and without reading it: of two callers that remove the same id at once, one gets `true`. An id no row can have answers `false`; an id that is no string (`undefined`, `null`, a number, an object) and an entity without a single primary property throw a `TypeError`. It takes no entity, so what an implementation runs for one before `remove` (a hook) does not run.
+- **`removeById` answers whether it deleted a row**: of two callers that remove the same id at once, one gets `true`. An id no row can have answers `false`; an id that is no string (`undefined`, `null`, a number, an object) and an entity without a single primary property throw a `TypeError`.
+- **`updateById` and `removeById` may read the entity first, `load: false` forbids it.** By default an implementation may read the entity and write it as `save` or `remove` does, so that what it runs for an entity (a hook, a subscriber of its store) runs. With `{ load: false }` it writes in one statement without that read where it can, and such a hook or subscriber gets no entity or does not run. The answers, the rules for the id and the patch and the errors are the same. What an implementation has to run for an entity is in its README: `@repoly/typeorm` reads by default, `@repoly/memory` and `@repoly/drizzle` have nothing that needs the entity and write the same way with both values.
 - **A write the store refuses for a relation throws `EntityRelationError`**: a reference to an entity that does not exist, or the removal of an entity that is still referred to. `validateRelations` throws the same error for the first before the write, with a message that names the relation.
 
 ### Uniqueness
@@ -323,6 +324,7 @@ isAttributeValueValid('x'.repeat(5000), 8192); // true
 | `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
 | `EntityRepositoryChunkOptions` | type | The options of `saveMany` and `removeMany`. |
+| `EntityRepositoryByIdOptions` | type | `{ load }` of `updateById` and `removeById`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
 | `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError`, `EntityRelationError` | classes | See [Errors](#errors). |
 | `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError`, `isEntityRelationError` | functions | The guards. |

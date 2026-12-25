@@ -1119,6 +1119,44 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(data.id)).toEqual(data);
             });
 
+            it.each([
+                ['with a read of the entity', { load: true }],
+                ['without one', { load: false }],
+                ['by default', {}],
+            ])('should answer and store the same %s', async (_name, options) => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({
+                    name: 'bar', 
+                    scopeId: 'a', 
+                    value: 'old', 
+                });
+
+                expect(await repository.updateById(data.id, { value: 'new', scopeId: undefined }, options)).toBe(true);
+                expect(await repository.updateById(data.id, { value: 'new' }, options)).toBe(true);
+                expect(await repository.updateById(data.id, {}, options)).toBe(true);
+                expect(await repository.updateById(randomUUID(), { value: 'new' }, options)).toBe(false);
+                expect(await repository.updateById(randomUUID(), {}, options)).toBe(false);
+                expect(await repository.updateById('foo', { value: 'new' }, options)).toBe(false);
+
+                await expect(repository.updateById(data.id, { id: randomUUID() }, options))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(0 as unknown as string, { value: 'new' }, options))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(data.id, { name: 'foo' }, options))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'new' });
+                expect(await repository.findManyBy({})).toHaveLength(2);
+
+                const result = await repository.transaction(async (tx) => [
+                    await tx.updateById(data.id, { value: null }, options),
+                    (await tx.findOneById(data.id))?.value,
+                ]);
+
+                expect(result).toEqual([true, null]);
+            });
+
             it('should update in a transaction, which reads what it wrote', async () => {
                 const data = await store({ value: 'old' });
 
@@ -1194,6 +1232,37 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 await expect(repository.removeById(build(data.id) as string)).rejects.toBeInstanceOf(TypeError);
                 expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.each([
+                ['with a read of the entity', { load: true }],
+                ['without one', { load: false }],
+                ['by default', {}],
+            ])('should answer and remove the same %s', async (_name, options) => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+                const third = await store({ name: 'baz' });
+
+                expect(await repository.removeById(randomUUID(), options)).toBe(false);
+                expect(await repository.removeById('foo', options)).toBe(false);
+                await expect(repository.removeById(0 as unknown as string, options)).rejects.toBeInstanceOf(TypeError);
+                expect(await repository.removeById(data.id, options)).toBe(true);
+                expect(await repository.removeById(data.id, options)).toBe(false);
+
+                const results = await Promise.all([
+                    repository.removeById(other.id, options),
+                    repository.removeById(other.id, options),
+                ]);
+
+                expect(results.filter((result) => result)).toHaveLength(1);
+
+                const result = await repository.transaction(async (tx) => [
+                    await tx.removeById(third.id, options),
+                    await tx.removeById(third.id, options),
+                ]);
+
+                expect(result).toEqual([true, false]);
+                expect(await repository.findManyBy({})).toEqual([]);
             });
 
             it('should remove in a transaction, which reads what it removed', async () => {

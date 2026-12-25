@@ -7,7 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions } from 'repoly';
+import type { EntityRepositoryByIdOptions, EntityRepositoryChunkOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -15,6 +15,7 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
+    resolveEntityPatch,
 } from 'repoly';
 import type {
     EntityManager,
@@ -35,6 +36,7 @@ import {
     assertAttributeCustomValue,
     buildAttributeScope,
     getAttributeCustomKeysMax,
+    getAttributeScopeProperties,
 } from '../store/helpers';
 import type { TypeormAttributeRepositoryOptions } from './types';
 
@@ -69,6 +71,9 @@ const decoded = new WeakSet<object>();
  * stores a row with an id of its own. The row a write answers is the stored
  * one, read back in the transaction.
  *
+ * `removeById` reads the row as it is stored: an override of `beforeRemove`
+ * gets it without its value decoded.
+ *
  * A subclass that overrides `restrictQuery`, `extendOne` or `extendMany` has to
  * call `super`. A lookup by name answers null unless `nameProperty` is set: a
  * name is unique per parent only.
@@ -101,14 +106,44 @@ export abstract class TypeormAttributeRepository<
     }
 
     /**
-     * Not served: a row is written through `save` alone, which encodes and
-     * hashes its value and checks it under the lock of the parent.
+     * The write of `save` for a row that carries the id and the patch: it
+     * locks the parent, reads the stored row under that lock, checks and
+     * encodes the value, and leaves what the patch does not name as it is
+     * stored. A row that is not stored (any more), and an internal one,
+     * answers `false`; none is inserted. The patch takes the name, the value
+     * and the parent. What the write sets itself (`kind`, `valueType`,
+     * `valueHash`, the scope properties) throws a `TypeError`.
      *
-     * @throws TypeError always.
+     * `load: false` is not served: one UPDATE would store a value without
+     * its encoding, its hash and the checks under the lock of the parent.
+     *
+     * @throws TypeError as the contract, and always with `load: false`.
      */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
-    override async updateById(_id: string, _patch: Partial<T>): Promise<boolean> {
-        throw new TypeError(`The ${this.options.entity} can not be updated by id: write it through save.`);
+    override async updateById(id: string, patch: Partial<T>, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        if (options.load === false) {
+            throw new TypeError(`The ${this.options.entity} can not be updated by id without loading it: its value is encoded by save.`);
+        }
+
+        const where = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
+
+        // answers whether the custom row exists
+        if (!where || Object.keys(values).length === 0) {
+            return super.updateById(id, {});
+        }
+
+        try {
+            await this.persist(() => this.saveRow({ ...values, id } as T));
+
+            return true;
+        } catch (e) {
+            // the stored row is read under the lock of the parent, and refused when it is gone
+            if (e instanceof EntityNotFoundError) {
+                return false;
+            }
+
+            throw e;
+        }
     }
 
     /** An internal row is ignored like one that is not stored. */
@@ -132,7 +167,17 @@ export abstract class TypeormAttributeRepository<
         await super.removeMany(custom, options);
     }
 
-    /** An internal row is not removed by `removeById`: its condition names the custom rows alone. */
+    /** The name, the value and the parent: every other column is set by the write itself. */
+    protected override isUpdatableProperty(property: string): boolean {
+        const written = ['kind', 'valueType', 'valueHash', ...getAttributeScopeProperties(this.options.store).map(([, to]) => to)];
+
+        return !written.includes(property) && super.isUpdatableProperty(property);
+    }
+
+    /**
+     * An internal row is not removed by `removeById`, with and without its
+     * read: the condition names the custom rows alone.
+     */
     protected override buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
         const where = super.buildIdCondition(id, action);
 

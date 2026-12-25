@@ -26,6 +26,7 @@ import {
     isGroupedQuery,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryByIdOptions,
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
@@ -203,8 +204,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      * A key of the patch the rows do not store is refused only when
      * `options.properties` is set; without it every key but the primary
      * property is stored.
+     *
+     * `load` changes nothing: the repository has no hook and no subscriber,
+     * and `save` does nothing for an entity that this write leaves out. An
+     * override of `save` in a subclass is not run, with either value.
      */
-    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    async updateById(id: string, patch: Partial<T>, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
         const index = this.findIndexById(id, 'An update');
         const values = resolveEntityPatch<T>(patch, (property) => (
             property !== this.primaryProperty && this.isProperty(property)
@@ -225,7 +231,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return true;
     }
 
-    async removeById(id: string): Promise<boolean> {
+    /**
+     * `load` changes nothing: the repository has no hook and no subscriber,
+     * and `remove` does nothing for an entity that this removal leaves out.
+     * An override of `remove` in a subclass is not run, with either value.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    async removeById(id: string, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
         const index = this.findIndexById(id, 'A removal');
 
         if (index === -1) {

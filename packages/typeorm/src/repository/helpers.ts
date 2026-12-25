@@ -11,6 +11,7 @@ import type {
     DataSourceOptions,
     EntityManager,
     EntityMetadata,
+    InsertEvent,
     ObjectLiteral,
     Repository,
 } from 'typeorm';
@@ -308,4 +309,83 @@ export function rememberProperties(entities: ObjectLiteral[]): () => void {
 
         Object.defineProperties(entity, snapshot);
     });
+}
+
+/** The error each entity `writeStoredEntity` watches is refused with, in place of its insert. */
+const refusals = new WeakMap<object, Error>();
+
+/** The data sources that hold the subscriber of `writeStoredEntity`. */
+const guarded = new WeakSet<DataSource>();
+
+/**
+ * Run the write of an entity that was read from its row, and answer whether
+ * the row was still there. `Repository.save` inserts an entity whose row it
+ * does not find, so a row that is removed between the read and the write
+ * (by another flow on the connection of better-sqlite3, or by the same
+ * transaction) would be stored again. A subscriber refuses that insert
+ * before its statement, by the identity of the entity: a write that hands
+ * typeorm a copy of it is not covered.
+ */
+export async function writeStoredEntity(
+    dataSource: DataSource,
+    entity: object,
+    write: () => Promise<unknown>,
+): Promise<boolean> {
+    if (!guarded.has(dataSource)) {
+        // one per data source, for good: a list that changes per write could skip a subscriber
+        dataSource.subscribers.push({
+            beforeInsert(event: InsertEvent<object>) {
+                const refusal = event.entity && refusals.get(event.entity);
+
+                if (refusal) {
+                    throw refusal;
+                }
+            },
+        });
+        guarded.add(dataSource);
+    }
+
+    const refusal = new Error('The row of the entity is not stored any more.');
+
+    refusals.set(entity, refusal);
+
+    try {
+        await write();
+
+        return true;
+    } catch (e) {
+        if (e === refusal) {
+            return false;
+        }
+
+        throw e;
+    } finally {
+        refusals.delete(entity);
+    }
+}
+
+/** The calls that run or wait, by data source and key. */
+const queues = new WeakMap<DataSource, Map<string, Promise<unknown>>>();
+
+/**
+ * Run `fn` after every earlier call of the same key has settled: what a row
+ * lock does on a database that has one, for the flows of one process on a
+ * driver without (better-sqlite3). A call of the same key inside of `fn`
+ * waits for itself.
+ */
+export async function runQueued<O>(dataSource: DataSource, key: string, fn: () => Promise<O>): Promise<O> {
+    const queue = queues.get(dataSource) ?? new Map<string, Promise<unknown>>();
+    const output = (queue.get(key) ?? Promise.resolve()).then(fn);
+    const settled = output.catch(() => undefined);
+
+    queues.set(dataSource, queue);
+    queue.set(key, settled);
+
+    try {
+        return await output;
+    } finally {
+        if (queue.get(key) === settled) {
+            queue.delete(key);
+        }
+    }
 }

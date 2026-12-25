@@ -38,18 +38,24 @@ describe('an embedded primary column and a computed property', () => {
     const readNames = async () => (await dataSource.getRepository(BadgeEntity).find({ order: { name: 'ASC' } }))
         .map((badge) => [badge.key.code, badge.name]);
 
-    it('should update the row of the id alone', async () => {
-        expect(await badges.updateById('a', { name: 'baz' })).toBe(true);
-        expect(await badges.updateById('c', { name: 'baz' })).toBe(false);
-        expect(await badges.updateById('a', {})).toBe(true);
-        expect(await badges.updateById('c', {})).toBe(false);
+    it.each([
+        ['with the entity loaded', {}],
+        ['in one statement', { load: false }],
+    ])('should update the row of the id alone %s', async (_name, options) => {
+        expect(await badges.updateById('a', { name: 'baz' }, options)).toBe(true);
+        expect(await badges.updateById('c', { name: 'baz' }, options)).toBe(false);
+        expect(await badges.updateById('a', {}, options)).toBe(true);
+        expect(await badges.updateById('c', {}, options)).toBe(false);
 
         expect(await readNames()).toEqual([['b', 'bar'], ['a', 'baz']]);
     });
 
-    it('should remove the row of the id alone', async () => {
-        expect(await badges.removeById('c')).toBe(false);
-        expect(await badges.removeById('a')).toBe(true);
+    it.each([
+        ['with the entity loaded', {}],
+        ['in one statement', { load: false }],
+    ])('should remove the row of the id alone %s', async (_name, options) => {
+        expect(await badges.removeById('c', options)).toBe(false);
+        expect(await badges.removeById('a', options)).toBe(true);
 
         expect(await readNames()).toEqual([['b', 'bar']]);
     });
