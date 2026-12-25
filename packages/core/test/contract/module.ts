@@ -1195,7 +1195,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'new' });
             });
 
-            it.runIf(rollback)('should undo the update when the transaction fails', async () => {
+            it('should undo the update when the transaction fails', async () => {
                 const data = await store({ value: 'old' });
                 const error = new Error('foo');
 
@@ -1271,7 +1271,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([]);
             });
 
-            it.runIf(rollback)('should undo the removal when the transaction fails', async () => {
+            it('should undo the removal when the transaction fails', async () => {
                 const data = await store();
                 const error = new Error('foo');
 
