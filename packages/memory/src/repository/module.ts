@@ -407,10 +407,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
             await repository.beforeRemove(cloneRow(stored));
 
-            // the hook may have moved the row
-            repository.dropRow(find());
-
-            return true;
+            // the hook may have moved the row, and a removal that joined the same transaction may have taken it
+            return repository.dropRow(find());
         });
     }
 

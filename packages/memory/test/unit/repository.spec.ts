@@ -592,6 +592,19 @@ describe('src/repository', () => {
             expect(repository.getAll()).toEqual([row]);
         });
 
+        it('should answer true for one of two removals by id that join one transaction', async () => {
+            const repository = new TrackedRepository();
+            const [row] = repository.seed([{ name: 'foo' }]);
+
+            const output = await repository.transaction((tx) => Promise.all([
+                tx.removeById(row!.id),
+                tx.removeById(row!.id),
+            ]));
+
+            expect(output.filter(Boolean)).toHaveLength(1);
+            expect(names(repository)).not.toContain('foo');
+        });
+
         it('should run for the row removeById reads, unless load is false', async () => {
             const repository = new TrackedRepository();
             const [a, b, c] = repository.seed([{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
