@@ -6,7 +6,7 @@ Invariants of `TypeormEntityRepository` (`packages/typeorm/src/repository/`).
 - **The `isId` guard covers a single primary column only**; a composite key goes to the database as it is.
 - **Every write goes through `persist`**, which answers a unique violation with `EntityConflictError`; a write that skips it surfaces the driver error.
 - **`beforeRemove` and the removal share one transaction, on the instance of `withManager`** (#16). On the original instance a hook that writes through `this.repository` takes a second connection, and concurrent removals exhaust the pool. Without an override of the hook none is opened, so that a class `withManager` can not build still removes.
-- **On better-sqlite3 `runBound` joins whatever transaction the shared connection has open**, as typeorm does: `manager.transaction` next to it made parallel removals fail.
+- **On better-sqlite3 `transaction` and `runBound` join whatever transaction the shared connection has open, else open one** (`openTransaction`, #27), as typeorm does: `manager.transaction` next to it made parallel removals fail. Parallel ones share one commit and one rollback; the consumer serializes them.
 - **`saveMany` writes in bulk only without an attribute store and an override of `saveRow`** (#17): a bulk write would skip both. A refused one restores the entities, otherwise a retry writes what was read back from discarded rows.
 - **`saveMany` and `removeMany` join an open transaction, without a savepoint**, for the reason of the next line; a failure the callback catches leaves what was written.
 - **A typeorm repository reaches another manager through `bindRepository` only** (#19): `withRepository` answers a broken instance, or an error of its own, for a subclass with another constructor.

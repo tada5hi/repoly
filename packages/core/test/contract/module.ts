@@ -49,8 +49,6 @@ function buildData(data: Partial<ContractEntity> = {}): ContractEntity {
  * Specify the behaviour `IEntityRepository` promises, for one implementation.
  */
 export function defineEntityRepositoryContractSuite(options: EntityRepositoryContractSuiteOptions): void {
-    const { rollback = true } = options.capabilities ?? {};
-
     describe(`entity repository contract: ${options.name}`, () => {
         let context: EntityRepositoryContractContext | undefined;
         let repository: IEntityRepository<ContractEntity>;
@@ -846,7 +844,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 })).rejects.toBe(error);
             });
 
-            it.runIf(rollback)('should undo every write when the callback throws', async () => {
+            it('should undo every write when the callback throws', async () => {
                 const updated = await store({ name: 'updated' });
                 const removed = await store({ name: 'removed' });
                 const error = new Error('foo');
@@ -964,7 +962,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
-            it.runIf(rollback)('should undo a write of many entities with the transaction', async () => {
+            it('should undo a write of many entities with the transaction', async () => {
                 const data = await store({ name: 'a' });
                 const error = new Error('foo');
 
@@ -978,7 +976,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
-            it.runIf(rollback)('should undo a nested transaction with the outer one', async () => {
+            it('should undo a nested transaction with the outer one', async () => {
                 const error = new Error('foo');
 
                 await expect(repository.transaction(async (tx) => {

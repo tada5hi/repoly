@@ -54,7 +54,7 @@ The repository of TypeORM covers single statements. What an application needs ar
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
 | **Free-form attributes** | A side table joined and written by hand | An [attribute store](#attribute-store), written in one transaction with the entity |
 
-On better-sqlite3 there are no transactions and no row locks, see [Databases](#databases).
+On better-sqlite3 there are no row locks, and transactions that run in parallel are not kept apart, see [Databases](#databases).
 
 ## Installation
 
@@ -267,7 +267,7 @@ await runInTransaction(dataSource.manager, async (manager) => {
 });
 ```
 
-A third argument of `false` nests a savepoint in an open transaction instead of joining it.
+A third argument of `false` nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` opens none, unlike `transaction`: the callback runs on the manager as it is, and a throw undoes nothing.
 
 ### Locks
 
@@ -279,7 +279,7 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 
 - **Only `findOneBy` and `findOneById` lock.** `findOneByName`, `findManyBy`, `findMany` and `findOneWithQuery` never do.
 - **Make the locking read the first one of the transaction.** On mysql (REPEATABLE READ) a plain read before it fixes the snapshot later plain reads answer from.
-- **On better-sqlite3 there is no transaction.** The driver has no row locks and shares one connection, so the callback runs on the repository itself, and a throw undoes nothing.
+- **On better-sqlite3 nothing locks.** `transaction` takes any `lock` there and reads without one, so one repository class serves both.
 
 ### Failures
 
@@ -306,6 +306,7 @@ await articles.transaction(async (outer) => {
 ```
 
 - **Do not run nested transactions of one transaction in parallel**: their savepoints would overlap.
+- **On better-sqlite3 serialize your transactions yourself.** The driver shares one connection, and a transaction covers everything that runs on it. `transaction` joins the one that is open on the connection, whoever opened it, and opens one otherwise; `join: false` nests a savepoint in the open one. So transactions that run in parallel share one commit and one rollback, the ones of the transaction that was opened first: a throw there undoes the writes of the others, and what a callback writes after that commit is stored by itself.
 - **Every write has to settle before the callback ends.** Await writes one by one. `Promise.all` rejects at the first failure, and a write still running then can store its row after the rollback. For parallel writes use `Promise.allSettled` and throw after it.
 
 ### Repositories with dependencies
@@ -583,13 +584,13 @@ await accountAttributes.save(accountAttributes.create({
 |---|---|---|
 | postgres | yes | yes |
 | mysql | yes | yes |
-| better-sqlite3 | no, `transaction` runs the callback as it is | yes |
+| better-sqlite3 | transactions on one shared connection, see [Failures](#failures); no row locks | yes |
 | cockroachdb, mariadb, mssql, oracle | yes | no |
-| any other | no, as better-sqlite3 | no |
+| any other | as better-sqlite3 | no |
 
 On sqlite, TypeORM counts the composite key of a joined `findMany` by concatenating its columns with `|;|`: keys containing that text can miscount `total`.
 
-Without transactions, an entity whose attribute rows are refused by the database stays stored, and concurrent writers can exceed `customKeysMax`.
+On better-sqlite3 a single `save` or `insert` opens no transaction: outside of `transaction`, an entity whose attribute rows are refused by the database stays stored. Without row locks concurrent writers can exceed `customKeysMax`.
 
 ## Running the specs on postgres and mysql
 

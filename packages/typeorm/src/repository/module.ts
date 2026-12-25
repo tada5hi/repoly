@@ -204,7 +204,7 @@ export abstract class TypeormEntityRepository<
      * chunk size has no effect. An override of `save` is not run: override this
      * as well.
      *
-     * On better-sqlite3 all or nothing holds for one write at a time: see `runBound`.
+     * On better-sqlite3 all or nothing holds for one write at a time: see `openTransaction`.
      */
     async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
         const chunkSize = resolveChunkSize(options);
@@ -311,26 +311,22 @@ export abstract class TypeormEntityRepository<
      * first failure, and a `save` still running then can store its row after
      * the rollback (seen on mysql).
      *
-     * On a driver without row locks (better-sqlite3) `fn` runs on this
-     * instance without a transaction, and a throw undoes nothing: the driver
-     * shares one connection, so a transaction would nest as a savepoint in
-     * whatever else runs on it.
+     * A driver without row locks (better-sqlite3) shares one connection, and a
+     * transaction covers everything that runs on it. There `fn` joins the one
+     * that is open on the connection, whoever opened it, and opens one
+     * otherwise; `join: false` nests a savepoint in the open one. No read
+     * locks. Transactions that run in parallel are not kept apart: unless the
+     * caller serializes them, they share one commit and one rollback (the
+     * ones of the transaction that was opened first), and what a callback
+     * writes after that commit is stored by itself.
      */
     async transaction<O>(
         fn: (repository: this) => Promise<O>,
         options: EntityRepositoryTransactionOptions = {},
     ): Promise<O> {
-        if (!isRowLockSupported(this.dataSource)) {
-            return fn(this);
-        }
-
         const { lock = this.options.lock ?? 'none', join } = options;
 
-        return runInTransaction(
-            this.repository.manager,
-            (manager) => fn(this.withManager(manager, lock)),
-            join,
-        );
+        return this.openTransaction((manager) => fn(this.withManager(manager, lock)), join);
     }
 
     /**
@@ -684,25 +680,33 @@ export abstract class TypeormEntityRepository<
     /**
      * Run a write of several statements in a transaction, joined when one is
      * open, on the instance bound to it.
-     *
-     * Other than `runInTransaction` it opens one on better-sqlite3 too, whose
-     * only connection every flow shares, by the rule of `save` and `remove` of
-     * typeorm: one that any flow has open is joined. Another one next to it
-     * fails or nests in it. So parallel writes there share a commit and a rollback.
      */
     private async runBound<O>(fn: (instance: this) => Promise<O>): Promise<O> {
         const { manager } = this.repository;
-        const run = (transaction: EntityManager) => fn(transaction === manager ?
+
+        return this.openTransaction((transaction) => fn(transaction === manager ?
             this :
-            this.withManager(transaction, this.options.lock ?? 'none'));
+            this.withManager(transaction, this.options.lock ?? 'none')));
+    }
+
+    /**
+     * `runInTransaction` on the manager of the repository, which opens one on
+     * better-sqlite3 too. Every flow shares the only connection there, so it
+     * follows `save` and `remove` of typeorm: a transaction that any flow has
+     * open is joined, since another one next to it fails. Parallel
+     * writes there share a commit and a rollback.
+     */
+    private async openTransaction<O>(fn: (manager: EntityManager) => Promise<O>, join: boolean = true): Promise<O> {
+        const { manager } = this.repository;
 
         if (isRowLockSupported(this.dataSource)) {
-            return runInTransaction(manager, run);
+            return runInTransaction(manager, fn, join);
         }
 
         const { isTransactionActive } = manager.queryRunner ?? this.dataSource.createQueryRunner();
 
-        return isTransactionActive ? run(manager) : manager.transaction(run);
+        // on an open transaction typeorm sets a savepoint
+        return isTransactionActive && join ? fn(manager) : manager.transaction(fn);
     }
 
     /** With an attribute store, the row and its attribute rows are written in one transaction. */
