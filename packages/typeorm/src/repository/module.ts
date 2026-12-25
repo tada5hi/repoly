@@ -245,7 +245,8 @@ export abstract class TypeormEntityRepository<
      * On mysql a driver configured to count changed rows (without its
      * `FOUND_ROWS` flag) reports none for a row that holds the values
      * already, and typeorm hands on nothing else of its answer. So when no
-     * row is reported there, a second statement reads whether the row exists.
+     * row is reported there, a second statement reads whether the row exists,
+     * in a transaction with a share lock: a plain read answers from the snapshot.
      */
     async updateById(id: string, patch: Partial<T>): Promise<boolean> {
         const idCondition = this.buildIdCondition(id, 'An update');
@@ -271,7 +272,7 @@ export abstract class TypeormEntityRepository<
             return true;
         }
 
-        return isMySQLFamily(this.dataSource.options.type) && this.repository.existsBy(where);
+        return isMySQLFamily(this.dataSource.options.type) && this.existsCurrently(where);
     }
 
     /**
@@ -813,6 +814,29 @@ export abstract class TypeormEntityRepository<
         }
 
         return entity;
+    }
+
+    /**
+     * Whether a row matches now, as a write would see it. In a transaction on
+     * mysql (REPEATABLE READ) a plain read answers from the snapshot, which
+     * may hold a row another transaction removed since: a locking read does not.
+     */
+    private async existsCurrently(where: FindOptionsWhere<T>): Promise<boolean> {
+        const { manager } = this.repository;
+
+        // typeorm refuses a locking read outside of a transaction, where a plain one is current
+        if (!manager.queryRunner?.isTransactionActive) {
+            return this.repository.existsBy(where);
+        }
+
+        const rows = await this.repository
+            .createQueryBuilder(this.options.alias)
+            .select('1')
+            .where(where)
+            .setLock('pessimistic_read')
+            .getRawMany();
+
+        return rows.length > 0;
     }
 
     /** Whether a row can be the one of the entity. Typeorm refuses an entity without its key. */

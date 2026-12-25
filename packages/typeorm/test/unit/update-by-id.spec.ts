@@ -52,6 +52,21 @@ describe('updateById', () => {
         await dataSource.destroy();
     });
 
+    it.runIf(databaseType === 'mysql')('should answer false in a transaction for a row removed after its snapshot', async () => {
+        const { id } = await folders.insert(folders.create({ name: 'inbox' }));
+
+        const output = await folders.transaction(async (repository) => {
+            // REPEATABLE READ: the first plain read fixes what later plain reads see
+            await repository.findManyBy({ id });
+            // on another connection
+            await dataSource.getRepository(FolderEntity).delete({ id });
+
+            return repository.updateById(id, { name: 'outbox' });
+        });
+
+        expect(output).toBe(false);
+    });
+
     it('should run one update and nothing else', async () => {
         const { id } = await documents.insert(documents.create({ name: 'foo' }));
 
