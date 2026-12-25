@@ -260,6 +260,18 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return true;
     }
 
+    async removeById(id: string): Promise<boolean> {
+        const index = this.findIndexById(id, 'A removal');
+
+        if (index === -1) {
+            return false;
+        }
+
+        this.store.splice(index, 1);
+
+        return true;
+    }
+
     async remove(entity: T): Promise<void> {
         if (!this.isMatchable(entity)) {
             return;

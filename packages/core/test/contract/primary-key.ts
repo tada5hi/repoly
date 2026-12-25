@@ -146,6 +146,17 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await codes.findOneById(other.code)).toEqual(other);
             });
 
+            it('should remove by its value', async () => {
+                const data = await store();
+                const other = await store({ name: 'other' });
+
+                expect(await codes.removeById('foo')).toBe(false);
+                expect(await codes.removeById(randomUUID())).toBe(false);
+                expect(await codes.removeById(data.code)).toBe(true);
+                expect(await codes.removeById(data.code)).toBe(false);
+                expect(await codes.findManyBy({})).toEqual([other]);
+            });
+
             it('should remove by it and keep it on the entity passed', async () => {
                 const data = await store();
                 const other = await store({ name: 'bar' });
@@ -384,6 +395,15 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 await expect(assignments.updateById('a', { value: 'new' }))
                     .rejects.toThrow('An update by id requires a single primary property, the assignment has 2.');
                 expect((await assignments.findManyBy({}))[0]?.value).toBeNull();
+            });
+
+            it('should refuse a removal by id', async () => {
+                await store('a', 'x');
+
+                await expect(assignments.removeById('a')).rejects.toThrow(TypeError);
+                await expect(assignments.removeById('a'))
+                    .rejects.toThrow('A removal by id requires a single primary property, the assignment has 2.');
+                expect(await assignments.findManyBy({})).toHaveLength(1);
             });
 
             it('should refuse a lookup by id', async () => {

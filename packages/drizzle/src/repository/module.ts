@@ -226,6 +226,20 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return rows.length > 0;
     }
 
+    /** One DELETE, whose answer tells whether it deleted a row. */
+    async removeById(id: string): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'A removal');
+
+        if (!where) {
+            return false;
+        }
+
+        const key = { id: getTableColumns(this.table)[this.primaryProperty!]! };
+        const rows = await this.persist(() => this.db.delete(this.table).where(where).returning(key));
+
+        return rows.length > 0;
+    }
+
     async remove(entity: T): Promise<void> {
         const where = this.buildRemovalCondition(entity);
 

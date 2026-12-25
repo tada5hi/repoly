@@ -161,6 +161,18 @@ const found = await articles.updateById(id, { views: 10 });
 - **On mysql a missed id costs a second statement.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
 - A [`TypeormAttributeRepository`](#attribute-repository) refuses it with a `TypeError`: a row is written through `save`, which encodes and checks its value.
 
+### Remove by id
+
+`removeById(id)` runs one `DELETE` through `persist`, on the manager of the repository, and answers whether it deleted a row:
+
+```typescript
+const removed = await articles.removeById(id);
+```
+
+- **The row is not read, so `beforeRemove` does not run**, and a subscriber of TypeORM gets the event without an entity. Use `remove(entity)` when the hook has to run.
+- **What depends on the row is left to the database**, as by `remove`: a foreign key with `onDelete: 'CASCADE'` takes the dependent rows along (the rows of an [attribute store](#attribute-store) go with their parent this way, nothing in the repository deletes them), and a row that is still referred to without such a rule throws `EntityRelationError`.
+- A [`TypeormAttributeRepository`](#attribute-repository) removes custom rows only: the id of an internal row answers `false`.
+
 ## Options
 
 | Option | Type | Default | Description |
@@ -191,7 +203,7 @@ Protected methods to override or call in a subclass:
 | `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
-| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
+| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row (not before `removeById`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
 | `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`. |
@@ -585,7 +597,7 @@ await accountAttributes.save(accountAttributes.create({
 }));
 ```
 
-- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save` and `remove` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it.
+- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save`, `remove` and `removeById` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it, `removeById` answers `false`. `updateById` is refused for every row, see [Update by id](#update-by-id).
 - `save` and `insert` check the key and the value a row carries like a write of the store does; what an update leaves out is not checked again. A `null` value is stored here, while it deletes a key of the map.
 - A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.

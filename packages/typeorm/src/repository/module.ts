@@ -240,6 +240,28 @@ export abstract class TypeormEntityRepository<
         return isMySQLFamily(this.dataSource.options.type) && this.repository.existsBy(where);
     }
 
+    /**
+     * One DELETE through `persist`, on the manager of the repository, so in
+     * its transaction when it is bound to one. The row is not read:
+     * `beforeRemove` does not run, and a subscriber of typeorm gets the
+     * event without an entity. What depends on the row is left to the
+     * database, as by `remove`: the rows of an attribute store go with their
+     * parent through the foreign key of the row entity (`onDelete: 'CASCADE'`),
+     * nothing here deletes them, and a row that is still referred to without
+     * such a rule is refused with an `EntityRelationError`.
+     */
+    async removeById(id: string): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'A removal');
+
+        if (!where) {
+            return false;
+        }
+
+        const { affected } = await this.persist(() => this.repository.delete(where));
+
+        return !!affected;
+    }
+
     async remove(entity: T): Promise<void> {
         await this.removeRows([entity], 1);
     }
@@ -667,11 +689,13 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * The condition of a write by id, undefined when no row can have the id.
+     * The condition of `updateById` and `removeById`, undefined when no row
+     * can have the id. A repository that serves a part of the rows narrows it
+     * in an override.
      *
      * @throws TypeError when the entity has no single primary property, or the id is `undefined`.
      */
-    private buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+    protected buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
         const { primaryProperty } = this;
 
         if (!primaryProperty) {

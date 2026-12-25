@@ -406,4 +406,22 @@ describe('repository/module', () => {
             expect((await members.findOneById(id))?.groupId).toEqual(group.id);
         });
     });
+
+    describe('removeById', () => {
+        it('should answer the removal of a row that is still referred to with a relation error', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+            const member = await members.insert(members.create({ name: 'foo', groupId: group.id }));
+
+            const error = await groups.removeById(group.id).catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(EntityRelationError);
+            expect((error as EntityRelationError).message).toEqual(expect.stringContaining('group'));
+            expect(readErrorCode((error as EntityRelationError).cause)).toEqual('23503');
+            expect(await groups.findOneById(group.id)).toEqual(group);
+
+            expect(await members.removeById(member.id)).toBe(true);
+            expect(await groups.removeById(group.id)).toBe(true);
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+    });
 });

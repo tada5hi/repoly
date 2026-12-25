@@ -528,4 +528,29 @@ describe('src/repository', () => {
             expect(await repository.findOneById('1')).toEqual({ id: '1', name: 'b' });
         });
     });
+
+    describe('removeById', () => {
+        it('should take the ids of the entity', async () => {
+            const repository = build({ isId: (value) => /^\d+$/.test(value) });
+
+            repository.seed([{ id: '1', name: 'a' }, { id: '2', name: 'b' }]);
+
+            expect(await repository.removeById('one')).toBe(false);
+            expect(await repository.removeById('1')).toBe(true);
+            expect(repository.getAll()).toEqual([{ id: '2', name: 'b' }]);
+        });
+
+        it('should restore the row with the transaction', async () => {
+            const repository = build();
+            const row = repository.seed({ name: 'a' });
+
+            await expect(repository.transaction(async (tx) => {
+                expect(await tx.removeById(row.id)).toBe(true);
+
+                throw new Error('foo');
+            })).rejects.toThrow('foo');
+
+            expect(repository.getAll()).toEqual([row]);
+        });
+    });
 });

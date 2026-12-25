@@ -95,6 +95,7 @@ class ArticleService {
 | `insert(entity)` | Insert, never overwrite. |
 | `updateById(id, patch)` | Set the properties of `patch` on the row of that primary key, in one statement, without a read and without ever inserting. Answers whether a row has the id. |
 | `remove(entity)` | Delete the row. |
+| `removeById(id)` | Delete the row of that primary key in one statement, without a read. Answers whether a row was deleted. |
 | `saveMany(entities, { chunkSize }?)` | `save` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). Answers them in the order passed. |
 | `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). |
 | `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityRelationError` (an `EntityValidationError`) for a missing one. |
@@ -181,6 +182,7 @@ await articles.findManyBy({ tenantId: 'a' }, { order: { views: 'DESC', name: 'AS
   - **The patch takes the properties the entity itself stores, without the primary one.** The primary property, the object of a relation, a path (`author.name`) or an unknown key throws a `TypeError` before anything is written. So does an `undefined` id, and an entity without a single primary property.
   - It throws `EntityConflictError` and `EntityRelationError` as `save` does, and sets what the store generates for an update (an update date). No hook of an implementation runs.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
+- **`removeById` answers whether it deleted a row**, in one statement and without reading it: of two callers that remove the same id at once, one gets `true`. An id no row can have answers `false`; an `undefined` id and an entity without a single primary property throw a `TypeError`. It takes no entity, so what an implementation runs for one before `remove` (a hook) does not run.
 - **A write the store refuses for a relation throws `EntityRelationError`**: a reference to an entity that does not exist, or the removal of an entity that is still referred to. `validateRelations` throws the same error for the first before the write, with a message that names the relation.
 
 ### Uniqueness

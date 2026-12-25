@@ -129,6 +129,13 @@ export abstract class TypeormAttributeRepository<
         await super.removeMany(custom, options);
     }
 
+    /** An internal row is not removed by `removeById`: its condition names the custom rows alone. */
+    protected override buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+        const where = super.buildIdCondition(id, action);
+
+        return where && ({ ...where, kind: AttributeKind.CUSTOM } as FindOptionsWhere<T>);
+    }
+
     protected override async saveRow(entity: T): Promise<T> {
         return this.writeCustomRow(entity, false);
     }

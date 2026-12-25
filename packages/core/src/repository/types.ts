@@ -224,6 +224,22 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     remove(entity: T): Promise<void>;
 
     /**
+     * Delete the entity of that primary key, which has to be a single
+     * property, in one statement, without reading it first. Answers whether an
+     * entity was deleted: of two callers that remove the same id at once, one
+     * gets `true`. An id no entity can have answers `false`.
+     *
+     * It takes no entity, so nothing an implementation runs for one before
+     * `remove` (a hook) runs here.
+     *
+     * @throws TypeError when the entity has no single primary property, or the
+     * id is `undefined`.
+     * @throws EntityRelationError when the store refuses the removal of an
+     * entity that is still referred to.
+     */
+    removeById(id: string): Promise<boolean>;
+
+    /**
      * `save` for many entities, all or nothing: when one is refused, none is
      * stored. Inside of an open transaction, discarding what was written is
      * left to that one, as for a joined callback of `transaction`.

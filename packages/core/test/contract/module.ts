@@ -1198,5 +1198,81 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(data.id)).toEqual(data);
             });
         });
+
+        describe('removeById', () => {
+            it('should remove the row and answer that it did', async () => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+
+                expect(await repository.removeById(data.id)).toBe(true);
+
+                expect(await repository.findOneById(data.id)).toBeNull();
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it('should answer false for a row that is not stored', async () => {
+                const data = await store();
+
+                expect(await repository.removeById(randomUUID())).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+
+                expect(await repository.removeById(data.id)).toBe(true);
+                expect(await repository.removeById(data.id)).toBe(false);
+            });
+
+            it('should answer true to one of two callers that remove the same row', async () => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+
+                const results = await Promise.all([
+                    repository.removeById(data.id),
+                    repository.removeById(data.id),
+                    repository.removeById(data.id),
+                ]);
+
+                expect(results.filter((result) => result)).toHaveLength(1);
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it('should answer false for an id no row can have', async () => {
+                const data = await store();
+
+                expect(await repository.removeById('foo')).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should refuse an undefined id', async () => {
+                const data = await store();
+
+                await expect(repository.removeById(undefined as unknown as string)).rejects.toBeInstanceOf(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should remove in a transaction, which reads what it removed', async () => {
+                const data = await store();
+
+                const result = await repository.transaction(async (tx) => {
+                    const removed = await tx.removeById(data.id);
+
+                    return [removed, await tx.findOneById(data.id), await tx.removeById(data.id)];
+                });
+
+                expect(result).toEqual([true, null, false]);
+                expect(await repository.findManyBy({})).toEqual([]);
+            });
+
+            it.runIf(rollback)('should undo the removal when the transaction fails', async () => {
+                const data = await store();
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.removeById(data.id);
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+        });
     });
 }
