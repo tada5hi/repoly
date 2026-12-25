@@ -12,9 +12,16 @@ import {
     ne,
     or,
 } from '@rapiq/core';
-import { describe, expect, it } from 'vitest';
+import {
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest';
 import type { MemoryEntityRepositoryOptions } from '../../src';
 import { MemoryEntityRepository } from '../../src';
+import type { TrackedEntity } from '../data/tracked-repository';
+import { TrackedRepository } from '../data/tracked-repository';
 import { User } from '../data/user';
 
 type Entity = {
@@ -523,6 +530,136 @@ describe('src/repository', () => {
             })).rejects.toThrow('foo');
 
             expect(repository.getAll()).toEqual([row]);
+        });
+    });
+
+    describe('beforeRemove', () => {
+        const names = (repository: TrackedRepository) => repository.getAll().map((row) => row.name);
+
+        it('should run for the stored row before remove removes it', async () => {
+            const repository = new TrackedRepository();
+            const row = repository.seed({ name: 'a', scopeId: 'x' });
+
+            await repository.remove({ id: row.id } as TrackedEntity);
+
+            expect(repository.removed).toEqual([row]);
+            expect(names(repository)).toEqual(['removed:a']);
+
+            // a copy: the hook can not change the store through it
+            repository.removed[0]!.name = 'b';
+            expect(names(repository)).toEqual(['removed:a']);
+        });
+
+        it('should not run for an entity that is not stored', async () => {
+            const repository = new TrackedRepository();
+            const row = repository.seed({ name: 'a' });
+
+            await repository.remove({ id: 'foo', name: 'a' });
+            await repository.remove({ id: '8f3b1c9e-6c1d-4a35-9c59-6a0a4a3c1f10', name: 'a' });
+            await repository.remove({ name: 'a' } as TrackedEntity);
+            await repository.removeMany([{ id: 'foo', name: 'a' }]);
+
+            expect(repository.removed).toEqual([]);
+            expect(repository.getAll()).toEqual([row]);
+        });
+
+        it('should run for every row of removeMany', async () => {
+            const repository = new TrackedRepository();
+            const rows = repository.seed([{ name: 'a' }, { name: 'b' }]);
+
+            await repository.removeMany(rows);
+
+            expect(repository.removed).toEqual(rows);
+            expect(names(repository)).toEqual(['removed:a', 'removed:b']);
+        });
+
+        it('should undo what it wrote and removed when a later row of removeMany is refused', async () => {
+            const repository = new TrackedRepository();
+            const rows = repository.seed([{ name: 'a' }, { name: 'locked' }]);
+
+            await expect(repository.removeMany(rows)).rejects.toThrow('locked');
+
+            expect(repository.getAll()).toEqual(rows);
+        });
+
+        it('should undo what it wrote when it refuses a remove or a removeById', async () => {
+            const repository = new TrackedRepository();
+            const row = repository.seed({ name: 'locked' });
+
+            await expect(repository.remove(row)).rejects.toThrow('locked');
+            await expect(repository.removeById(row.id)).rejects.toThrow('locked');
+
+            expect(repository.getAll()).toEqual([row]);
+        });
+
+        it('should run for the row removeById reads, unless load is false', async () => {
+            const repository = new TrackedRepository();
+            const [a, b, c] = repository.seed([{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
+
+            expect(await repository.removeById(a!.id)).toBe(true);
+            expect(await repository.removeById(b!.id, { load: true })).toBe(true);
+            expect(await repository.removeById(c!.id, { load: false })).toBe(true);
+            expect(await repository.removeById(c!.id)).toBe(false);
+
+            expect(repository.removed).toEqual([a, b]);
+            expect(names(repository)).toEqual(['removed:a', 'removed:b']);
+        });
+
+        it('should keep the rules for the id', async () => {
+            const repository = new TrackedRepository();
+            const composite = new TrackedRepository({ primaryProperties: ['id', 'name'] });
+
+            repository.seed({ name: 'a' });
+
+            expect(await repository.removeById('foo')).toBe(false);
+            await expect(repository.removeById(0 as unknown as string)).rejects.toBeInstanceOf(TypeError);
+            await expect(composite.removeById('foo')).rejects.toBeInstanceOf(TypeError);
+            expect(repository.removed).toEqual([]);
+        });
+
+        it('should run once for several callers of removeById, of which one gets true', async () => {
+            const repository = new TrackedRepository();
+            const { id } = repository.seed({ name: 'a' });
+
+            const results = await Promise.all([
+                repository.removeById(id),
+                repository.removeById(id),
+                repository.removeById(id),
+            ]);
+
+            expect(results.filter(Boolean)).toHaveLength(1);
+            expect(repository.removed).toHaveLength(1);
+            expect(names(repository)).toEqual(['removed:a']);
+        });
+
+        it('should run in the transaction of the caller', async () => {
+            const repository = new TrackedRepository();
+            const row = repository.seed({ name: 'a' });
+
+            await expect(repository.transaction(async (tx) => {
+                expect(await tx.removeById(row.id)).toBe(true);
+
+                throw new Error('foo');
+            })).rejects.toThrow('foo');
+
+            expect(repository.getAll()).toEqual([row]);
+        });
+
+        it('should open no transaction without an override, or with load: false', async () => {
+            const plain = build();
+            const tracked = new TrackedRepository();
+            const plainTransaction = vi.spyOn(plain, 'transaction');
+            const trackedTransaction = vi.spyOn(tracked, 'transaction');
+            const [a, b] = plain.seed([{ name: 'a' }, { name: 'b' }]);
+            const { id } = tracked.seed({ name: 'c' });
+
+            await plain.remove(a!);
+            expect(await plain.removeById(b!.id)).toBe(true);
+            expect(await tracked.removeById(id, { load: false })).toBe(true);
+
+            expect(plainTransaction).not.toHaveBeenCalled();
+            expect(trackedTransaction).not.toHaveBeenCalled();
+            expect(plain.getAll()).toEqual([]);
         });
     });
 });

@@ -105,17 +105,45 @@ What TypeORM keeps in its entity metadata is read from the table definition and 
 
 ## Transactions
 
-- `write` locks the row with `FOR UPDATE`, `write-non-key` with `FOR NO KEY UPDATE`. Only `findOneBy` and `findOneById` lock.
+- `write` locks the row with `FOR UPDATE`, `write-non-key` with `FOR NO KEY UPDATE`. Only `findOneBy` and `findOneById` take that lock. The read for an overridden [`beforeRemove`](#hooks) always takes `FOR UPDATE`.
 - A nested call joins the open transaction. With `join: false` it runs in a savepoint.
 - A failed statement aborts the transaction on postgres. When the callback catches the error and returns, `transaction` rejects and nothing is stored.
 - `checkUniqueness` and `validateRelations` see what the transaction has written.
 - The callback gets a new instance, built with `new Constructor(db, options)`. **Override `withDatabase` in a subclass with another constructor**, and pass on the `lock`: without it the reads take none.
 
+## Hooks
+
+A subclass overrides or calls these protected members:
+
+| Member | Kind | Description |
+|---|---|---|
+| `beforeRemove(entity, db)` | override | Runs before `remove`, `removeMany` and `removeById` remove a row (not for a `removeById` with `load: false`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It gets the row as it is stored, and runs for a stored row only. It runs on the instance of `withDatabase`: write through `db`, which is the transaction and the `this.db` of that instance, and keep no state on the instance. |
+| `withDatabase(db, lock)` | override | The instance a transaction hands its callback, see [Transactions](#transactions). |
+| `db`, `table`, `options` | call | The database or transaction of the instance, the table of the repository, and its options. |
+
+```typescript
+import { eq } from 'drizzle-orm';
+import type { DrizzleDatabase } from '@repoly/drizzle';
+
+type Article = typeof articles.$inferSelect;
+
+class ArticleRepository extends DrizzleEntityRepository<Article> {
+    protected override async beforeRemove(article: Article, db: DrizzleDatabase) {
+        await db.delete(comments).where(eq(comments.articleId, article.id));
+    }
+}
+```
+
+- **With an override, a removal is a transaction** (an open one is joined): each row is read with `FOR UPDATE`, handed to the hook, and deleted. `removeMany` runs the hook for every stored row, then deletes them. An override of `remove` is not run by `removeMany`, the hook is.
+- **`removeById` reads the row for the hook by default**, and answers `false` after the read when there is none. Of several callers for one id, one gets `true` and runs the hook: the others wait for the lock and find no row. `{ load: false }` runs the single `DELETE` without a read and without the hook.
+- **A row that is still referred to throws `EntityRelationError`**, and what the hook wrote is rolled back with the transaction. Inside of a transaction of the caller that is left to that one, which postgres has aborted by then.
+- **Without an override nothing changes**: `remove` and `removeById` run one `DELETE` without a transaction and without a read, and `load` has no effect.
+
 ## Limits
 
 - **Postgres only.** Constraints, row locks and error codes are read the postgres way.
-- **No attribute store, no key resolvers, no hooks.** Those are features of `@repoly/typeorm`, not of the contract.
-- **`load` of `updateById` and `removeById` changes nothing.** The repository has no hook, Drizzle has no subscriber, and `save` and `remove` do nothing for an entity that a write by id leaves out. So both values run the same single `UPDATE` or `DELETE`, and no row is read. An override of `save` or `remove` in a subclass is not run by them.
+- **No attribute store, no key resolvers, and one hook** (`beforeRemove`, see [Hooks](#hooks)). The others are features of `@repoly/typeorm`, not of the contract.
+- **`load` matters for `removeById` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update, Drizzle has no subscriber, and `save` does nothing for an entity that a write by id leaves out, so both values run the same single `UPDATE`. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
 - **A relation object is not written.** `create({ group: { id } })` stores no reference: set `groupId`.
 - **Entities are plain objects**, not instances of a class.
 

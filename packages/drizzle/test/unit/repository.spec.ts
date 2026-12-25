@@ -21,10 +21,11 @@ import {
 import { DrizzleEntityRepository } from '../../src';
 import { readErrorCode } from '../../src/repository/helpers';
 import type { TestDatabase } from '../database';
+import type { Group } from '../data/group-repository';
+import { GroupRepository } from '../data/group-repository';
 import * as schema from '../data/schema';
 import { createTestDatabase, isServer } from '../database';
 
-type Group = { id: string, name: string };
 type Member = {
     id: string,
     name: string,
@@ -420,6 +421,153 @@ describe('repository/module', () => {
 
             expect(await members.removeById(member.id)).toBe(true);
             expect(await groups.removeById(group.id)).toBe(true);
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+    });
+
+    describe('beforeRemove', () => {
+        let hooked: GroupRepository;
+
+        const recordNames = async () => (await records.findManyBy({})).map((record) => record.name).sort();
+
+        beforeEach(() => {
+            GroupRepository.removed = [];
+            hooked = new GroupRepository(context.db, { table: 'groups', entity: 'group' });
+        });
+
+        it('should run for the stored row before remove removes it', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: group.id }));
+            await hooked.remove({ id: group.id } as Group);
+
+            expect(GroupRepository.removed).toEqual([group]);
+            expect(await groups.findManyBy({})).toEqual([]);
+            expect(await members.findManyBy({})).toEqual([]);
+            expect(await recordNames()).toEqual(['removed:staff']);
+        });
+
+        it('should not run for an entity that is not stored', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await hooked.remove({ id: randomUUID(), name: 'staff' });
+            await hooked.remove({ id: 'foo', name: 'staff' });
+            await hooked.remove({ name: 'staff' } as Group);
+            await hooked.removeMany([{ id: randomUUID(), name: 'staff' }, { id: 'foo', name: 'staff' }]);
+
+            expect(GroupRepository.removed).toEqual([]);
+            expect(await groups.findManyBy({})).toEqual([group]);
+        });
+
+        it('should run for every row of removeMany', async () => {
+            const a = await groups.insert(groups.create({ name: 'a' }));
+            const b = await groups.insert(groups.create({ name: 'b' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: b.id }));
+            await hooked.removeMany([a, { id: randomUUID(), name: 'c' }, b], { chunkSize: 1 });
+
+            expect(GroupRepository.removed).toEqual([a, b]);
+            expect(await groups.findManyBy({})).toEqual([]);
+            expect(await recordNames()).toEqual(['removed:a', 'removed:b']);
+        });
+
+        it('should undo what it wrote when a row is still referred to', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+            const kept = await groups.insert(groups.create({ name: 'kept' }));
+
+            const member = await members.insert(members.create({ name: 'foo', groupId: group.id }));
+
+            await members.insert(members.create({ name: 'bar', groupId: kept.id }));
+
+            const errors = [
+                await hooked.remove(kept).catch((e: unknown) => e),
+                await hooked.removeById(kept.id).catch((e: unknown) => e),
+                await hooked.removeMany([group, kept]).catch((e: unknown) => e),
+            ];
+
+            errors.forEach((error) => {
+                expect(error).toBeInstanceOf(EntityRelationError);
+                expect(readErrorCode((error as EntityRelationError).cause)).toEqual('23503');
+            });
+            expect(GroupRepository.removed).toHaveLength(4);
+            expect(await recordNames()).toEqual([]);
+            expect((await groups.findManyBy({})).map((row) => row.name).sort()).toEqual(['kept', 'staff']);
+            expect((await members.findOneById(member.id))?.groupId).toEqual(group.id);
+        });
+
+        it('should run for the row removeById reads, unless load is false', async () => {
+            const a = await groups.insert(groups.create({ name: 'a' }));
+            const b = await groups.insert(groups.create({ name: 'b' }));
+            const c = await groups.insert(groups.create({ name: 'c' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: a.id }));
+
+            expect(await hooked.removeById(a.id)).toBe(true);
+            expect(await hooked.removeById(b.id, { load: true })).toBe(true);
+            expect(await hooked.removeById(c.id, { load: false })).toBe(true);
+            expect(await hooked.removeById(c.id)).toBe(false);
+            expect(await hooked.removeById(randomUUID())).toBe(false);
+
+            expect(GroupRepository.removed).toEqual([a, b]);
+            expect(await recordNames()).toEqual(['removed:a', 'removed:b']);
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+
+        it('should keep the rules for the id', async () => {
+            const transaction = vi.spyOn(context.db, 'transaction');
+
+            class AssignmentRepository extends DrizzleEntityRepository {
+                protected override async beforeRemove(): Promise<void> {
+                    throw new Error('foo');
+                }
+            }
+            const assignments = new AssignmentRepository(context.db, { table: 'assignments', entity: 'assignment' });
+
+            expect(await hooked.removeById('foo')).toBe(false);
+            await expect(hooked.removeById(0 as unknown as string)).rejects.toBeInstanceOf(TypeError);
+            await expect(assignments.removeById('foo')).rejects.toBeInstanceOf(TypeError);
+            expect(transaction).not.toHaveBeenCalled();
+        });
+
+        it('should run once for several callers of removeById, of which one gets true', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: group.id }));
+
+            const results = await Promise.all(Array.from({ length: 5 }, () => hooked.removeById(group.id)));
+
+            expect(results.filter(Boolean)).toHaveLength(1);
+            expect(GroupRepository.removed).toEqual([group]);
+            expect(await recordNames()).toEqual(['removed:staff']);
+        });
+
+        it('should run in the transaction of the caller, with its database', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await expect(hooked.transaction(async (tx) => {
+                expect(await tx.removeById(group.id)).toBe(true);
+                await tx.remove(group);
+
+                throw new Error('foo');
+            })).rejects.toThrow('foo');
+
+            expect(GroupRepository.removed).toEqual([group]);
+            expect(await recordNames()).toEqual([]);
+            expect(await groups.findManyBy({})).toEqual([group]);
+        });
+
+        it('should open no transaction without an override, or with load: false', async () => {
+            const a = await groups.insert(groups.create({ name: 'a' }));
+            const b = await groups.insert(groups.create({ name: 'b' }));
+            const c = await groups.insert(groups.create({ name: 'c' }));
+            const transaction = vi.spyOn(context.db, 'transaction');
+
+            await groups.remove(a);
+            expect(await groups.removeById(b.id)).toBe(true);
+            expect(await hooked.removeById(c.id, { load: false })).toBe(true);
+
+            expect(transaction).not.toHaveBeenCalled();
+            expect(GroupRepository.removed).toEqual([]);
             expect(await groups.findManyBy({})).toEqual([]);
         });
     });
