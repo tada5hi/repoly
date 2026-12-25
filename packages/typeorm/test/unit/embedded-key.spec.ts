@@ -54,8 +54,7 @@ describe('an embedded primary column and a computed property', () => {
         expect(await readNames()).toEqual([['b', 'bar']]);
     });
 
-    it('should refuse a computed property in an order and in a patch', async () => {
-        await expect(badges.findManyBy({}, { order: { count: 'ASC' } })).rejects.toBeInstanceOf(TypeError);
+    it('should refuse a computed property in a patch', async () => {
         await expect(badges.updateById('a', { count: 2 })).rejects.toBeInstanceOf(TypeError);
 
         expect(await readNames()).toEqual([['b', 'bar'], ['a', 'foo']]);

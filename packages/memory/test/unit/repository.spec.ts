@@ -432,48 +432,6 @@ describe('src/repository', () => {
         });
     });
 
-    describe('findManyBy with an order', () => {
-        const names = (rows: Entity[]) => rows.map((row) => row.name);
-
-        it('should order dates by their time', async () => {
-            const repository = build();
-
-            repository.seed([
-                { name: 'b', createdAt: new Date('2026-02-01T00:00:00Z') },
-                { name: 'c', createdAt: new Date('2026-03-01T00:00:00Z') },
-                { name: 'a', createdAt: new Date('2026-01-01T00:00:00Z') },
-            ]);
-
-            expect(names(await repository.findManyBy({}, { order: { createdAt: 'DESC' } }))).toEqual(['c', 'b', 'a']);
-        });
-
-        it('should put an unset value last in an ascending order', async () => {
-            const repository = build();
-
-            repository.seed([{ name: 'a' }, { name: 'b', scopeId: 'x' }, { name: 'c', scopeId: null }]);
-
-            expect(names(await repository.findManyBy({}, { order: { scopeId: 'ASC', name: 'ASC' } }))).toEqual(['b', 'a', 'c']);
-            expect(names(await repository.findManyBy({}, { order: { scopeId: 'DESC', name: 'ASC' } }))).toEqual(['a', 'c', 'b']);
-        });
-
-        it('should keep the stored order of rows that compare equal', async () => {
-            const repository = build();
-
-            repository.seed([{ name: 'b', scopeId: 'x' }, { name: 'a', scopeId: 'x' }]);
-
-            expect(names(await repository.findManyBy({}, { order: { scopeId: 'ASC' } }))).toEqual(['b', 'a']);
-            expect(names(repository.getAll())).toEqual(['b', 'a']);
-        });
-
-        it('should refuse a property the rows do not store only when the properties are set', async () => {
-            const order = { foo: 'ASC' } as never;
-
-            await expect(build().findManyBy({}, { order })).resolves.toEqual([]);
-            await expect(build({ properties: ['id', 'name'] }).findManyBy({}, { order })).rejects.toBeInstanceOf(TypeError);
-            await expect(build({ properties: ['id', 'name'] }).findManyBy({}, { order: { name: 'ASC' } })).resolves.toEqual([]);
-        });
-    });
-
     describe('updateById', () => {
         it('should refuse a key the rows do not store only when the properties are set', async () => {
             const open = build();
@@ -505,8 +463,6 @@ describe('src/repository', () => {
 
             expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
             expect((row as { role?: string }).role).toBeUndefined();
-            await expect(repository.findManyBy({}, { order: JSON.parse('{"__proto__":"ASC"}') }))
-                .rejects.toBeInstanceOf(TypeError);
         });
 
         it('should keep the class of the row and copy the values of the patch', async () => {

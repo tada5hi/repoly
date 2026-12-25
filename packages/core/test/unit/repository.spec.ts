@@ -29,7 +29,6 @@ import {
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
-    resolveEntityOrder,
     resolveEntityPatch,
 } from '../../src';
 
@@ -238,52 +237,6 @@ describe('src/repository', () => {
             const condition = and(eq('id', 'foo'));
 
             expect(dropUnmatchableIds(condition, undefined, isUUID)).toBe(condition);
-        });
-    });
-
-    describe('resolveEntityOrder', () => {
-        const isProperty = (property: string) => ['name', 'age', 'group.name'].includes(property);
-
-        it('should answer the properties in the order written', () => {
-            expect(resolveEntityOrder<User>({ order: { name: 'DESC', age: 'ASC' } }, isProperty))
-                .toEqual([['name', 'DESC'], ['age', 'ASC']]);
-        });
-
-        it('should answer nothing without an order', () => {
-            expect(resolveEntityOrder(undefined, isProperty)).toEqual([]);
-            expect(resolveEntityOrder({}, isProperty)).toEqual([]);
-            expect(resolveEntityOrder({ order: {} }, isProperty)).toEqual([]);
-        });
-
-        it.each([
-            ['a property the entity does not store', { order: { id: 'ASC' } }],
-            ['a path', { order: { 'group.name': 'ASC' } }],
-            ['a direction in lower case', { order: { name: 'asc' } }],
-            ['a direction that is undefined', { order: { name: undefined } }],
-            ['a direction that is a statement', { order: { name: 'ASC; DROP TABLE user' } }],
-            ['an order that is a list', { order: ['name'] }],
-            ['an order that is null', { order: null }],
-            ['options that are no object', 'name'],
-        ])('should refuse %s', (_name, options) => {
-            expect(() => resolveEntityOrder(options as never, isProperty)).toThrow(TypeError);
-        });
-
-        it('should refuse the prototype as a property, whatever isProperty answers', () => {
-            const options = JSON.parse('{"order":{"__proto__":"ASC"}}');
-
-            expect(() => resolveEntityOrder(options, () => true)).toThrow(TypeError);
-        });
-
-        it('should take the keys of the entity only', () => {
-            const calls = (users: IEntityRepository<User>) => [
-                users.findManyBy({}, { order: { name: 'ASC', createdAt: 'DESC' } }),
-                // @ts-expect-error no property of the entity
-                users.findManyBy({}, { order: { foo: 'ASC' } }),
-                // @ts-expect-error no direction
-                users.findManyBy({}, { order: { name: 'asc' } }),
-            ];
-
-            expectTypeOf(calls).toBeFunction();
         });
     });
 

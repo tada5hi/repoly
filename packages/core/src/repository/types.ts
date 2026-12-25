@@ -76,18 +76,6 @@ export type EntityRepositoryChunkOptions = {
     chunkSize?: number,
 };
 
-export type EntityRepositoryOrderDirection = 'ASC' | 'DESC';
-
-export type EntityRepositoryFindManyByOptions<T extends ObjectLiteral = ObjectLiteral> = {
-    /**
-     * Property to direction. Several properties apply in the order they are
-     * written. Only a property the entity itself stores can be named: no
-     * relation, no property of one (`group.name`), nothing unknown. Where an
-     * unset value sorts is up to the store. default: the order of the store
-     */
-    order?: { [K in keyof T & string]?: EntityRepositoryOrderDirection },
-};
-
 /**
  * A read that finds nothing answers `null`, it never throws. The primary key
  * is the one of the entity: a single property of any name, or several.
@@ -126,7 +114,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * listed values, and an object holds operators (`{ $gte: 18 }`)
      * or the fields of a relation. A negated condition matches an unset
      * property too. Text equality is the one of the property, not folded as in
-     * `findMany`.
+     * `findMany`. The entities come in the order of the store: an ordered read
+     * is a `findMany` with `sorts`.
      *
      * Every condition is applied or refused, none is dropped. One that
      * requires the single primary property to equal a value no entity can have
@@ -143,11 +132,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * @throws TypeError when `where` is neither a plain object nor a built
      * condition, a value is `undefined`, the value of a built condition looks
      * like operators, or a group or an object holds no condition, before anything is read: dropping it would widen
-     * the read. `{}` matches every row. Also when `options.order` names
-     * anything but a property the entity stores, or a direction other than
-     * `'ASC'` and `'DESC'`.
+     * the read. `{}` matches every row.
      */
-    findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]>;
+    findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]>;
 
     /**
      * Matches like `findManyBy`, and takes no unchecked value from outside in a

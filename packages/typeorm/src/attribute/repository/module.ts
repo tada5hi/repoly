@@ -7,7 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions, EntityRepositoryFindManyByOptions } from 'repoly';
+import type { EntityRepositoryChunkOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -94,8 +94,8 @@ export abstract class TypeormAttributeRepository<
         return entity ? this.decode(entity) : null;
     }
 
-    override async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
-        const entities = await super.findManyBy(this.restrictToCustomRows(where), options);
+    override async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
+        const entities = await super.findManyBy(this.restrictToCustomRows(where));
 
         return entities.map((entity) => this.decode(entity));
     }

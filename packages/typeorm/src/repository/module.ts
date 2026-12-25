@@ -14,7 +14,6 @@ import type {
 import { eq } from '@rapiq/core';
 import type {
     EntityRepositoryChunkOptions,
-    EntityRepositoryFindManyByOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
@@ -30,7 +29,6 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
-    resolveEntityOrder,
     resolveEntityPatch,
 } from 'repoly';
 import type {
@@ -178,14 +176,8 @@ export abstract class TypeormEntityRepository<
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    /**
-     * `options.order` takes the columns of the entity itself: not a relation,
-     * not a column of an embedded object (a path), not a key of the attribute
-     * store.
-     */
-    async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
-        const order = resolveEntityOrder<T>(options, (property) => this.isStoredProperty(property));
-        const qb = this.createFiltersQueryBuilder(where, { order: Object.fromEntries(order) as FindOneOptions<T>['order'] });
+    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
+        const qb = this.createFiltersQueryBuilder(where);
 
         return qb ? qb.getMany() : [];
     }
