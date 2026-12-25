@@ -18,6 +18,8 @@ import {
     Relation,
     Relations,
     Schema,
+    SchemaRegistry,
+    defineSchema,
     eq,
 } from '@rapiq/core';
 import type { EntityRepositoryLookupOptions } from 'repoly';
@@ -359,6 +361,75 @@ describe('repository/module', () => {
             const one = await users.findOneByQuery('b', query);
 
             expect(one?.status).toBeUndefined();
+        });
+    });
+
+    describe('maxLimit of the schema', () => {
+        const schema = defineSchema<UserEntity>({ name: 'user', pagination: { maxLimit: 2 } });
+
+        beforeEach(async () => {
+            for (const name of ['a', 'b', 'c']) {
+                await store({ name });
+            }
+        });
+
+        it('should page a query without a limit at the bound, built or not', async () => {
+            const bounded = build({ query: { schema } });
+
+            for (const query of [undefined, {}, new Query(), { pagination: { offset: 1 } }]) {
+                const { data, meta } = await bounded.findMany(query);
+
+                expect(data).toHaveLength(2);
+                expect(meta).toMatchObject({ total: 3, limit: 2 });
+            }
+
+            expect((await bounded.findMany({ pagination: { offset: 1 } })).meta).toEqual({
+                total: 3,
+                limit: 2,
+                offset: 1,
+            });
+        });
+
+        it('should keep a limit up to the bound', async () => {
+            const bounded = build({ query: { schema } });
+
+            expect((await bounded.findMany({ pagination: { limit: 1 } })).meta).toEqual({ total: 3, limit: 1 });
+            expect((await bounded.findMany(new Query({ pagination: new Pagination(2) }))).data).toHaveLength(2);
+        });
+
+        it('should refuse a limit above the bound before anything is read', async () => {
+            const bounded = build({ query: { schema } });
+
+            // a read would fail with another error
+            await dataSource.destroy();
+
+            await expect(bounded.findMany({ pagination: { limit: 3 } })).rejects.toBeInstanceOf(EntityValidationError);
+            await expect(bounded.findMany(new Query({ pagination: new Pagination(1000) })))
+                .rejects.toThrow('The limit 1000 exceeds the maximum of 2.');
+        });
+
+        it('should keep the bound of a schema named through the registry', async () => {
+            const registry = new SchemaRegistry();
+
+            registry.add(schema);
+
+            const { meta } = await build({ query: { schema: 'user', registry } }).findMany();
+
+            expect(meta).toEqual({ total: 3, limit: 2 });
+        });
+
+        it('should not bound a query without a schema or without a maxLimit', async () => {
+            const open = build({ query: { schema: defineSchema<UserEntity>({ name: 'user' }) } });
+
+            expect((await users.findMany()).meta).toEqual({ total: 3 });
+            expect((await open.findMany()).meta).toEqual({ total: 3 });
+            expect((await open.findMany({ pagination: { limit: 1000 } })).meta).toEqual({ total: 3, limit: 1000 });
+        });
+
+        it('should not bound a single read with a query', async () => {
+            const bounded = build({ query: { schema } });
+
+            expect((await bounded.findOneByQuery('a', new Query({ pagination: new Pagination(1000) })))?.name).toBe('a');
         });
     });
 

@@ -122,7 +122,9 @@ The methods and their semantics (`save` versus `insert`, `null` for a missing ro
 
 The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary property and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
 
-`findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
+`findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists and defaults apply when the query is decoded, not in the repository.
+
+The one bound the repository keeps itself is the `maxLimit` of `options.query.schema`, for every query of `findMany`, decoded or built in code: a query without a limit is paged at `maxLimit` (`meta.limit` says so), and a higher limit throws `EntityValidationError` before anything is read. Without a schema, or without a `maxLimit` in it, a list is not bounded. `findOneWithQuery` reads one row and is not concerned.
 
 `findOneBy` and `findManyBy` take a record or a built condition, see [conditions in repoly](https://github.com/tada5hi/repoly/tree/master/packages/core#conditions):
 
@@ -186,7 +188,7 @@ Protected methods to override or call in a subclass:
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
 | `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `restrictQuery`. |
 | `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `restrictQuery`. |
-| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredProperties` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
+| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredProperties` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. It does not keep the `maxLimit` of the schema: run the query through `boundQueryPagination` first. |
 | `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `restrictQuery`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
 | `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
@@ -631,6 +633,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 |---|---|---|
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
+| `boundQueryPagination` | function | Keep the page of a query within the `maxLimit` of a schema, as `findMany` does, for a list read of your own: `applyQuery` does not. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
 | `applyFilters`, `ApplyFiltersOptions` | function, type | Apply the filters of `findOneBy` and `findManyBy` to a query builder of your own. Check a `where` with `defineEntityFilters` of `repoly` first. `singleTable` refuses a condition on a relation. |
 | `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |

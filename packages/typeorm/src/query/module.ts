@@ -6,16 +6,68 @@
  */
 
 import { TypeormAdapter } from '@rapiq/adapter-typeorm';
-import type { IQuery } from '@rapiq/core';
+import type { IQuery, QueryContext } from '@rapiq/core';
 import {
     Field,
     FieldOperator,
     Fields,
+    Pagination,
     Query,
 } from '@rapiq/core';
 import type { ObjectLiteral } from 'repoly';
+import { EntityValidationError } from 'repoly';
 import type { SelectQueryBuilder } from 'typeorm';
-import type { ApplyQueryOptions, ApplyQueryOutput, FetchManyOutput } from './types';
+import type {
+    ApplyQueryOptions,
+    ApplyQueryOutput,
+    FetchManyOutput,
+    TypeormQueryOptions,
+} from './types';
+
+/** The query with some of its parts replaced. */
+function replaceQueryParts(query: IQuery, parts: QueryContext): IQuery {
+    return new Query({
+        fields: query.fields,
+        filters: query.filters,
+        relations: query.relations,
+        pagination: query.pagination,
+        sorts: query.sorts,
+        groups: query.groups,
+        aggregates: query.aggregates,
+        ...parts,
+    });
+}
+
+/**
+ * Keep the page of a query within the `maxLimit` of the schema, also for a
+ * query that was built in code and never decoded with it: one without a limit
+ * gets the bound. Without a schema, or one without a `maxLimit`, the query is
+ * answered as it is.
+ *
+ * @throws EntityValidationError when the limit of the query is above the bound.
+ */
+export function boundQueryPagination(
+    query: IQuery,
+    options: Pick<TypeormQueryOptions, 'schema' | 'registry'> = {},
+): IQuery {
+    const schema = typeof options.schema === 'string' ? options.registry?.get(options.schema) : options.schema;
+    const maxLimit = schema?.pagination.maxLimit;
+    const { limit, offset } = query.pagination;
+
+    if (typeof maxLimit === 'undefined') {
+        return query;
+    }
+
+    if (typeof limit === 'undefined') {
+        return replaceQueryParts(query, { pagination: new Pagination(maxLimit, offset) });
+    }
+
+    if (limit > maxLimit) {
+        throw new EntityValidationError(`The limit ${limit} exceeds the maximum of ${maxLimit}.`);
+    }
+
+    return query;
+}
 
 /**
  * Add the properties to a projection. A field the query holds already keeps its
@@ -32,7 +84,7 @@ function requireFields(query: IQuery, properties: string[]): IQuery {
         return query;
     }
 
-    return new Query({
+    return replaceQueryParts(query, {
         fields: new Fields([
             ...fields.map((field) => (field.internal && properties.includes(field.name) ?
                 new Field(field.name, field.operator, field.condition, field.nameSuffixCondition) :
@@ -41,12 +93,6 @@ function requireFields(query: IQuery, properties: string[]): IQuery {
                 .filter((property) => !isIncluded(property))
                 .map((property) => new Field(property)),
         ]),
-        filters: query.filters,
-        relations: query.relations,
-        pagination: query.pagination,
-        sorts: query.sorts,
-        groups: query.groups,
-        aggregates: query.aggregates,
     });
 }
 
@@ -69,7 +115,8 @@ function selectHiddenColumns(queryBuilder: SelectQueryBuilder<any>, properties: 
 
 /**
  * Apply a decoded rapiq query to a query builder. The allow-lists, defaults
- * and bounds of a schema were applied when the query was decoded.
+ * and bounds of a schema were applied when the query was decoded; for the
+ * `maxLimit` of a query that was not, see `boundQueryPagination`.
  *
  * On a builder that groups by the primary key of its root, every join adds the
  * primary columns of the joined entity to the grouping.

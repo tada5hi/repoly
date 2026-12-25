@@ -50,7 +50,12 @@ import { saveWithAttributeStore } from '../attribute/save/module';
 import { carryAttributeStoreKeys, getAttributeParentMetadata } from '../attribute/store/helpers';
 import { applyFilters } from '../filters';
 import type { ApplyQueryOutput } from '../query';
-import { applyQuery, fetchMany, fetchOne } from '../query';
+import {
+    applyQuery,
+    boundQueryPagination,
+    fetchMany,
+    fetchOne,
+} from '../query';
 import { runInTransaction } from '../transaction';
 import {
     bindDataSource,
@@ -98,8 +103,16 @@ export abstract class TypeormEntityRepository<
         this.options = options;
     }
 
+    /**
+     * The `maxLimit` of the schema (`options.query.schema`) holds for every
+     * query, built in code or decoded: one without a limit is paged at it.
+     *
+     * @throws EntityValidationError when the limit of the query is above it.
+     */
     async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
         const { alias } = this.options;
+        // before anything is read
+        const bounded = boundQueryPagination(defineEntityQuery<T>(query), this.options.query);
         const qb = this.repository.createQueryBuilder(alias);
 
         for (const property of this.primaryProperties) {
@@ -108,7 +121,7 @@ export abstract class TypeormEntityRepository<
 
         this.restrictQuery(qb);
 
-        const { pagination, complete } = this.applyQuery(qb, defineEntityQuery<T>(query));
+        const { pagination, complete } = this.applyQuery(qb, bounded);
         const { joinAttributes, havings } = qb.expressionMap;
 
         // one row per key already, and postgres reads the whole table to group it.
