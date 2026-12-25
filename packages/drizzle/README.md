@@ -29,6 +29,7 @@ A service written against the contract of [repoly](https://github.com/tada5hi/re
 |---|---|---|
 | **Create versus update** | Choose between `insert`, `update` and `onConflictDoUpdate` per call | `insert` never overwrites, `save` inserts or updates by primary key |
 | **Unique violations** | A `DrizzleQueryError` around the error of the driver | `EntityConflictError`, with that error as `cause` |
+| **Foreign key violations** | A `DrizzleQueryError` around the error of the driver | `EntityRelationError`, with that error as `cause`, for a write that refers to nothing and a removal of a row that is still referred to |
 | **Locked reads** | The select builder, as a relational query takes no lock | `transaction(fn, { lock: 'write' })`, with the same conditions as every other read |
 | **A caught failure in a transaction** | The commit becomes a rollback, and nothing reports it | `transaction` rejects, with the database error as `cause` |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
@@ -88,7 +89,9 @@ What TypeORM keeps in its entity metadata is read from the table definition and 
 | **Primary key** | `primaryKey()` of a column or of the table, single or composite |
 | **Unique keys** of `checkUniqueness` | `unique()` and `uniqueIndex()`. An index on an expression or on a part of the rows is left to the write, which reports it as a conflict. |
 | **References** of `validateRelations` | A to-one relation whose columns have a foreign key, or point at the primary key of the other table. A Drizzle relation does not say which side holds the reference. |
-| **Store generated values** | `$onUpdate` columns are renewed by every `save` that writes another column, whatever the entity carries. A `generatedAlwaysAs` column is never written. |
+| **Properties** of the `order` of `findManyBy` | The columns of the table, by their property name. A relation throws a `TypeError`. |
+| **Store generated values** | `$onUpdate` columns are renewed by every `save` that writes another column, whatever the entity carries, and by an `updateById` whose patch does not name them. A `generatedAlwaysAs` column is never written: `save` skips it, `updateById` refuses it with a `TypeError`. |
+| **Properties** of the patch of `updateById` | The columns of the table, by their property name, without the primary one. |
 
 ## Options
 

@@ -23,7 +23,7 @@ import {
     eq,
 } from '@rapiq/core';
 import type { EntityRepositoryLookupOptions } from 'repoly';
-import { EntityConflictError, EntityValidationError } from 'repoly';
+import { EntityConflictError, EntityRelationError, EntityValidationError } from 'repoly';
 import type { DataSource, SelectQueryBuilder } from 'typeorm';
 import { EntityPropertyNotFoundError } from 'typeorm';
 import { EntityRelationLookupError, isDatabaseUniqueViolationError } from 'typeorm-extension';
@@ -752,6 +752,7 @@ describe('repository/module', () => {
         it('should refuse a reference to an entity that does not exist', async () => {
             const error = await users.validateRelations({ groupId: randomUUID() }).catch((e: unknown) => e);
 
+            expect(error).toBeInstanceOf(EntityRelationError);
             expect(error).toBeInstanceOf(EntityValidationError);
             expect((error as EntityValidationError).message).toEqual('The group of the user does not exist.');
             expect((error as EntityValidationError).cause).toBeInstanceOf(EntityRelationLookupError);

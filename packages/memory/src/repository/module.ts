@@ -27,6 +27,7 @@ import {
 } from '@rapiq/core';
 import type {
     EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
     EntityRepositoryTransactionOptions,
@@ -40,6 +41,8 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityOrder,
+    resolveEntityPatch,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
@@ -64,6 +67,21 @@ function cloneRow<T extends ObjectLiteral>(row: T): T {
 /** The properties of data that are not `undefined`. */
 function pickDefined(data: ObjectLiteral): ObjectLiteral {
     return Object.fromEntries(Object.entries(data).filter(([, value]) => typeof value !== 'undefined'));
+}
+
+/** Compare two values of a property for an ascending order. An unset one comes last. */
+function compareValues(a: unknown, b: unknown): number {
+    if (isUnset(a) || isUnset(b)) {
+        return Number(isUnset(a)) - Number(isUnset(b));
+    }
+
+    const [left, right] = [a, b].map((value) => (value instanceof Date ? value.getTime() : value)) as [any, any];
+
+    if (left < right) {
+        return -1;
+    }
+
+    return left > right ? 1 : 0;
 }
 
 /**
@@ -156,10 +174,29 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        return this.store
-            .filter(this.compileWhere(where))
-            .map(cloneRow);
+    /**
+     * Text is ordered by its code units, as a column with a binary collation
+     * is, and an unset value comes last in an ascending order. A property the
+     * rows do not have is refused only when `options.properties` is set.
+     */
+    async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
+        const order = resolveEntityOrder<T>(options, (property) => this.isProperty(property));
+        const rows = this.store.filter(this.compileWhere(where));
+
+        // stable: rows that compare equal keep the order they were stored in
+        rows.sort((a, b) => {
+            for (const [property, direction] of order) {
+                const result = compareValues(a[property], b[property]);
+
+                if (result !== 0) {
+                    return direction === 'ASC' ? result : -result;
+                }
+            }
+
+            return 0;
+        });
+
+        return rows.map(cloneRow);
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
@@ -196,6 +233,44 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     async insert(entity: T): Promise<T> {
         // completed and answered in place of the argument, which stays as it was
         return this.append(cloneRow(entity));
+    }
+
+    /**
+     * A key of the patch the rows do not store is refused only when
+     * `options.properties` is set; without it every key but the primary
+     * property is stored.
+     */
+    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+        const index = this.findIndexById(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => (
+            property !== this.primaryProperty && this.isProperty(property)
+        ));
+        const stored = this.store[index];
+
+        if (!stored) {
+            return false;
+        }
+
+        if (Object.keys(values).length > 0) {
+            const row: T = Object.assign(cloneRow(stored), clone(values));
+
+            this.assertIndexed(row, row);
+            this.store[index] = row;
+        }
+
+        return true;
+    }
+
+    async removeById(id: string): Promise<boolean> {
+        const index = this.findIndexById(id, 'A removal');
+
+        if (index === -1) {
+            return false;
+        }
+
+        this.store.splice(index, 1);
+
+        return true;
     }
 
     async remove(entity: T): Promise<void> {
@@ -243,7 +318,12 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         await this.relationsHandler?.(data);
     }
 
-    /** Set what `validateRelations` runs. It accepts everything by default. */
+    /**
+     * Set what `validateRelations` runs. It accepts everything by default: the
+     * repository knows no other entity, and no write of it refuses a
+     * reference. Throw `EntityRelationError` from the handler for a missing
+     * entity, as the database repositories do.
+     */
     onValidateRelations(handler: MemoryEntityRepositoryRelationsHandler<T>): void {
         this.relationsHandler = handler;
     }
@@ -351,6 +431,31 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return this.store.findIndex((row) => this.isSameRow(row, entity));
     }
 
+    /**
+     * The index of the row of an id, -1 when none has it or can have it.
+     *
+     * @throws TypeError when the primary key is composite, or the id is `undefined`.
+     */
+    private findIndexById(id: string, action: string): number {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity ?? 'entity'} has ${this.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id === 'undefined') {
+            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        }
+
+        if (isUnset(id) || (typeof id === 'string' && !this.isId(id))) {
+            return -1;
+        }
+
+        return this.store.findIndex((row) => isEqual(row[primaryProperty], id));
+    }
+
     private assertInsertable(entity: T): void {
         const missing = this.primaryProperties.filter((property) => isUnset(entity[property]));
 
@@ -394,6 +499,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     /** The only property of the primary key, undefined when it is composite. */
     private get primaryProperty(): string | undefined {
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
+    }
+
+    /** Whether a row stores the property, as far as the options say: without `properties` every one is taken. */
+    private isProperty(property: string): boolean {
+        const { properties } = this.options;
+
+        return !properties || (properties as string[]).includes(property);
     }
 
     private get uniqueProperties(): string[][] {

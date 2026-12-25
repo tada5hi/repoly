@@ -13,13 +13,16 @@ import type { EntityErrorOptions } from './types';
  * A write holds a value that can not be stored: one out of bounds or of the wrong shape.
  */
 export class EntityValidationError extends EntityError {
+    /** The code of the class. A subclass a guard tells apart sets its own. */
+    protected static readonly code: EntityErrorCode = EntityErrorCode.VALIDATION;
+
     constructor(input: string | EntityErrorOptions = {}) {
         const { entity = 'entity', ...options } = typeof input === 'string' ? { message: input } : input;
 
         super({
             ...options,
             message: options.message ?? `The ${entity} is not valid.`,
-            code: EntityErrorCode.VALIDATION,
+            code: new.target.code,
         });
     }
 }

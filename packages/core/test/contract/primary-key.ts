@@ -128,6 +128,35 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await codes.findOneById(data.code)).toEqual({ ...data, value: 'new' });
             });
 
+            it('should update by it, and refuse it in the patch', async () => {
+                const data = await store({ value: 'old' });
+                const other = await store({ name: 'other' });
+
+                expect(await codes.updateById(data.code, { name: 'bar', value: 'new' })).toBe(true);
+                expect(await codes.updateById(randomUUID(), { value: 'new' })).toBe(false);
+                expect(await codes.updateById('foo', { value: 'new' })).toBe(false);
+                await expect(codes.updateById(data.code, { code: randomUUID() })).rejects.toBeInstanceOf(TypeError);
+                await expect(codes.updateById(data.code, { name: 'other' })).rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await codes.findOneById(data.code)).toEqual({
+                    ...data,
+                    name: 'bar',
+                    value: 'new',
+                });
+                expect(await codes.findOneById(other.code)).toEqual(other);
+            });
+
+            it('should remove by its value', async () => {
+                const data = await store();
+                const other = await store({ name: 'other' });
+
+                expect(await codes.removeById('foo')).toBe(false);
+                expect(await codes.removeById(randomUUID())).toBe(false);
+                expect(await codes.removeById(data.code)).toBe(true);
+                expect(await codes.removeById(data.code)).toBe(false);
+                expect(await codes.findManyBy({})).toEqual([other]);
+            });
+
             it('should remove by it and keep it on the entity passed', async () => {
                 const data = await store();
                 const other = await store({ name: 'bar' });
@@ -357,6 +386,24 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(all.meta.total).toBe(3);
                 expect(page.data).toHaveLength(2);
                 expect(page.meta.total).toBe(3);
+            });
+
+            it('should refuse an update by id', async () => {
+                await store('a', 'x');
+
+                await expect(assignments.updateById('a', { value: 'new' })).rejects.toThrow(TypeError);
+                await expect(assignments.updateById('a', { value: 'new' }))
+                    .rejects.toThrow('An update by id requires a single primary property, the assignment has 2.');
+                expect((await assignments.findManyBy({}))[0]?.value).toBeNull();
+            });
+
+            it('should refuse a removal by id', async () => {
+                await store('a', 'x');
+
+                await expect(assignments.removeById('a')).rejects.toThrow(TypeError);
+                await expect(assignments.removeById('a'))
+                    .rejects.toThrow('A removal by id requires a single primary property, the assignment has 2.');
+                expect(await assignments.findManyBy({})).toHaveLength(1);
             });
 
             it('should refuse a lookup by id', async () => {

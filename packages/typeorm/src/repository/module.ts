@@ -14,6 +14,7 @@ import type {
 import { eq } from '@rapiq/core';
 import type {
     EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
@@ -23,23 +24,27 @@ import type {
 } from 'repoly';
 import {
     EntityConflictError,
-    EntityValidationError,
+    EntityRelationError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityOrder,
+    resolveEntityPatch,
 } from 'repoly';
 import type {
     DataSource,
     DeepPartial,
     EntityManager,
     FindOneOptions,
+    FindOptionsWhere,
     Repository,
     SelectQueryBuilder,
 } from 'typeorm';
 import {
     EntityRelationLookupError,
+    isDatabaseForeignKeyViolationError,
     isDatabaseUniqueViolationError,
     isEntityUnique,
     isRowLockSupported,
@@ -57,6 +62,7 @@ import {
     fetchOne,
 } from '../query';
 import { runInTransaction } from '../transaction';
+import { isMySQLFamily } from '../transaction/helpers';
 import {
     bindDataSource,
     bindRepository,
@@ -168,8 +174,14 @@ export abstract class TypeormEntityRepository<
         return entity ?? this.findOneByName(idOrName, options);
     }
 
-    async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        const qb = this.createFiltersQueryBuilder(where);
+    /**
+     * `options.order` takes the columns of the entity itself: not a relation,
+     * not a column of an embedded object (a path), not a key of the attribute
+     * store.
+     */
+    async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
+        const order = resolveEntityOrder<T>(options, (property) => this.isStoredProperty(property));
+        const qb = this.createFiltersQueryBuilder(where, { order: Object.fromEntries(order) as FindOneOptions<T>['order'] });
 
         return qb ? qb.getMany() : [];
     }
@@ -209,6 +221,65 @@ export abstract class TypeormEntityRepository<
         const copy = copyEntity(this.repository.metadata, entity);
 
         return this.persist(() => this.insertRow(copy));
+    }
+
+    /**
+     * One UPDATE through `persist`, on the manager of the repository, so in
+     * its transaction when it is bound to one. It sets an update date and
+     * counts a version column up, as every update of typeorm does. No hook of
+     * the repository runs, the subscribers of typeorm get the event without
+     * an entity, and `saveRow` is not called.
+     *
+     * The patch takes the columns of the entity itself. A relation, a column
+     * of an embedded object, a key of the attribute store, and a column
+     * declared with `update: false` throw a `TypeError`.
+     *
+     * On mysql a driver configured to count changed rows (without its
+     * `FOUND_ROWS` flag) reports none for a row that holds the values
+     * already, and typeorm hands on nothing else of its answer. So when no
+     * row is reported there, a second statement reads whether the row exists.
+     */
+    async updateById(id: string, patch: Partial<T>): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
+
+        if (!where) {
+            return false;
+        }
+
+        if (Object.keys(values).length === 0) {
+            return this.repository.existsBy(where);
+        }
+
+        const { affected } = await this.persist(() => this.repository.update(where, values as Parameters<R['update']>[1]));
+
+        if (affected) {
+            return true;
+        }
+
+        return isMySQLFamily(this.dataSource.options.type) && this.repository.existsBy(where);
+    }
+
+    /**
+     * One DELETE through `persist`, on the manager of the repository, so in
+     * its transaction when it is bound to one. The row is not read:
+     * `beforeRemove` does not run, and a subscriber of typeorm gets the
+     * event without an entity. What depends on the row is left to the
+     * database, as by `remove`: the rows of an attribute store go with their
+     * parent through the foreign key of the row entity (`onDelete: 'CASCADE'`),
+     * nothing here deletes them, and a row that is still referred to without
+     * such a rule is refused with an `EntityRelationError`.
+     */
+    async removeById(id: string): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'A removal');
+
+        if (!where) {
+            return false;
+        }
+
+        const { affected } = await this.persist(() => this.repository.delete(where));
+
+        return !!affected;
     }
 
     async remove(entity: T): Promise<void> {
@@ -279,7 +350,7 @@ export abstract class TypeormEntityRepository<
                 throw e;
             }
 
-            throw new EntityValidationError({
+            throw new EntityRelationError({
                 message: `The ${e.relation} of the ${this.options.entity} does not exist.`,
                 cause: e,
             });
@@ -504,13 +575,21 @@ export abstract class TypeormEntityRepository<
     /**
      * Run a write. A unique index refusing the row is answered with a
      * conflict: the losing side of a race `checkUniqueness` can not close.
+     * A foreign key refusing it (a reference to nothing, a removal of a row
+     * that is still referred to) is answered with an `EntityRelationError`.
      * Every write a subclass adds has to go through here.
      */
     protected async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            throw isDatabaseUniqueViolationError(e) ? this.createConflictError(e) : e;
+            if (isDatabaseUniqueViolationError(e)) {
+                throw this.createConflictError(e);
+            }
+
+            throw isDatabaseForeignKeyViolationError(e) ?
+                new EntityRelationError({ entity: this.options.entity, cause: e }) :
+                e;
         }
     }
 
@@ -610,6 +689,53 @@ export abstract class TypeormEntityRepository<
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
     }
 
+    /**
+     * Whether a property is a column of the entity itself: no relation (the
+     * join column typeorm adds for one without a column of its own is
+     * virtual), no key of the attribute store. Only such a name may reach a
+     * statement as an identifier.
+     */
+    protected isStoredProperty(property: string): boolean {
+        const { metadata } = this.repository;
+
+        return !metadata.findRelationWithPropertyPath(property) &&
+            metadata.columns.some((column) => column.propertyPath === property && !column.isVirtual);
+    }
+
+    /** Whether `updateById` may set a property: a column of the entity itself that is neither primary nor declared with `update: false`. */
+    protected isUpdatableProperty(property: string): boolean {
+        const column = this.repository.metadata.findColumnWithPropertyPath(property);
+
+        return !!column && column.isUpdate && !column.isPrimary && this.isStoredProperty(property);
+    }
+
+    /**
+     * The condition of `updateById` and `removeById`, undefined when no row
+     * can have the id. A repository that serves a part of the rows narrows it
+     * in an override.
+     *
+     * @throws TypeError when the entity has no single primary property, or the id is `undefined`.
+     */
+    protected buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity} has ${this.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id === 'undefined') {
+            throw new TypeError(`The ${primaryProperty} is undefined.`);
+        }
+
+        if (id === null || (typeof id === 'string' && !this.isId(id))) {
+            return undefined;
+        }
+
+        return { [primaryProperty]: id } as FindOptionsWhere<T>;
+    }
+
     /** Whether a value can be one of the single primary property, by `options.isId`. */
     protected get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
@@ -682,18 +808,18 @@ export abstract class TypeormEntityRepository<
         try {
             // the transaction of typeorm is enough, and the class may be one `withManager` can not build
             if (this.beforeRemove === TypeormEntityRepository.prototype.beforeRemove) {
-                await this.repository.remove(removable, { chunk });
+                await this.persist(() => this.repository.remove(removable, { chunk }));
 
                 return;
             }
 
-            await this.runBound(async (instance) => {
+            await this.persist(() => this.runBound(async (instance) => {
                 for (const entity of removable) {
                     await instance.beforeRemove(entity, instance.repository.manager);
                 }
 
                 await instance.repository.remove(removable, { chunk });
-            });
+            }));
         } finally {
             restores.forEach((restore) => restore());
         }

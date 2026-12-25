@@ -25,7 +25,12 @@ import {
     isFilters,
     isQuery,
 } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions, ObjectLiteral } from './types';
+import type {
+    EntityRepositoryChunkOptions,
+    EntityRepositoryFindManyByOptions,
+    EntityRepositoryOrderDirection,
+    ObjectLiteral,
+} from './types';
 
 function assertOperand(field: string, value: unknown): void {
     if (typeof value === 'undefined' || (Array.isArray(value) && value.includes(undefined))) {
@@ -282,4 +287,80 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
     }
 
     return Math.min(chunkSize, CHUNK_SIZE_MAX);
+}
+
+/**
+ * The order of a `findManyBy`, as pairs of property and direction in the order
+ * written; empty without one. `isProperty` answers whether the entity itself
+ * stores a property, from what the implementation knows of it: only a name it
+ * accepts may reach a statement.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when the options or the order are no plain object, a
+ * direction is neither `'ASC'` nor `'DESC'`, or a property is a path
+ * (`group.name`) or one `isProperty` refuses.
+ */
+export function resolveEntityOrder<T extends ObjectLiteral = ObjectLiteral>(
+    options: EntityRepositoryFindManyByOptions<T> | undefined,
+    isProperty: (property: string) => boolean,
+): [property: string, direction: EntityRepositoryOrderDirection][] {
+    if (typeof options === 'undefined') {
+        return [];
+    }
+
+    if (!isRecord(options)) {
+        throw new TypeError('The options of the read are no plain object.');
+    }
+
+    const { order } = options;
+
+    if (typeof order === 'undefined') {
+        return [];
+    }
+
+    if (!isRecord(order)) {
+        throw new TypeError('The order is no plain object.');
+    }
+
+    return Object.entries(order).map(([property, direction]) => {
+        if (property.includes('.') || !isProperty(property)) {
+            throw new TypeError(`The order names ${JSON.stringify(property)}, which is no stored property of the entity.`);
+        }
+
+        if (direction !== 'ASC' && direction !== 'DESC') {
+            throw new TypeError(`The direction of the order by ${property} is neither ASC nor DESC.`);
+        }
+
+        return [property, direction];
+    });
+}
+
+/**
+ * The properties an `updateById` sets, without the ones that are `undefined`.
+ * `isProperty` answers whether the entity itself stores a property and an
+ * update may set it: not for the primary property, a relation or a key stored
+ * elsewhere. Only a name it accepts may reach a statement.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when the patch is no object, or names a path
+ * (`contact.email`) or a property `isProperty` refuses.
+ */
+export function resolveEntityPatch<T extends ObjectLiteral = ObjectLiteral>(
+    patch: Partial<T>,
+    isProperty: (property: string) => boolean,
+): ObjectLiteral {
+    if (!isObject(patch) || Array.isArray(patch)) {
+        throw new TypeError('The patch is no object.');
+    }
+
+    const entries = Object.entries(patch).filter(([, value]) => typeof value !== 'undefined');
+    const refused = entries.find(([property]) => property.includes('.') || !isProperty(property));
+
+    if (refused) {
+        throw new TypeError(`The patch names ${JSON.stringify(refused[0])}, which is no stored property of the entity an update can set.`);
+    }
+
+    return Object.fromEntries(entries);
 }

@@ -89,14 +89,16 @@ class ArticleService {
 | `findOneById(id)` | The entity of that primary key, or `null`. Throws a `TypeError` for an entity without a single primary property. |
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
 | `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary property by name only. `scope` narrows the lookup by name only. |
-| `findOneBy(where)`, `findManyBy(where)` | By a record of property values or a built condition, see [Conditions](#conditions). |
+| `findOneBy(where)`, `findManyBy(where, { order }?)` | By a record of property values or a built condition, see [Conditions](#conditions). `findManyBy` takes an [order](#order). |
 | `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. Answers a copy, the entity passed is left as it was. |
+| `updateById(id, patch)` | Set the properties of `patch` on the row of that primary key, in one statement, without a read and without ever inserting. Answers whether a row has the id. |
 | `remove(entity)` | Delete the row. |
+| `removeById(id)` | Delete the row of that primary key in one statement, without a read. Answers whether a row was deleted. |
 | `saveMany(entities, { chunkSize }?)` | `save` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). Answers them in the order passed. |
 | `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). |
-| `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityValidationError` for a missing one. |
+| `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityRelationError` (an `EntityValidationError`) for a missing one. |
 | `checkUniqueness(data, existing?)` | Check the unique keys before a write. |
 | `transaction(fn, options?)` | Run `fn` with a repository of the same class, bound to a transaction. |
 
@@ -149,6 +151,20 @@ eq<Article>('tenantId', 'a');
 
 `findMany` takes the same record or condition as `filters`, and refuses an `undefined` value of it as well. A query that is already decoded is taken as it is.
 
+### Order
+
+`findManyBy` answers the rows in the order of the store, unless you name one:
+
+```typescript
+declare const articles: IEntityRepository<Article>;
+
+await articles.findManyBy({ tenantId: 'a' }, { order: { views: 'DESC', name: 'ASC' } });
+```
+
+- Several properties apply in the order they are written.
+- **Only a property the entity itself stores can be named**, with `'ASC'` or `'DESC'`. A relation, a property of one (`author.name`), an unknown property or another direction throws a `TypeError` before anything is read, so nothing but the name of a stored property reaches a statement.
+- Where an unset value sorts, and how text collates, is up to the store.
+
 ### Writes
 
 - **`save` merges onto the stored row.** An update leaves a property alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
@@ -156,7 +172,19 @@ eq<Article>('tenantId', 'a');
 - **A relation is written by its reference value** (`accountId`), not by an object (`account: { id }`): an implementation may ignore the object, and then stores no reference. Change a reference with `merge(entity, { accountId })`: the new value wins over an account `validateRelations` attached before.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
 - **`insert` hands back a copy**, of the same class, with every property as it is stored (a generated id, `null` for a nullable property the entity did not carry). The entity you passed is left as it was, so a frozen one works: go on with the answer.
+- **`updateById` writes the patch and nothing else.** A caller that holds an id and the values to change says "update, never insert" with it, where `save` reads the row first and inserts one that is missing:
+
+  ```typescript
+  const found = await articles.updateById(id, { views: 10, summary: null });
+  ```
+
+  - It answers whether a row has the id, also when the patch changed none of its values. An id no row can have answers `false`.
+  - A property that is `undefined` in the patch is left alone, `null` sets it to null. A patch without a defined property writes nothing and answers whether the row exists.
+  - **The patch takes the properties the entity itself stores, without the primary one.** The primary property, the object of a relation, a path (`author.name`) or an unknown key throws a `TypeError` before anything is written. So does an `undefined` id, and an entity without a single primary property.
+  - It throws `EntityConflictError` and `EntityRelationError` as `save` does, and sets what the store generates for an update (an update date). No hook of an implementation runs.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
+- **`removeById` answers whether it deleted a row**, in one statement and without reading it: of two callers that remove the same id at once, one gets `true`. An id no row can have answers `false`; an `undefined` id and an entity without a single primary property throw a `TypeError`. It takes no entity, so what an implementation runs for one before `remove` (a hook) does not run.
+- **A write the store refuses for a relation throws `EntityRelationError`**: a reference to an entity that does not exist, or the removal of an entity that is still referred to. `validateRelations` throws the same error for the first before the write, with a message that names the relation.
 
 ### Uniqueness
 
@@ -215,8 +243,10 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `defineEntityQuery(query)` does the same for the input of `findMany`.
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
 - `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
+- `resolveEntityPatch(patch, isProperty)` answers the properties an `updateById` sets, without the ones that are `undefined`. It refuses a path, and every property your `isProperty` does not know as a stored one an update may set (not the primary one).
+- `resolveEntityOrder(options, isProperty)` answers the order of a `findManyBy` as pairs of property and direction. It refuses a path and another direction, and every property your `isProperty` does not know as a stored one: pass no name on that it refused.
 
-Throw `EntityConflictError` for a taken key and `EntityValidationError` for a missing relation. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
+Throw `EntityConflictError` for a taken key and `EntityRelationError` for a missing relation and for a removal the store refuses because the entity is still referred to. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
 
 ## Errors
 
@@ -225,8 +255,9 @@ Throw `EntityConflictError` for a taken key and `EntityValidationError` for a mi
 | `EntityConflictError` | `ENTITY_CONFLICT` | `isEntityConflictError` | `The entity already exists.` |
 | `EntityNotFoundError` | `ENTITY_NOT_FOUND` | `isEntityNotFoundError` | `The entity could not be found.` |
 | `EntityValidationError` | `ENTITY_VALIDATION` | `isEntityValidationError` | `The entity is not valid.` |
+| `EntityRelationError` | `ENTITY_RELATION` | `isEntityRelationError` | `A relation of the entity does not hold.` |
 
-All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). The constructors of these three take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed. `cause` stays on the error for your logs, but `toJSON` and `JSON.stringify` leave it out: the message of a driver can hold stored values.
+All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). `EntityRelationError` extends `EntityValidationError`: `isEntityValidationError` matches it as well, `isEntityRelationError` tells it apart, and its `code` is its own. The constructors of these four take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed. `cause` stays on the error for your logs, but `toJSON` and `JSON.stringify` leave it out: the message of a driver can hold stored values.
 
 Use the guards, not `instanceof`: they compare the code, so an error of a second copy of the package matches too. `isEntityError` matches every subclass of `EntityError`, your own included. That makes it the place to map repoly's errors to yours:
 
@@ -244,6 +275,7 @@ function toStatusCode(error: unknown): number {
         case EntityErrorCode.NOT_FOUND:
             return 404;
         case EntityErrorCode.VALIDATION:
+        case EntityErrorCode.RELATION:
             return 400;
         default:
             return 500;
@@ -302,13 +334,14 @@ isAttributeValueValid('x'.repeat(5000), 8192); // true
 |---|---|---|
 | `IEntityRepository` | interface | The contract. |
 | `EntityRepositoryFindManyResult`, `EntityRepositoryPaginationMeta` | types | The answer of `findMany`. |
-| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, and the chunk size of a `saveMany` or `removeMany`. |
+| `defineEntityFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize`, `resolveEntityOrder`, `resolveEntityPatch` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, the chunk size of a `saveMany` or `removeMany`, the checked order of a `findManyBy`, and the checked patch of an `updateById`. |
 | `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
 | `EntityRepositoryChunkOptions` | type | The options of `saveMany` and `removeMany`. |
+| `EntityRepositoryFindManyByOptions`, `EntityRepositoryOrderDirection` | types | `{ order }` of `findManyBy`, and `'ASC' \| 'DESC'`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
-| `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError` | classes | See [Errors](#errors). |
-| `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError` | functions | The guards. |
+| `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError`, `EntityRelationError` | classes | See [Errors](#errors). |
+| `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError`, `isEntityRelationError` | functions | The guards. |
 | `EntityErrorCode`, `EntityErrorOptions`, `ENTITY_ERROR_INSTANCE` | enum, type, symbol | The codes, the constructor options, and the marker `isEntityError` reads. |
 | `encodeAttributeValue`, `decodeAttributeValue`, `decodeAttributeRow` | functions | See [Attribute value codec](#attribute-value-codec). |
 | `AttributeValue`, `AttributeStoredValue`, `AttributeValueType` | types, enum | A value, its stored form, and the types it is stored as. |

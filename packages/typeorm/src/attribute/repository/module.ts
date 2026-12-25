@@ -7,7 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions } from 'repoly';
+import type { EntityRepositoryChunkOptions, EntityRepositoryFindManyByOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -91,10 +91,21 @@ export abstract class TypeormAttributeRepository<
         return entity ? this.decode(entity) : null;
     }
 
-    override async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        const entities = await super.findManyBy(this.restrictToCustomRows(where));
+    override async findManyBy(where: FiltersBuildInput<T> | ICondition, options?: EntityRepositoryFindManyByOptions<T>): Promise<T[]> {
+        const entities = await super.findManyBy(this.restrictToCustomRows(where), options);
 
         return entities.map((entity) => this.decode(entity));
+    }
+
+    /**
+     * Not served: a row is written through `save` alone, which encodes and
+     * hashes its value and checks it under the lock of the parent.
+     *
+     * @throws TypeError always.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    override async updateById(_id: string, _patch: Partial<T>): Promise<boolean> {
+        throw new TypeError(`The ${this.options.entity} can not be updated by id: write it through save.`);
     }
 
     /** An internal row is ignored like one that is not stored. */
@@ -116,6 +127,13 @@ export abstract class TypeormAttributeRepository<
         }
 
         await super.removeMany(custom, options);
+    }
+
+    /** An internal row is not removed by `removeById`: its condition names the custom rows alone. */
+    protected override buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+        const where = super.buildIdCondition(id, action);
+
+        return where && ({ ...where, kind: AttributeKind.CUSTOM } as FindOptionsWhere<T>);
     }
 
     protected override async saveRow(entity: T): Promise<T> {

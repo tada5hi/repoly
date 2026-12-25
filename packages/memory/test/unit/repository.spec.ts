@@ -431,4 +431,126 @@ describe('src/repository', () => {
             expect(await repository.transaction((tx) => tx.findRole(), { lock: 'write' })).toEqual(row);
         });
     });
+
+    describe('findManyBy with an order', () => {
+        const names = (rows: Entity[]) => rows.map((row) => row.name);
+
+        it('should order dates by their time', async () => {
+            const repository = build();
+
+            repository.seed([
+                { name: 'b', createdAt: new Date('2026-02-01T00:00:00Z') },
+                { name: 'c', createdAt: new Date('2026-03-01T00:00:00Z') },
+                { name: 'a', createdAt: new Date('2026-01-01T00:00:00Z') },
+            ]);
+
+            expect(names(await repository.findManyBy({}, { order: { createdAt: 'DESC' } }))).toEqual(['c', 'b', 'a']);
+        });
+
+        it('should put an unset value last in an ascending order', async () => {
+            const repository = build();
+
+            repository.seed([{ name: 'a' }, { name: 'b', scopeId: 'x' }, { name: 'c', scopeId: null }]);
+
+            expect(names(await repository.findManyBy({}, { order: { scopeId: 'ASC', name: 'ASC' } }))).toEqual(['b', 'a', 'c']);
+            expect(names(await repository.findManyBy({}, { order: { scopeId: 'DESC', name: 'ASC' } }))).toEqual(['a', 'c', 'b']);
+        });
+
+        it('should keep the stored order of rows that compare equal', async () => {
+            const repository = build();
+
+            repository.seed([{ name: 'b', scopeId: 'x' }, { name: 'a', scopeId: 'x' }]);
+
+            expect(names(await repository.findManyBy({}, { order: { scopeId: 'ASC' } }))).toEqual(['b', 'a']);
+            expect(names(repository.getAll())).toEqual(['b', 'a']);
+        });
+
+        it('should refuse a property the rows do not store only when the properties are set', async () => {
+            const order = { foo: 'ASC' } as never;
+
+            await expect(build().findManyBy({}, { order })).resolves.toEqual([]);
+            await expect(build({ properties: ['id', 'name'] }).findManyBy({}, { order })).rejects.toBeInstanceOf(TypeError);
+            await expect(build({ properties: ['id', 'name'] }).findManyBy({}, { order: { name: 'ASC' } })).resolves.toEqual([]);
+        });
+    });
+
+    describe('updateById', () => {
+        it('should refuse a key the rows do not store only when the properties are set', async () => {
+            const open = build();
+            const strict = build({ properties: ['id', 'name', 'scopeId'] });
+            const patch = { foo: 'bar' } as Partial<Entity>;
+
+            const { id } = open.seed({ name: 'a' });
+            const { id: strictId } = strict.seed({ name: 'a' });
+
+            expect(await open.updateById(id, patch)).toBe(true);
+            expect(await open.findOneById(id)).toEqual({
+                id,
+                name: 'a',
+                foo: 'bar',
+            });
+            await expect(strict.updateById(strictId, patch)).rejects.toBeInstanceOf(TypeError);
+            expect(await strict.updateById(strictId, { scopeId: 'x' })).toBe(true);
+        });
+
+        it('should keep the class of the row and copy the values of the patch', async () => {
+            const repository = new MemoryEntityRepository<User & { tags?: string[] }>();
+            const { id } = await repository.insert(Object.assign(new User(), { name: 'a' }));
+            const tags = ['x'];
+
+            await repository.updateById(id, { tags });
+            tags.push('y');
+
+            const found = await repository.findOneById(id);
+
+            expect(found).toBeInstanceOf(User);
+            expect(found?.tags).toEqual(['x']);
+        });
+
+        it('should check the unique keys as an index does', async () => {
+            const repository = build({ uniqueProperties: [['name', 'scopeId']] });
+            const { id } = repository.seed({ name: 'a', scopeId: 'x' });
+
+            repository.seed({ name: 'b', scopeId: 'x' });
+            repository.seed({ name: 'c', scopeId: null });
+
+            await expect(repository.updateById(id, { name: 'b' })).rejects.toBeInstanceOf(EntityConflictError);
+            expect(await repository.updateById(id, { name: 'c', scopeId: null })).toBe(true);
+        });
+
+        it('should take the ids of the entity', async () => {
+            const repository = build({ isId: (value) => /^\d+$/.test(value) });
+
+            repository.seed({ id: '1', name: 'a' });
+
+            expect(await repository.updateById('1', { name: 'b' })).toBe(true);
+            expect(await repository.updateById('one', { name: 'c' })).toBe(false);
+            expect(await repository.findOneById('1')).toEqual({ id: '1', name: 'b' });
+        });
+    });
+
+    describe('removeById', () => {
+        it('should take the ids of the entity', async () => {
+            const repository = build({ isId: (value) => /^\d+$/.test(value) });
+
+            repository.seed([{ id: '1', name: 'a' }, { id: '2', name: 'b' }]);
+
+            expect(await repository.removeById('one')).toBe(false);
+            expect(await repository.removeById('1')).toBe(true);
+            expect(repository.getAll()).toEqual([{ id: '2', name: 'b' }]);
+        });
+
+        it('should restore the row with the transaction', async () => {
+            const repository = build();
+            const row = repository.seed({ name: 'a' });
+
+            await expect(repository.transaction(async (tx) => {
+                expect(await tx.removeById(row.id)).toBe(true);
+
+                throw new Error('foo');
+            })).rejects.toThrow('foo');
+
+            expect(repository.getAll()).toEqual([row]);
+        });
+    });
 });

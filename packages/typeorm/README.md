@@ -50,6 +50,7 @@ The repository of TypeORM covers single statements. What an application needs ar
 | **Create versus update** | `save` updates a row whose primary key is already stored | `insert` refuses it with a conflict, `save` updates it |
 | **Saving a partial entity twice** | `save` sets the nullable columns it did not carry to `null` on the entity, and the next `save` stores them | They stay absent, so the second save erases nothing |
 | **Unique violations** | A driver error, different per database | `EntityConflictError`, with the driver error as `cause` |
+| **Foreign key violations** | A driver error, different per database | `EntityRelationError`, with the driver error as `cause` |
 | **Locked reads** | Choose a lock mode per database, and avoid joins under it | `transaction(fn, { lock: 'write' })`, eager relations are loaded apart |
 | **A caught failure on postgres** | The commit becomes a rollback, and nothing reports it | `transaction` rejects, with the database error as `cause` |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
@@ -136,6 +137,7 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 ```
 
 - **The fields are the columns of the entity and of its relations.** Any other one throws the `EntityPropertyNotFoundError` of TypeORM. The `query` options take no part, so a key of the [attribute store](#attribute-store) is no field here: filter by it with `findMany`.
+- **The `order` of `findManyBy` takes the columns of the entity itself**: `findManyBy(where, { order: { position: 'ASC' } })`. A relation, a column of an embedded object (`contact.email`), a key of the attribute store, and a direction other than `'ASC'` and `'DESC'` throw a `TypeError` before the query. Where null sorts is up to the database.
 - A condition on a relation joins it without loading it. In a transaction with a `lock`, `findOneBy` throws a `TypeError` for one: a locking read must not join. On better-sqlite3 `transaction` takes no lock, so the same condition is joined there: run such code on your server too.
 - A malformed uuid on a uuid column throws the `AdapterError` of rapiq (`keyValueInvalid`) before the query, on every database. The primary key required to equal one matches nothing instead.
 - **`findMany` compares some values differently**, since rapiq binds them there:
@@ -148,6 +150,31 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
   | uuid | as given | in lower case, which misses an upper case one on better-sqlite3 |
 
 - A binary value needs `eq('hash', buffer)`: in a record it reads as an object of fields.
+
+### Update by id
+
+`updateById(id, patch)` runs one `UPDATE` through `persist`, on the manager of the repository (so inside its transaction, when it is bound to one), and answers whether a row has the id:
+
+```typescript
+const found = await articles.updateById(id, { views: 10 });
+```
+
+- **The patch takes the columns of the entity itself.** The primary column, a relation, a column of an embedded object, a key of the [attribute store](#attribute-store) and a column declared with `update: false` throw a `TypeError` before the statement. Set a reference by its column (`groupId`).
+- An update date is set and a version column counted up, as by every update of TypeORM. No hook of the repository runs (`saveRow` is not called), and a subscriber of TypeORM gets the event without an entity.
+- **On mysql a missed id costs a second statement.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
+- A [`TypeormAttributeRepository`](#attribute-repository) refuses it with a `TypeError`: a row is written through `save`, which encodes and checks its value.
+
+### Remove by id
+
+`removeById(id)` runs one `DELETE` through `persist`, on the manager of the repository, and answers whether it deleted a row:
+
+```typescript
+const removed = await articles.removeById(id);
+```
+
+- **The row is not read, so `beforeRemove` does not run**, and a subscriber of TypeORM gets the event without an entity. Use `remove(entity)` when the hook has to run.
+- **What depends on the row is left to the database**, as by `remove`: a foreign key with `onDelete: 'CASCADE'` takes the dependent rows along (the rows of an [attribute store](#attribute-store) go with their parent this way, nothing in the repository deletes them), and a row that is still referred to without such a rule throws `EntityRelationError`.
+- A [`TypeormAttributeRepository`](#attribute-repository) removes custom rows only: the id of an internal row answers `false`.
 
 ## Options
 
@@ -179,10 +206,10 @@ Protected methods to override or call in a subclass:
 | `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
-| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
+| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row (not before `removeById`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock?)` | call, override | The repository on another manager, public: `transaction` hands it to its callback, and you call it to bind the repository to [a transaction opened elsewhere](#a-transaction-opened-elsewhere). Override it for [repositories with dependencies](#repositories-with-dependencies). |
-| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |
+| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `insertRow` gets a copy of what `insert` was handed, which it completes and answers. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
@@ -225,11 +252,11 @@ class PublicArticleRepository extends ArticleRepository {
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
 - **`restrictQuery` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
-- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
+- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver, for a unique and for a foreign key violation. The conflict and the relation error hold that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
 
-`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityValidationError` when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension).
+`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityRelationError` (an `EntityValidationError`) when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension). A write the database refuses for a foreign key throws the same class with the driver error as `cause`: `save`, `insert` and `saveMany` for a reference to nothing (also when `validateRelations` passed and the row was deleted since), `remove` and `removeMany` for a row that is still referred to.
 
 To change a reference after `validateRelations` attached its entity, use `merge(entity, { groupId })`, which drops the outdated object. With `entity.groupId = id` typeorm stores the reference of the attached object.
 
@@ -590,7 +617,7 @@ await accountAttributes.save(accountAttributes.create({
 }));
 ```
 
-- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save` and `remove` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it.
+- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save`, `remove` and `removeById` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it, `removeById` answers `false`. `updateById` is refused for every row, see [Update by id](#update-by-id).
 - `save` and `insert` check the key and the value a row carries like a write of the store does; what an update leaves out is not checked again. A `null` value is stored here, while it deletes a key of the map.
 - A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.
