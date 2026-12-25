@@ -227,9 +227,11 @@ describe('repository/module: withManager', () => {
         expect(() => new Inheriting(repository, {}).bind(dataSource.manager, 'none')).toThrow(/withManager/);
         expect(() => new WithContext({ repository }).bind(dataSource.manager)).toThrow(/withManager/);
         expect(() => new WithOptionalDependency(repository).bind(dataSource.manager, 'none')).toThrow(/withManager/);
+        expect(() => new WithDependency(repository, {}).bind(dataSource.manager, 'none')).toThrow(TypeError);
     });
 
     it('should refuse a class whose constructor fails, with the error as cause', () => {
+        expect(() => new WithSource(dataSource).bind(dataSource.manager)).toThrow(TypeError);
         expect(() => new WithSource(dataSource).bind(dataSource.manager)).toThrow(expect.objectContaining({
             message: expect.stringContaining('withManager'),
             cause: expect.any(TypeError),

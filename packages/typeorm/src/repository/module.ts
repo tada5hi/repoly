@@ -344,6 +344,8 @@ export abstract class TypeormEntityRepository<
      * outside of the transaction. A constructor that declares more parameters
      * is refused, an optional one (`?`) included. One with a default value and
      * a rest parameter go unnoticed: the instance gets the default.
+     *
+     * @throws TypeError for a class the default can not build.
      */
     withManager(manager: EntityManager, lock: EntityRepositoryLockMode = this.options.lock ?? 'none'): this {
         const Constructor = this.constructor as new (repository: R) => this;
@@ -356,7 +358,7 @@ export abstract class TypeormEntityRepository<
             try {
                 repository = bindRepository(manager, this.repository);
             } catch (e) {
-                throw new Error(`${Constructor.name} has to override withManager: ${(e as Error).message}`, { cause: e });
+                throw new TypeError(`${Constructor.name} has to override withManager: ${(e as Error).message}`, { cause: e });
             }
 
             try {
@@ -367,7 +369,7 @@ export abstract class TypeormEntityRepository<
         }
 
         if (instance?.repository?.manager !== manager) {
-            throw new Error(
+            throw new TypeError(
                 `${Constructor.name} has to override withManager: its constructor does not take the typeorm repository alone.`,
                 cause ? { cause } : undefined,
             );

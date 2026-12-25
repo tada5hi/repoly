@@ -52,7 +52,7 @@ export function bindDataSource(manager: EntityManager): DataSource {
 /**
  * The typeorm repository on another manager, e.g. the one of a transaction.
  *
- * @throws Error when typeorm can not rebuild it: a subclass with a constructor of its own.
+ * @throws TypeError when typeorm can not rebuild it: a subclass with a constructor of its own.
  */
 export function bindRepository<R extends Repository<any>>(manager: EntityManager, repository: R): R {
     if (repository.manager === manager) {
@@ -72,7 +72,7 @@ export function bindRepository<R extends Repository<any>>(manager: EntityManager
         cause = e;
     }
 
-    throw new Error(
+    throw new TypeError(
         `typeorm can not rebuild ${repository.constructor.name} on another manager: its constructor does not take (target, manager, queryRunner).`,
         cause ? { cause } : undefined,
     );

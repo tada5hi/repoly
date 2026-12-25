@@ -359,7 +359,7 @@ class ArchiveRepository extends TypeormEntityRepository<Article> {
 }
 ```
 
-A constructor with more than one parameter and no override is refused with an error, also when the others are optional (`lock?`). Only a parameter with a default value and a rest parameter are not noticed: inside the transaction the first has its default and the second is empty.
+A constructor with more than one parameter and no override is refused with a `TypeError`, also when the others are optional (`lock?`). Only a parameter with a default value and a rest parameter are not noticed: inside the transaction the first has its default and the second is empty.
 
 ## Attribute store
 
