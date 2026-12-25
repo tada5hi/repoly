@@ -5,7 +5,6 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { isRowLockSupported } from 'typeorm-extension';
 import {
     defineEntityRepositoryContractSuite,
     defineEntityRepositoryPrimaryKeyContractSuite,
@@ -28,8 +27,6 @@ defineEntityRepositoryContractSuite({
             teardown: () => dataSource.destroy(),
         };
     },
-    // without row locks a transaction is a passthrough
-    capabilities: { rollback: isRowLockSupported(databaseType) },
 });
 
 defineEntityRepositoryPrimaryKeyContractSuite({

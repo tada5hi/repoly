@@ -13,6 +13,7 @@ import type {
 } from '@rapiq/core';
 import { eq } from '@rapiq/core';
 import type {
+    EntityRepositoryByIdOptions,
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
@@ -23,23 +24,27 @@ import type {
 } from 'repoly';
 import {
     EntityConflictError,
-    EntityValidationError,
+    EntityRelationError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityPatch,
 } from 'repoly';
 import type {
     DataSource,
     DeepPartial,
     EntityManager,
     FindOneOptions,
+    FindOptionsWhere,
     Repository,
     SelectQueryBuilder,
 } from 'typeorm';
+import { IsNull } from 'typeorm';
 import {
     EntityRelationLookupError,
+    isDatabaseForeignKeyViolationError,
     isDatabaseUniqueViolationError,
     isEntityUnique,
     isRowLockSupported,
@@ -50,11 +55,18 @@ import { saveWithAttributeStore } from '../attribute/save/module';
 import { carryAttributeStoreKeys, getAttributeParentMetadata } from '../attribute/store/helpers';
 import { applyFilters } from '../filters';
 import type { ApplyQueryOutput } from '../query';
-import { applyQuery, fetchMany, fetchOne } from '../query';
+import {
+    applyQuery,
+    boundQueryPagination,
+    fetchMany,
+    fetchOne,
+} from '../query';
 import { runInTransaction } from '../transaction';
+import { isMySQLFamily } from '../transaction/helpers';
 import {
     bindDataSource,
     bindRepository,
+    copyEntity,
     countConstructorParameters,
     dropOutdatedRelations,
     hasPrimaryKey,
@@ -62,9 +74,11 @@ import {
     rememberPrimaryKey,
     rememberProperties,
     resolveLockMode,
+    runQueued,
     saveEntities,
     saveEntity,
     translateWhereConditions,
+    writeStoredEntity,
 } from './helpers';
 import type { TypeormEntityRepositoryOptions } from './types';
 
@@ -97,8 +111,19 @@ export abstract class TypeormEntityRepository<
         this.options = options;
     }
 
+    /**
+     * The `maxLimit` of the schema (`options.query.schema`) holds for every
+     * query, built in code or decoded: one without a limit is paged at it.
+     *
+     * @throws EntityValidationError when the limit of the query is above it,
+     * or no positive integer.
+     * @throws TypeError when the schema is given by a name the registry of the
+     * options does not hold.
+     */
     async findMany(query?: QueryBuildInput<T> | IQuery): Promise<EntityRepositoryFindManyResult<T>> {
         const { alias } = this.options;
+        // before anything is read
+        const bounded = boundQueryPagination(defineEntityQuery<T>(query), this.options.query);
         const qb = this.repository.createQueryBuilder(alias);
 
         for (const property of this.primaryProperties) {
@@ -107,7 +132,7 @@ export abstract class TypeormEntityRepository<
 
         this.restrictQuery(qb);
 
-        const { pagination, complete } = this.applyQuery(qb, defineEntityQuery<T>(query));
+        const { pagination, complete } = this.applyQuery(qb, bounded);
         const { joinAttributes, havings } = qb.expressionMap;
 
         // one row per key already, and postgres reads the whole table to group it.
@@ -161,7 +186,10 @@ export abstract class TypeormEntityRepository<
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
-        const mode = resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type);
+        // a driver without row locks refuses the lock, so one class serves both
+        const mode = isRowLockSupported(this.dataSource) ?
+            resolveLockMode(this.options.lock ?? 'none', this.dataSource.options.type) :
+            undefined;
         const qb = this.createFiltersQueryBuilder(where, {
             take: 1,
             // postgres refuses to lock a join: load eager relations apart
@@ -188,7 +216,157 @@ export abstract class TypeormEntityRepository<
     }
 
     async insert(entity: T): Promise<T> {
-        return this.persist(() => this.insertRow(entity));
+        // the write completes the copy: the argument stays as it was
+        const copy = copyEntity(this.repository.metadata, entity);
+
+        return this.persist(() => this.insertRow(copy));
+    }
+
+    /**
+     * By default the row is read by its id and written as `save` writes it,
+     * in one transaction (the open one is joined) on the instance of
+     * `withManager`: the read takes a write lock where the driver has row
+     * locks, the patch is set on the entity it answers, and `saveRow` stores
+     * it through `persist`. So an override of `saveRow` and the attribute
+     * store run, and a subscriber of typeorm gets the entity and the stored
+     * one. `Repository.save` writes what changed: a patch that changes no
+     * value runs no UPDATE, and sets no update date and no version. It never
+     * inserts: the lock keeps the row, and an insert of the entity that was
+     * read is refused before its statement (`writeStoredEntity`). The
+     * statement of `load: false` then writes the patch and answers whether
+     * the row is there: `false` for one that is gone by then, `true` for one
+     * `Repository.save` did not find because its plain read answers from a
+     * snapshot (mysql, a row another transaction stored after the first
+     * plain read of this one). For that row `saveRow` stored nothing, and a
+     * subscriber of typeorm gets the event without an entity.
+     *
+     * With `load: false` it is one UPDATE through `persist`, on the manager
+     * of the repository, without a read. It sets an update date and counts a
+     * version column up, as every update of typeorm does. `saveRow` is not
+     * called, and a subscriber of typeorm gets the event without an entity.
+     * On mysql a driver configured to count changed rows (without its
+     * `FOUND_ROWS` flag) reports none for a row that holds the values
+     * already, and typeorm hands on nothing else of its answer. So when no
+     * row is reported there, a second statement reads whether the row exists,
+     * in a transaction with a share lock: a plain read answers from the snapshot.
+     *
+     * Both check the id and the patch before any statement. The patch takes
+     * the columns of the entity itself. A relation, a column of an embedded
+     * object, a key of the attribute store, a column declared with
+     * `update: false`, and a column typeorm writes itself (create, update and
+     * delete date, version) throw a `TypeError`.
+     *
+     * A soft-deleted row (one with a delete date) is not matched, as it is
+     * not found by a read: it is left as it is, and the answer is `false`.
+     *
+     * @throws TypeError as the contract, and by default for a class
+     * `withManager` can not build.
+     */
+    async updateById(id: string, patch: Partial<T>, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        const idCondition = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
+
+        if (!idCondition) {
+            return false;
+        }
+
+        const { deleteDateColumn } = this.repository.metadata;
+        // an UPDATE of typeorm matches a soft-deleted row, a read does not
+        const where = deleteDateColumn ?
+            ({ ...idCondition, [deleteDateColumn.propertyName]: IsNull() } as FindOptionsWhere<T>) :
+            idCondition;
+
+        if (Object.keys(values).length === 0) {
+            return this.existsCurrently(where);
+        }
+
+        if (options.load !== false) {
+            return this.persist(() => this.runBound(async (instance) => {
+                const entity = await instance.findOneForWrite(idCondition, false);
+
+                if (!entity) {
+                    return false;
+                }
+
+                Object.assign(entity, values);
+
+                const isStored = await writeStoredEntity(instance.dataSource, entity, () => instance.saveRow(entity));
+
+                // refused: the row is gone, or the read of `Repository.save` missed it in its snapshot
+                return isStored || instance.updateRow(where, values);
+            }));
+        }
+
+        return this.persist(() => this.updateRow(where, values));
+    }
+
+    /**
+     * By default the row is read by its id and removed as `remove` removes
+     * it, in one transaction (the open one is joined) on the instance of
+     * `withManager`: the read takes a write lock where the driver has row
+     * locks, `beforeRemove` runs for the entity it answers, and typeorm
+     * removes that entity, so its subscribers get the entity and the stored
+     * one. An id without a row answers `false` after the read. Of several
+     * callers one gets `true` and runs the hook: the others wait for the
+     * lock and find no row. On better-sqlite3 they wait in the process
+     * (`runQueued`), which holds for the callers of this method on one data
+     * source: a `remove` or a `load: false` that deletes the row between the
+     * read and the removal is not noticed, and both report the removal.
+     *
+     * With `load: false` it is one DELETE through `persist`, on the manager
+     * of the repository, without a read: `beforeRemove` does not run, and a
+     * subscriber of typeorm gets the event without an entity.
+     *
+     * What depends on the row is left to the database, as by `remove`: the
+     * rows of an attribute store go with their parent through the foreign
+     * key of the row entity (`onDelete: 'CASCADE'`), nothing here deletes
+     * them, and a row that is still referred to without such a rule is
+     * refused with an `EntityRelationError`.
+     *
+     * A soft-deleted row (one with a delete date) is deleted like any other
+     * and answers `true`, with and without the read: the statement is a
+     * DELETE, as the one of `remove`, and no delete date is set by either.
+     * The hook and the subscribers get such a row too.
+     *
+     * @throws TypeError as the contract, and by default for a class
+     * `withManager` can not build.
+     */
+    async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'A removal');
+
+        if (!where) {
+            return false;
+        }
+
+        if (options.load === false) {
+            const { affected } = await this.persist(() => this.repository.delete(where));
+
+            return !!affected;
+        }
+
+        const remove = () => this.persist(() => this.runBound(async (instance) => {
+            const entity = await instance.findOneForWrite(where, true);
+
+            if (!entity) {
+                return false;
+            }
+
+            // typeorm clears it, and the hook or a subscriber may keep the entity
+            const restore = rememberPrimaryKey(instance.repository.metadata, entity);
+
+            try {
+                await instance.beforeRemove(entity, instance.repository.manager);
+                await instance.repository.remove(entity);
+            } finally {
+                restore();
+            }
+
+            return true;
+        }));
+
+        return isRowLockSupported(this.dataSource) ?
+            remove() :
+            runQueued(this.dataSource, `${this.repository.metadata.name}:${id}`, remove);
     }
 
     async remove(entity: T): Promise<void> {
@@ -201,7 +379,7 @@ export abstract class TypeormEntityRepository<
      * chunk size has no effect. An override of `save` is not run: override this
      * as well.
      *
-     * On better-sqlite3 all or nothing holds for one write at a time: see `runBound`.
+     * On better-sqlite3 all or nothing holds for one write at a time: see `openTransaction`.
      */
     async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
         const chunkSize = resolveChunkSize(options);
@@ -259,7 +437,7 @@ export abstract class TypeormEntityRepository<
                 throw e;
             }
 
-            throw new EntityValidationError({
+            throw new EntityRelationError({
                 message: `The ${e.relation} of the ${this.options.entity} does not exist.`,
                 cause: e,
             });
@@ -308,31 +486,30 @@ export abstract class TypeormEntityRepository<
      * first failure, and a `save` still running then can store its row after
      * the rollback (seen on mysql).
      *
-     * On a driver without row locks (better-sqlite3) `fn` runs on this
-     * instance without a transaction, and a throw undoes nothing: the driver
-     * shares one connection, so a transaction would nest as a savepoint in
-     * whatever else runs on it.
+     * A driver without row locks (better-sqlite3) shares one connection, and a
+     * transaction covers everything that runs on it. There `fn` joins the one
+     * that is open on the connection, whoever opened it, and opens one
+     * otherwise; `join: false` nests a savepoint in the open one. No read
+     * locks. Transactions that run in parallel are not kept apart: unless the
+     * caller serializes them, they share one commit and one rollback (the
+     * ones of the transaction that was opened first), and what a callback
+     * writes after that commit is stored by itself.
      */
     async transaction<O>(
         fn: (repository: this) => Promise<O>,
         options: EntityRepositoryTransactionOptions = {},
     ): Promise<O> {
-        if (!isRowLockSupported(this.dataSource)) {
-            return fn(this);
-        }
-
         const { lock = this.options.lock ?? 'none', join } = options;
 
-        return runInTransaction(
-            this.repository.manager,
-            (manager) => fn(this.withManager(manager, lock)),
-            join,
-        );
+        return this.openTransaction((manager) => fn(this.withManager(manager, lock)), join);
     }
 
     /**
-     * The instance a transaction hands its callback: this repository on
-     * another manager, whose single-row reads take the lock.
+     * This repository on another manager, whose single-row reads take the
+     * lock: the instance a transaction hands its callback. Call it to bind
+     * the repository to a transaction opened elsewhere (`manager` of
+     * `dataSource.transaction`), next to the other repositories that write
+     * in it. `lock` is the one of the options by default.
      *
      * The default calls the constructor with the typeorm repository alone and
      * hands the instance the options of this one.
@@ -342,8 +519,10 @@ export abstract class TypeormEntityRepository<
      * outside of the transaction. A constructor that declares more parameters
      * is refused, an optional one (`?`) included. One with a default value and
      * a rest parameter go unnoticed: the instance gets the default.
+     *
+     * @throws TypeError for a class the default can not build.
      */
-    protected withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+    withManager(manager: EntityManager, lock: EntityRepositoryLockMode = this.options.lock ?? 'none'): this {
         const Constructor = this.constructor as new (repository: R) => this;
         const isBuildable = countConstructorParameters(Constructor) === 1;
         let repository: R | undefined;
@@ -354,7 +533,7 @@ export abstract class TypeormEntityRepository<
             try {
                 repository = bindRepository(manager, this.repository);
             } catch (e) {
-                throw new Error(`${Constructor.name} has to override withManager: ${(e as Error).message}`, { cause: e });
+                throw new TypeError(`${Constructor.name} has to override withManager: ${(e as Error).message}`, { cause: e });
             }
 
             try {
@@ -365,7 +544,7 @@ export abstract class TypeormEntityRepository<
         }
 
         if (instance?.repository?.manager !== manager) {
-            throw new Error(
+            throw new TypeError(
                 `${Constructor.name} has to override withManager: its constructor does not take the typeorm repository alone.`,
                 cause ? { cause } : undefined,
             );
@@ -483,13 +662,21 @@ export abstract class TypeormEntityRepository<
     /**
      * Run a write. A unique index refusing the row is answered with a
      * conflict: the losing side of a race `checkUniqueness` can not close.
+     * A foreign key refusing it (a reference to nothing, a removal of a row
+     * that is still referred to) is answered with an `EntityRelationError`.
      * Every write a subclass adds has to go through here.
      */
     protected async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            throw isDatabaseUniqueViolationError(e) ? this.createConflictError(e) : e;
+            if (isDatabaseUniqueViolationError(e)) {
+                throw this.createConflictError(e);
+            }
+
+            throw isDatabaseForeignKeyViolationError(e) ?
+                new EntityRelationError({ entity: this.options.entity, cause: e }) :
+                e;
         }
     }
 
@@ -498,7 +685,7 @@ export abstract class TypeormEntityRepository<
         return this.writeRow(entity, (repository) => saveEntity(repository, entity));
     }
 
-    /** The write of `insert`, run by `persist`. */
+    /** The write of `insert`, run by `persist` on a copy of the argument, which it completes and answers. */
     protected async insertRow(entity: T): Promise<T> {
         return this.writeRow(entity, (repository) => insertEntity(repository, entity), true);
     }
@@ -533,8 +720,9 @@ export abstract class TypeormEntityRepository<
     /* eslint-disable @typescript-eslint/no-unused-vars -- the hooks declare what an override receives */
 
     /**
-     * Runs before a row is removed, e.g. to remove the rows that depend on it,
-     * in the transaction of the removal: when the row is refused, what the hook
+     * Runs before a row is removed (by `remove`, `removeMany`, and
+     * `removeById` unless it is called with `load: false`), e.g. to remove
+     * the rows that depend on it, in the transaction of the removal: when the row is refused, what the hook
      * wrote is undone. It runs on the instance of `withManager`, as a callback
      * of `transaction` does, so write through `this.repository` or `manager`,
      * which is the one of it, and keep no state on the instance.
@@ -589,6 +777,69 @@ export abstract class TypeormEntityRepository<
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
     }
 
+    /**
+     * Whether a property is a column of the entity itself: no relation (the
+     * join column typeorm adds for one without a column of its own is
+     * virtual), no computed one (`@VirtualColumn`), no key of the attribute
+     * store. Only such a name may reach a statement as an identifier.
+     */
+    protected isStoredProperty(property: string): boolean {
+        const { metadata } = this.repository;
+
+        return !metadata.findRelationWithPropertyPath(property) &&
+            metadata.columns.some((column) => (
+                column.propertyPath === property && !column.isVirtual && !column.isVirtualProperty
+            ));
+    }
+
+    /**
+     * Whether `updateById` may set a property: a column of the entity itself
+     * that is neither primary, nor declared with `update: false`, nor written
+     * by typeorm (create, update and delete date, version).
+     */
+    protected isUpdatableProperty(property: string): boolean {
+        const column = this.repository.metadata.findColumnWithPropertyPath(property);
+
+        if (!column || !column.isUpdate || column.isPrimary) {
+            return false;
+        }
+
+        const isManaged = column.isCreateDate || column.isUpdateDate || column.isDeleteDate || column.isVersion;
+
+        return !isManaged && this.isStoredProperty(property);
+    }
+
+    /**
+     * The condition of `updateById` and `removeById`, for their read and for
+     * their single statement, undefined when no row can have the id. A
+     * repository that serves a part of the rows narrows it in an override.
+     *
+     * @throws TypeError when the entity has no single primary property, or the id is no string.
+     */
+    protected buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity} has ${this.primaryProperties.length}.`,
+            );
+        }
+
+        // any other value would reach the statement: mysql compares the number 0 with text as equal
+        if (typeof id !== 'string') {
+            throw new TypeError(`The ${primaryProperty} is no string.`);
+        }
+
+        if (!this.isId(id)) {
+            return undefined;
+        }
+
+        // typeorm reads the value of an embedded column (`key.code`) from the nested object
+        return primaryProperty
+            .split('.')
+            .reduceRight<unknown>((value, key) => ({ [key]: value }), id) as FindOptionsWhere<T>;
+    }
+
     /** Whether a value can be one of the single primary property, by `options.isId`. */
     protected get isId(): (value: string) => boolean {
         return this.options.isId ?? isUUID;
@@ -639,6 +890,70 @@ export abstract class TypeormEntityRepository<
         return entity;
     }
 
+    /**
+     * The single statement of `updateById`: whether a row matches, which gets
+     * the values. On the mysql family `affected` may count the rows changed,
+     * so a report of none is followed by a read.
+     */
+    private async updateRow(where: FindOptionsWhere<T>, values: Parameters<R['update']>[1]): Promise<boolean> {
+        const { affected } = await this.repository.update(where, values);
+
+        if (affected) {
+            return true;
+        }
+
+        return isMySQLFamily(this.dataSource.options.type) && this.existsCurrently(where);
+    }
+
+    /**
+     * Whether a row matches now, as a write would see it. In a transaction on
+     * mysql (REPEATABLE READ) a plain read answers from the snapshot, which
+     * may hold a row another transaction removed since: a locking read does not.
+     */
+    private async existsCurrently(where: FindOptionsWhere<T>): Promise<boolean> {
+        const { manager } = this.repository;
+
+        // typeorm refuses a locking read outside of a transaction, where a plain one is
+        // current, and on a driver without row locks, which has no snapshot either
+        if (!manager.queryRunner?.isTransactionActive || !isRowLockSupported(this.dataSource)) {
+            return this.repository.existsBy(where);
+        }
+
+        const rows = await this.repository
+            .createQueryBuilder(this.options.alias)
+            .select('1')
+            .where(where)
+            .setLock('pessimistic_read')
+            .getRawMany();
+
+        return rows.length > 0;
+    }
+
+    /**
+     * The row of a write by id, read with a write lock where the driver has
+     * row locks, in the transaction of the write. By the condition of
+     * `buildIdCondition`, not through `findOneBy`: a removal matches a
+     * soft-deleted row, as its DELETE does. An update loads no eager
+     * relation: its object would win over a reference value of the patch.
+     */
+    private async findOneForWrite(where: FindOptionsWhere<T>, isRemoval: boolean): Promise<T | null> {
+        const mode = isRowLockSupported(this.dataSource) ?
+            resolveLockMode(isRemoval ? 'write' : 'write-non-key', this.dataSource.options.type) :
+            undefined;
+
+        return this.repository
+            .createQueryBuilder(this.options.alias)
+            .setFindOptions({
+                where,
+                take: 1,
+                withDeleted: isRemoval,
+                loadEagerRelations: isRemoval,
+                // postgres refuses to lock a join: load eager relations apart
+                ...(mode ? { lock: { mode }, relationLoadStrategy: 'query' } : {}),
+            })
+            .getOne();
+    }
+
     /** Whether a row can be the one of the entity. Typeorm refuses an entity without its key. */
     private isRemovable(entity: T): boolean {
         const { metadata } = this.repository;
@@ -661,18 +976,18 @@ export abstract class TypeormEntityRepository<
         try {
             // the transaction of typeorm is enough, and the class may be one `withManager` can not build
             if (this.beforeRemove === TypeormEntityRepository.prototype.beforeRemove) {
-                await this.repository.remove(removable, { chunk });
+                await this.persist(() => this.repository.remove(removable, { chunk }));
 
                 return;
             }
 
-            await this.runBound(async (instance) => {
+            await this.persist(() => this.runBound(async (instance) => {
                 for (const entity of removable) {
                     await instance.beforeRemove(entity, instance.repository.manager);
                 }
 
                 await instance.repository.remove(removable, { chunk });
-            });
+            }));
         } finally {
             restores.forEach((restore) => restore());
         }
@@ -681,25 +996,33 @@ export abstract class TypeormEntityRepository<
     /**
      * Run a write of several statements in a transaction, joined when one is
      * open, on the instance bound to it.
-     *
-     * Other than `runInTransaction` it opens one on better-sqlite3 too, whose
-     * only connection every flow shares, by the rule of `save` and `remove` of
-     * typeorm: one that any flow has open is joined. Another one next to it
-     * fails or nests in it. So parallel writes there share a commit and a rollback.
      */
     private async runBound<O>(fn: (instance: this) => Promise<O>): Promise<O> {
         const { manager } = this.repository;
-        const run = (transaction: EntityManager) => fn(transaction === manager ?
+
+        return this.openTransaction((transaction) => fn(transaction === manager ?
             this :
-            this.withManager(transaction, this.options.lock ?? 'none'));
+            this.withManager(transaction, this.options.lock ?? 'none')));
+    }
+
+    /**
+     * `runInTransaction` on the manager of the repository, which opens one on
+     * better-sqlite3 too. Every flow shares the only connection there, so it
+     * follows `save` and `remove` of typeorm: a transaction that any flow has
+     * open is joined, since another one next to it fails. Parallel
+     * writes there share a commit and a rollback.
+     */
+    private async openTransaction<O>(fn: (manager: EntityManager) => Promise<O>, join: boolean = true): Promise<O> {
+        const { manager } = this.repository;
 
         if (isRowLockSupported(this.dataSource)) {
-            return runInTransaction(manager, run);
+            return runInTransaction(manager, fn, join);
         }
 
         const { isTransactionActive } = manager.queryRunner ?? this.dataSource.createQueryRunner();
 
-        return isTransactionActive ? run(manager) : manager.transaction(run);
+        // on an open transaction typeorm sets a savepoint
+        return isTransactionActive && join ? fn(manager) : manager.transaction(fn);
     }
 
     /** With an attribute store, the row and its attribute rows are written in one transaction. */

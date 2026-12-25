@@ -45,12 +45,22 @@ function buildData(data: Partial<ContractEntity> = {}): ContractEntity {
     };
 }
 
+/** What is no id, built from the id of a stored row: a write by id refuses it. */
+const NON_STRING_IDS: [name: string, build: (id: string) => unknown][] = [
+    ['undefined', () => undefined],
+    ['null', () => null],
+    ['zero', () => 0],
+    ['a number', () => 1],
+    ['a boolean', () => true],
+    ['a list', (id) => [id]],
+    ['an object', (id) => ({ id })],
+    ['an object that prints as the id', (id) => ({ toString: () => id })],
+];
+
 /**
  * Specify the behaviour `IEntityRepository` promises, for one implementation.
  */
 export function defineEntityRepositoryContractSuite(options: EntityRepositoryContractSuiteOptions): void {
-    const { rollback = true } = options.capabilities ?? {};
-
     describe(`entity repository contract: ${options.name}`, () => {
         let context: EntityRepositoryContractContext | undefined;
         let repository: IEntityRepository<ContractEntity>;
@@ -238,6 +248,18 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
 
                 expect(inserted).toEqual(buildData({ id }));
                 expect(await repository.findOneById(id)).toEqual(inserted);
+            });
+
+            it('should answer a copy and leave the entity it is handed as it was', async () => {
+                const entity = Object.freeze(repository.create({ name: 'foo' }));
+                const before = Object.entries(entity);
+
+                const inserted = await repository.insert(entity);
+
+                expect(inserted).not.toBe(entity);
+                expect(Object.getPrototypeOf(inserted)).toBe(Object.getPrototypeOf(entity));
+                expect(inserted).toEqual(buildData({ id: inserted.id }));
+                expect(Object.entries(entity)).toEqual(before);
             });
 
             it('should throw on a stored id and leave the row unchanged', async () => {
@@ -846,7 +868,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 })).rejects.toBe(error);
             });
 
-            it.runIf(rollback)('should undo every write when the callback throws', async () => {
+            it('should undo every write when the callback throws', async () => {
                 const updated = await store({ name: 'updated' });
                 const removed = await store({ name: 'removed' });
                 const error = new Error('foo');
@@ -964,7 +986,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
-            it.runIf(rollback)('should undo a write of many entities with the transaction', async () => {
+            it('should undo a write of many entities with the transaction', async () => {
                 const data = await store({ name: 'a' });
                 const error = new Error('foo');
 
@@ -978,7 +1000,7 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findManyBy({})).toEqual([data]);
             });
 
-            it.runIf(rollback)('should undo a nested transaction with the outer one', async () => {
+            it('should undo a nested transaction with the outer one', async () => {
                 const error = new Error('foo');
 
                 await expect(repository.transaction(async (tx) => {
@@ -990,6 +1012,283 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 })).rejects.toBe(error);
 
                 expect(await repository.findManyBy({})).toEqual([]);
+            });
+        });
+
+        describe('updateById', () => {
+            it('should set the properties of the patch and leave the others', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+                const other = await store({ name: 'other', value: 'old' });
+
+                expect(await repository.updateById(data.id, { name: 'bar', value: 'new' })).toBe(true);
+
+                expect(await repository.findOneById(data.id)).toEqual({
+                    ...data,
+                    name: 'bar',
+                    value: 'new',
+                });
+                expect(await repository.findOneById(other.id)).toEqual(other);
+            });
+
+            it('should never insert', async () => {
+                const data = await store();
+
+                expect(await repository.updateById(randomUUID(), { name: 'bar' })).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should answer true when the row holds the values already', async () => {
+                const data = await store({ value: 'same' });
+
+                expect(await repository.updateById(data.id, { name: data.name, value: 'same' })).toBe(true);
+                expect(await repository.updateById(data.id, { value: 'same' })).toBe(true);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it('should leave an undefined property alone and set null', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+
+                expect(await repository.updateById(data.id, { scopeId: undefined, value: null })).toBe(true);
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: null });
+            });
+
+            it('should answer whether the row exists for a patch without a defined property', async () => {
+                const data = await store({ value: 'old' });
+
+                expect(await repository.updateById(data.id, {})).toBe(true);
+                expect(await repository.updateById(data.id, { name: undefined, id: undefined })).toBe(true);
+                expect(await repository.updateById(randomUUID(), {})).toBe(false);
+                expect(await repository.updateById(randomUUID(), { value: undefined })).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should answer false for an id no row can have', async () => {
+                const data = await store();
+
+                expect(await repository.updateById('foo', { name: 'bar' })).toBe(false);
+                expect(await repository.updateById('foo', {})).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.each(NON_STRING_IDS)('should refuse %s as id before anything is written', async (_name, build) => {
+                const data = await store();
+                const id = build(data.id) as string;
+
+                await expect(repository.updateById(id, { name: 'bar' })).rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(id, {})).rejects.toBeInstanceOf(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.each([
+                ['the primary property', { id: randomUUID() }],
+                ['the primary property next to another one', { name: 'bar', id: randomUUID() }],
+                ['a property the entity does not have', { name: 'bar', foo: 'bar' }],
+                ['the object of a relation', { name: 'bar', scope: { id: 'a' } }],
+                ['a path', { name: 'bar', 'scope.id': 'a' }],
+                ['an expression', { 'name = \'x\', value': 'bar' }],
+                ['a function as a value', { name: () => 'bar' }],
+                ['the prototype', JSON.parse('{"__proto__":{"value":"bar"}}')],
+            ])('should refuse a patch that names %s before anything is written', async (_name, patch) => {
+                const data = await store();
+
+                await expect(repository.updateById(data.id, patch as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                // also where no row has the id, or can have it
+                await expect(repository.updateById(randomUUID(), patch as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById('foo', patch as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should refuse a patch that is no object', async () => {
+                const data = await store();
+
+                await expect(repository.updateById(data.id, null as unknown as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(data.id, ['name'] as unknown as Partial<ContractEntity>))
+                    .rejects.toBeInstanceOf(TypeError);
+            });
+
+            it('should throw when it violates the unique key', async () => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({ name: 'bar', scopeId: 'a' });
+
+                await expect(repository.updateById(data.id, { name: 'foo' })).rejects.toBeInstanceOf(EntityConflictError);
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+
+            it.each([
+                ['with a read of the entity', { load: true }],
+                ['without one', { load: false }],
+                ['by default', {}],
+            ])('should answer and store the same %s', async (_name, options) => {
+                await store({ scopeId: 'a' });
+
+                const data = await store({
+                    name: 'bar', 
+                    scopeId: 'a', 
+                    value: 'old', 
+                });
+
+                expect(await repository.updateById(data.id, { value: 'new', scopeId: undefined }, options)).toBe(true);
+                expect(await repository.updateById(data.id, { value: 'new' }, options)).toBe(true);
+                expect(await repository.updateById(data.id, {}, options)).toBe(true);
+                expect(await repository.updateById(randomUUID(), { value: 'new' }, options)).toBe(false);
+                expect(await repository.updateById(randomUUID(), {}, options)).toBe(false);
+                expect(await repository.updateById('foo', { value: 'new' }, options)).toBe(false);
+
+                await expect(repository.updateById(data.id, { id: randomUUID() }, options))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(0 as unknown as string, { value: 'new' }, options))
+                    .rejects.toBeInstanceOf(TypeError);
+                await expect(repository.updateById(data.id, { name: 'foo' }, options))
+                    .rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'new' });
+                expect(await repository.findManyBy({})).toHaveLength(2);
+
+                const result = await repository.transaction(async (tx) => [
+                    await tx.updateById(data.id, { value: null }, options),
+                    (await tx.findOneById(data.id))?.value,
+                ]);
+
+                expect(result).toEqual([true, null]);
+            });
+
+            it('should update in a transaction, which reads what it wrote', async () => {
+                const data = await store({ value: 'old' });
+
+                const result = await repository.transaction(async (tx) => {
+                    const updated = await tx.updateById(data.id, { value: 'new' });
+                    const entity = await tx.findOneById(data.id);
+
+                    return [updated, entity?.value];
+                });
+
+                expect(result).toEqual([true, 'new']);
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: 'new' });
+            });
+
+            it('should undo the update when the transaction fails', async () => {
+                const data = await store({ value: 'old' });
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.updateById(data.id, { value: 'new' });
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findOneById(data.id)).toEqual(data);
+            });
+        });
+
+        describe('removeById', () => {
+            it('should remove the row and answer that it did', async () => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+
+                expect(await repository.removeById(data.id)).toBe(true);
+
+                expect(await repository.findOneById(data.id)).toBeNull();
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it('should answer false for a row that is not stored', async () => {
+                const data = await store();
+
+                expect(await repository.removeById(randomUUID())).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+
+                expect(await repository.removeById(data.id)).toBe(true);
+                expect(await repository.removeById(data.id)).toBe(false);
+            });
+
+            it('should answer true to one of two callers that remove the same row', async () => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+
+                const results = await Promise.all([
+                    repository.removeById(data.id),
+                    repository.removeById(data.id),
+                    repository.removeById(data.id),
+                ]);
+
+                expect(results.filter((result) => result)).toHaveLength(1);
+                expect(await repository.findManyBy({})).toEqual([other]);
+            });
+
+            it('should answer false for an id no row can have', async () => {
+                const data = await store();
+
+                expect(await repository.removeById('foo')).toBe(false);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.each(NON_STRING_IDS)('should refuse %s as id before anything is removed', async (_name, build) => {
+                const data = await store();
+
+                await expect(repository.removeById(build(data.id) as string)).rejects.toBeInstanceOf(TypeError);
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it.each([
+                ['with a read of the entity', { load: true }],
+                ['without one', { load: false }],
+                ['by default', {}],
+            ])('should answer and remove the same %s', async (_name, options) => {
+                const data = await store();
+                const other = await store({ name: 'bar' });
+                const third = await store({ name: 'baz' });
+
+                expect(await repository.removeById(randomUUID(), options)).toBe(false);
+                expect(await repository.removeById('foo', options)).toBe(false);
+                await expect(repository.removeById(0 as unknown as string, options)).rejects.toBeInstanceOf(TypeError);
+                expect(await repository.removeById(data.id, options)).toBe(true);
+                expect(await repository.removeById(data.id, options)).toBe(false);
+
+                const results = await Promise.all([
+                    repository.removeById(other.id, options),
+                    repository.removeById(other.id, options),
+                ]);
+
+                expect(results.filter((result) => result)).toHaveLength(1);
+
+                const result = await repository.transaction(async (tx) => [
+                    await tx.removeById(third.id, options),
+                    await tx.removeById(third.id, options),
+                ]);
+
+                expect(result).toEqual([true, false]);
+                expect(await repository.findManyBy({})).toEqual([]);
+            });
+
+            it('should remove in a transaction, which reads what it removed', async () => {
+                const data = await store();
+
+                const result = await repository.transaction(async (tx) => {
+                    const removed = await tx.removeById(data.id);
+
+                    return [removed, await tx.findOneById(data.id), await tx.removeById(data.id)];
+                });
+
+                expect(result).toEqual([true, null, false]);
+                expect(await repository.findManyBy({})).toEqual([]);
+            });
+
+            it('should undo the removal when the transaction fails', async () => {
+                const data = await store();
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.removeById(data.id);
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findManyBy({})).toEqual([data]);
             });
         });
     });

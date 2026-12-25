@@ -7,7 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions } from 'repoly';
+import type { EntityRepositoryByIdOptions, EntityRepositoryChunkOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -15,6 +15,7 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
+    resolveEntityPatch,
 } from 'repoly';
 import type {
     EntityManager,
@@ -23,7 +24,12 @@ import type {
     SelectQueryBuilder,
 } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
-import { bindRepository, insertEntity, resolveLockMode } from '../../repository/helpers';
+import {
+    bindRepository,
+    insertEntity,
+    resolveLockMode,
+    writeStoredEntity,
+} from '../../repository/helpers';
 import { TypeormEntityRepository } from '../../repository/module';
 import { runInTransaction } from '../../transaction/module';
 import { createAttributeCapacityError, readAttributeParent } from '../capacity/module';
@@ -35,6 +41,7 @@ import {
     assertAttributeCustomValue,
     buildAttributeScope,
     getAttributeCustomKeysMax,
+    getAttributeScopeProperties,
 } from '../store/helpers';
 import type { TypeormAttributeRepositoryOptions } from './types';
 
@@ -57,14 +64,30 @@ const decoded = new WeakSet<object>();
  * ones of its parent, whatever the row carries.
  *
  * A write locks the parent row first and counts its custom rows under that
- * lock, in a transaction of its own or the one that is open (on
- * better-sqlite3 in none, the bound is racy there). `save` of a row with an
+ * lock, in a transaction of its own or the one that is open. On
+ * better-sqlite3 it takes no lock and opens no transaction: its statements
+ * run in the one that is open on the connection (the one of `transaction`
+ * or `saveMany` of a repository), and in none otherwise. The bound is racy
+ * there either way. `save` of a row with an
  * id updates it and refuses one that is not stored any more
  * (`EntityNotFoundError`); what such a row leaves out (its value, its
  * parent) stays as it is stored. A new row has to name its parent, which has
  * to be stored. `insert`
  * stores a row with an id of its own. The row a write answers is the stored
  * one, read back in the transaction.
+ *
+ * In a transaction on a driver with row locks the stored row of an update
+ * is read with a lock, before and after its write: on mysql (REPEATABLE
+ * READ) a plain read answers from the snapshot of the transaction, which
+ * misses a row another one stored since. `Repository.save` reads plainly
+ * and would insert such a row: the insert is refused and one UPDATE writes
+ * the columns that differ, for which a subscriber of typeorm gets the event
+ * without an entity. An update that leaves the parent out locks such a row
+ * before its parent, the inverse of every other write: name the parent
+ * where a concurrent writer of it may hold the parent.
+ *
+ * `removeById` reads the row as it is stored: an override of `beforeRemove`
+ * gets it without its value decoded.
  *
  * A subclass that overrides `restrictQuery`, `extendOne` or `extendMany` has to
  * call `super`. A lookup by name answers null unless `nameProperty` is set: a
@@ -97,6 +120,50 @@ export abstract class TypeormAttributeRepository<
         return entities.map((entity) => this.decode(entity));
     }
 
+    /**
+     * The write of `save` for a row that carries the id and the patch: it
+     * locks the parent, reads the stored row under that lock, checks and
+     * encodes the value, and leaves what the patch does not name as it is
+     * stored. A row that is not stored (any more), and an internal one,
+     * answers `false`; none is inserted. A row another transaction stored
+     * after the first plain read of the open one (mysql, whose plain reads
+     * answer from a snapshot) is updated like any other: see `save`. The
+     * patch takes the name, the value and the parent. What the write sets
+     * itself (`kind`, `valueType`, `valueHash`, the scope properties) throws
+     * a `TypeError`.
+     *
+     * `load: false` is not served: one UPDATE would store a value without
+     * its encoding, its hash and the checks under the lock of the parent.
+     *
+     * @throws TypeError as the contract, and always with `load: false`.
+     */
+    override async updateById(id: string, patch: Partial<T>, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        if (options.load === false) {
+            throw new TypeError(`The ${this.options.entity} can not be updated by id without loading it: its value is encoded by save.`);
+        }
+
+        const where = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => this.isUpdatableProperty(property));
+
+        // answers whether the custom row exists
+        if (!where || Object.keys(values).length === 0) {
+            return super.updateById(id, {});
+        }
+
+        try {
+            await this.persist(() => this.saveRow({ ...values, id } as T));
+
+            return true;
+        } catch (e) {
+            // the stored row is read under the lock of the parent, and refused when it is gone then or by the write
+            if (e instanceof EntityNotFoundError) {
+                return false;
+            }
+
+            throw e;
+        }
+    }
+
     /** An internal row is ignored like one that is not stored. */
     override async remove(entity: T): Promise<void> {
         await this.removeMany([entity]);
@@ -116,6 +183,23 @@ export abstract class TypeormAttributeRepository<
         }
 
         await super.removeMany(custom, options);
+    }
+
+    /** The name, the value and the parent: every other column is set by the write itself. */
+    protected override isUpdatableProperty(property: string): boolean {
+        const written = ['kind', 'valueType', 'valueHash', ...getAttributeScopeProperties(this.options.store).map(([, to]) => to)];
+
+        return !written.includes(property) && super.isUpdatableProperty(property);
+    }
+
+    /**
+     * An internal row is not removed by `removeById`, with and without its
+     * read: the condition names the custom rows alone.
+     */
+    protected override buildIdCondition(id: string, action: string): FindOptionsWhere<T> | undefined {
+        const where = super.buildIdCondition(id, action);
+
+        return where && ({ ...where, kind: AttributeKind.CUSTOM } as FindOptionsWhere<T>);
     }
 
     protected override async saveRow(entity: T): Promise<T> {
@@ -184,7 +268,7 @@ export abstract class TypeormAttributeRepository<
         // would fix the snapshot on mysql
         const givenParentId = hasParent ?
             record[foreignKey] :
-            (await this.findStoredRow(this.repository, entity.id, false))[foreignKey];
+            (await this.findStoredParentRow(entity.id))[foreignKey];
 
         const run = async (transaction: EntityManager): Promise<T> => {
             const repository: Repository<T> = bindRepository(transaction, this.repository);
@@ -192,7 +276,7 @@ export abstract class TypeormAttributeRepository<
             // the first read of the transaction, when this write opened it
             let parentId = givenParentId;
             let parent = await readAttributeParent(transaction, store, parentId);
-            const current = isUpdate ? await this.findStoredRow(repository, entity.id, hasLocks) : undefined;
+            const current = isUpdate ? await this.findStoredRow(repository, entity.id, { lock: hasLocks, hash: true }) : undefined;
 
             if (current && hasValue) {
                 assertAttributeCustomValue(store, entity.value, current);
@@ -254,11 +338,35 @@ export abstract class TypeormAttributeRepository<
                 ...buildAttributeScope(store, parent),
                 kind: AttributeKind.CUSTOM,
             } as T;
-            const { id } = isInsert ? await insertEntity(repository, row) : await repository.save(row);
+            let isStored = true;
+
+            if (isInsert) {
+                await insertEntity(repository, row);
+            } else if (current) {
+                // typeorm inserts a row it does not find: without a row lock another
+                // flow may have removed the stored one since it was read
+                isStored = await writeStoredEntity(manager.dataSource, row, () => repository.save(row));
+
+                // refused under the lock of the row: it is stored, and the plain read
+                // of `Repository.save` missed it in the snapshot of the transaction (mysql)
+                if (!isStored && hasLocks) {
+                    await this.updateStoredRow(repository, current, row);
+                    isStored = true;
+                }
+            } else {
+                await repository.save(row);
+            }
+
+            if (!isStored) {
+                throw new EntityNotFoundError({ entity: this.options.entity });
+            }
+
+            const { id } = row;
 
             // the answer is the stored row: what `save` of typeorm hands back
-            // holds null for each nullable column the caller left out
-            return repository.findOneOrFail({ where: { id } as FindOptionsWhere<T>, loadEagerRelations: false });
+            // holds null for each nullable column the caller left out. Under a lock,
+            // since a plain read misses a row that is not in the snapshot (mysql)
+            return this.findStoredRow(repository, id, { lock: hasLocks, hash: false });
         };
 
         // the locks, the reads and the write share one transaction
@@ -271,33 +379,99 @@ export abstract class TypeormAttributeRepository<
     }
 
     /**
-     * The stored row of an update, with the hash no read selects, which the
-     * write compares. `save` of typeorm inserts a row it does not find: a
-     * stale update of a row deleted meanwhile would add a key past the count,
-     * so the row is read under the lock of the parent and a missing one
-     * refused.
+     * The stored row of an update that names no parent, read for its parent
+     * before the transaction of the write opens. In a transaction that is
+     * open already a plain read answers from its snapshot on mysql
+     * (REPEATABLE READ), so a row it misses is read again with a lock, which
+     * answers what is committed. That one read takes the lock of the row
+     * before the one of its parent: a writer that holds the parent and waits
+     * for the row deadlocks with it, and the database aborts one. Naming the
+     * parent keeps the order.
+     */
+    private async findStoredParentRow(id: string): Promise<T & Record<string, any>> {
+        const { manager } = this.repository;
+        const current = await this.readStoredRow(this.repository, id, { lock: false, hash: false });
+
+        // typeorm refuses a locking read outside of a transaction, where a plain one is current
+        if (current || !manager.queryRunner?.isTransactionActive || !isRowLockSupported(manager.dataSource)) {
+            return this.requireStoredRow(current);
+        }
+
+        return this.findStoredRow(this.repository, id, { lock: true, hash: false });
+    }
+
+    /**
+     * The stored row of an update, on request with the hash no read selects,
+     * which the write compares. `save` of typeorm inserts a row it does not
+     * find: a stale update of a row deleted meanwhile would add a key past
+     * the count, so the row is read under the lock of the parent and a
+     * missing one refused. With `lock` it has to run in a transaction, on a
+     * driver with row locks.
      */
     private async findStoredRow(
         repository: Repository<T>,
         id: string,
-        lock: boolean,
+        options: { lock: boolean, hash: boolean },
     ): Promise<T & Record<string, any>> {
-        const mode = resolveLockMode(lock ? 'write-non-key' : 'none', repository.manager.dataSource.options.type);
+        return this.requireStoredRow(await this.readStoredRow(repository, id, options));
+    }
+
+    private requireStoredRow(row: T | null): T & Record<string, any> {
+        if (!row) {
+            throw new EntityNotFoundError({ entity: this.options.entity });
+        }
+
+        return row;
+    }
+
+    /** The custom row of an id as it is stored, never an internal one. */
+    private async readStoredRow(
+        repository: Repository<T>,
+        id: string,
+        options: { lock: boolean, hash: boolean },
+    ): Promise<T | null> {
+        const mode = resolveLockMode(options.lock ? 'write-non-key' : 'none', repository.manager.dataSource.options.type);
         const qb = repository.createQueryBuilder('attribute')
-            .addSelect('attribute.valueHash')
             .where('attribute.id = :id', { id })
             .andWhere('attribute.kind = :kind', { kind: AttributeKind.CUSTOM });
+
+        if (options.hash) {
+            qb.addSelect('attribute.valueHash');
+        }
 
         if (mode) {
             qb.setLock(mode);
         }
 
-        const current = await qb.getOne();
+        return qb.getOne();
+    }
 
-        if (!current) {
-            throw new EntityNotFoundError({ entity: this.options.entity });
+    /**
+     * The write of a row `Repository.save` did not find, as one UPDATE of the
+     * columns that differ from the stored row, which the caller holds the
+     * lock of. None is run when nothing differs, as by `save`. A subscriber
+     * of typeorm gets the event without an entity.
+     */
+    private async updateStoredRow(repository: Repository<T>, current: T, row: T): Promise<void> {
+        const values: Record<string, any> = {};
+
+        for (const column of repository.metadata.columns) {
+            const isWritten = column.isUpdate &&
+                !column.isPrimary &&
+                !column.isVirtual &&
+                !column.isCreateDate &&
+                !column.isUpdateDate &&
+                !column.isDeleteDate &&
+                !column.isVersion;
+            const value = isWritten ? column.getEntityValue(row) : undefined;
+
+            if (typeof value !== 'undefined' && value !== column.getEntityValue(current)) {
+                column.setEntityValue(values, value);
+            }
         }
 
-        return current;
+        if (Object.keys(values).length > 0) {
+            await repository.update({ id: current.id, kind: AttributeKind.CUSTOM } as FindOptionsWhere<T>, values);
+        }
     }
 }

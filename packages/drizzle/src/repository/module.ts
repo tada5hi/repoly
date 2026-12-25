@@ -22,6 +22,7 @@ import {
     not,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryByIdOptions,
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
@@ -32,12 +33,13 @@ import type {
 } from 'repoly';
 import {
     EntityConflictError,
-    EntityValidationError,
+    EntityRelationError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityPatch,
 } from 'repoly';
 import type { SQL } from 'drizzle-orm';
 import {
@@ -53,6 +55,8 @@ import {
     describeTable,
     getTable,
     getTableColumns,
+    isDrizzleObject,
+    isForeignKeyViolationError,
     isUniqueViolationError,
     isUnset,
     pickDefined,
@@ -179,15 +183,118 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     async insert(entity: T): Promise<T> {
-        return this.persist(() => this.insertRow(entity));
+        // completed and answered in place of the argument, which stays as it was
+        const copy: T = Object.assign(Object.create(Object.getPrototypeOf(entity)), entity);
+
+        return this.persist(() => this.insertRow(copy));
     }
 
+    /**
+     * An `$onUpdate` column the patch does not name is renewed. A
+     * `generatedAlwaysAs` column is refused like a key that is no column.
+     * A value is data: an object of drizzle (an SQL expression, a column, a
+     * query) is refused, drizzle would run it in the statement.
+     *
+     * One UPDATE with either value of `load`: the repository has no hook
+     * for an update, drizzle has no subscriber, and `save` does nothing for
+     * an entity that this statement leaves out, so nothing needs the row.
+     * An override of `save` in a subclass is not run.
+     *
+     * @throws TypeError as the contract, and when a value of the patch is an
+     * object of drizzle.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    async updateById(id: string, patch: Partial<T>, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
+        const columns = getTableColumns(this.table);
+        const where = this.buildIdCondition(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => (
+            Object.hasOwn(columns, property) &&
+            !columns[property]!.generated &&
+            property !== this.primaryProperty
+        ));
+        const executable = Object.keys(values).find((property) => isDrizzleObject(values[property]));
+
+        if (executable) {
+            throw new TypeError(`The value of ${executable} in the patch is an SQL expression or another object of drizzle.`);
+        }
+
+        if (!where) {
+            return false;
+        }
+
+        const key = { id: columns[this.primaryProperty!]! };
+
+        // drizzle refuses an update without a value
+        const rows = Object.keys(values).length === 0 ?
+            await this.db.select(key).from(this.table).where(where).limit(1) :
+            await this.persist(() => this.db.update(this.table).set(values).where(where).returning(key));
+
+        return rows.length > 0;
+    }
+
+    /**
+     * `load` matters with an override of `beforeRemove` only. By default
+     * the row is then read by its id with `FOR UPDATE` and deleted in one
+     * transaction (the open one is joined), on the instance of
+     * `withDatabase`, and the hook runs for the row in between. An id
+     * without a row answers `false` after the read. Of several callers one
+     * gets `true` and runs the hook: the others wait for the lock and find
+     * no row.
+     *
+     * With `load: false`, and without an override of the hook, it is one
+     * DELETE whose answer tells whether it deleted a row: no read, no
+     * transaction, no hook.
+     *
+     * An override of `remove` in a subclass is not run, as by `removeMany`.
+     */
+    async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        const where = this.buildIdCondition(id, 'A removal');
+
+        if (!where) {
+            return false;
+        }
+
+        if (options.load === false || !this.isRemovalHooked) {
+            const key = { id: getTableColumns(this.table)[this.primaryProperty!]! };
+            const rows = await this.persist(() => this.db.delete(this.table).where(where).returning(key));
+
+            return rows.length > 0;
+        }
+
+        return this.persist(() => this.transaction(async (repository) => {
+            if (!await repository.runBeforeRemove(where)) {
+                return false;
+            }
+
+            await repository.db.delete(repository.table).where(where);
+
+            return true;
+        }));
+    }
+
+    /**
+     * One DELETE without an override of `beforeRemove`. With one the row is
+     * read with `FOR UPDATE`, handed to the hook and deleted in one
+     * transaction, on the instance of `withDatabase`.
+     */
     async remove(entity: T): Promise<void> {
         const where = this.buildRemovalCondition(entity);
 
-        if (where) {
-            await this.db.delete(this.table).where(where);
+        if (!where) {
+            return;
         }
+
+        if (!this.isRemovalHooked) {
+            await this.persist(() => this.db.delete(this.table).where(where));
+
+            return;
+        }
+
+        await this.persist(() => this.transaction(async (repository) => {
+            if (await repository.runBeforeRemove(where)) {
+                await repository.db.delete(repository.table).where(where);
+            }
+        }));
     }
 
     /** Runs `save` per entity in a transaction. The chunk size is checked, but has no effect. */
@@ -209,7 +316,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         });
     }
 
-    /** Does not run `remove`: a subclass that overrides it overrides this as well. */
+    /**
+     * Runs `beforeRemove` for every stored row, each read with `FOR UPDATE`,
+     * then deletes the rows, in one transaction. An override of `remove` is
+     * not run: override this as well.
+     */
     async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         const chunkSize = resolveChunkSize(options);
         const conditions = entities
@@ -220,11 +331,17 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             return;
         }
 
-        await this.transaction(async (repository) => {
+        await this.persist(() => this.transaction(async (repository) => {
+            if (repository.isRemovalHooked) {
+                for (const condition of conditions) {
+                    await repository.runBeforeRemove(condition);
+                }
+            }
+
             for (let i = 0; i < conditions.length; i += chunkSize) {
                 await repository.db.delete(this.table).where(orSQL(...conditions.slice(i, i + chunkSize)));
             }
-        });
+        }));
     }
 
     /** Reads on the connection of the repository: in a transaction it sees the rows written there. */
@@ -252,7 +369,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             );
 
             if (!entity) {
-                throw new EntityValidationError({ message: `The ${relation} of the ${this.options.entity} does not exist.` });
+                throw new EntityRelationError({ message: `The ${relation} of the ${this.options.entity} does not exist.` });
             }
 
             Object.assign(data, { [relation]: entity });
@@ -300,6 +417,42 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         const Constructor = this.constructor as new (db: DrizzleDatabase, options: DrizzleEntityRepositoryOptions) => this;
 
         return new Constructor(db, { ...this.options, lock });
+    }
+
+    /* eslint-disable @typescript-eslint/no-unused-vars -- the hook declares what an override receives */
+
+    /**
+     * Runs before a row is removed (by `remove`, `removeMany`, and
+     * `removeById` unless it is called with `load: false`), e.g. to remove
+     * the rows that depend on it. It gets the row as it is stored, read
+     * with `FOR UPDATE`, and runs in the transaction of the removal: when
+     * the row is refused, what the hook wrote is undone. It runs on the
+     * instance of `withDatabase`, as a callback of `transaction` does, so
+     * write through `db`, which is the transaction and the `this.db` of
+     * that instance, and keep no state on the instance.
+     */
+    protected async beforeRemove(_entity: T, _db: DrizzleDatabase): Promise<void> {
+        // nothing by default
+    }
+
+    /* eslint-enable @typescript-eslint/no-unused-vars */
+
+    /** Without an override no row is read, and a single DELETE needs no transaction. */
+    private get isRemovalHooked(): boolean {
+        return this.beforeRemove !== DrizzleEntityRepository.prototype.beforeRemove;
+    }
+
+    /** Read the row with a write lock and hand it to `beforeRemove`. Answers whether there is one. */
+    private async runBeforeRemove(where: SQL): Promise<boolean> {
+        const [row] = await this.db.select().from(this.table).where(where).limit(1).for('update');
+
+        if (!row) {
+            return false;
+        }
+
+        await this.beforeRemove(row as T, this.db);
+
+        return true;
     }
 
     /** Text is compared as the column does, not folded as in `findMany`. */
@@ -414,6 +567,31 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return andSQL(...primaryProperties.map((property) => eqSQL(columns[property]!, entity[property])));
     }
 
+    /**
+     * The condition of a write by id, undefined when no row can have the id.
+     *
+     * @throws TypeError when the primary key is composite, or the id is no string.
+     */
+    private buildIdCondition(id: string, action: string): SQL | undefined {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity} has ${this.description.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id !== 'string') {
+            throw new TypeError(`The ${primaryProperty} is no string.`);
+        }
+
+        if (!this.isId(id)) {
+            return undefined;
+        }
+
+        return eqSQL(getTableColumns(this.table)[primaryProperty]!, id);
+    }
+
     /** Undefined when no row can be the one of the entity: its primary key is unset, or an id `isId` refuses. */
     private buildRemovalCondition(entity: T): SQL | undefined {
         const id = this.primaryProperty && entity[this.primaryProperty];
@@ -421,11 +599,22 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return typeof id === 'string' && !this.isId(id) ? undefined : this.buildPrimaryCondition(entity);
     }
 
+    /**
+     * Run a write. A unique violation is answered with a conflict, a foreign
+     * key violation (a reference to nothing, a removal of a row that is still
+     * referred to) with a relation error.
+     */
     private async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            throw isUniqueViolationError(e) ? this.createConflictError(e) : e;
+            if (isUniqueViolationError(e)) {
+                throw this.createConflictError(e);
+            }
+
+            throw isForeignKeyViolationError(e) ?
+                new EntityRelationError({ entity: this.options.entity, cause: e }) :
+                e;
         }
     }
 

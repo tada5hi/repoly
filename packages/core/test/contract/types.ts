@@ -20,14 +20,6 @@ export type ContractEntity = {
     value: string | null,
 };
 
-export type EntityRepositoryContractCapabilities = {
-    /**
-     * A failed transaction undoes its writes. `false` for a driver that runs
-     * a transaction as a passthrough. default: true
-     */
-    rollback?: boolean,
-};
-
 export type EntityRepositoryContractContext = {
     /** A repository without rows. */
     repository: IEntityRepository<ContractEntity>,
@@ -39,7 +31,6 @@ export type EntityRepositoryContractSuiteOptions = {
     name: string,
     /** Called before each test. */
     setup: () => Promise<EntityRepositoryContractContext>,
-    capabilities?: EntityRepositoryContractCapabilities,
 };
 
 /**

@@ -8,12 +8,19 @@
 import type { Datamodel } from '@rapiq/adapter-drizzle';
 import type { ObjectLiteral } from 'repoly';
 import type { AnyRelations } from 'drizzle-orm';
-import { getColumns, is } from 'drizzle-orm';
+import {
+    entityKind,
+    getColumns,
+    is,
+    isSQLWrapper,
+} from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
 import type { TableDescription, TableReference } from './types';
 
 const UNIQUE_VIOLATION_CODE = '23505';
+
+const FOREIGN_KEY_VIOLATION_CODE = '23503';
 
 export function isUnset(value: unknown): value is null | undefined {
     return value === null || typeof value === 'undefined';
@@ -136,6 +143,21 @@ export function buildDatamodel(relations: AnyRelations): Datamodel {
     }));
 }
 
+/**
+ * Whether a value is an object of drizzle and no data: an SQL expression, a
+ * column, a table, a query, a placeholder. As the value of a write, drizzle
+ * runs the first two in the statement in place of binding them.
+ */
+export function isDrizzleObject(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+
+    const { constructor } = Object.getPrototypeOf(value) ?? {};
+
+    return isSQLWrapper(value) || (typeof constructor === 'function' && entityKind in constructor);
+}
+
 /** The properties of data that are set, `null` included. */
 export function pickDefined(data: ObjectLiteral): ObjectLiteral {
     return Object.fromEntries(Object.entries(data).filter(([, value]) => typeof value !== 'undefined'));
@@ -158,4 +180,9 @@ export function readErrorCode(error: unknown): string | undefined {
 
 export function isUniqueViolationError(error: unknown): boolean {
     return readErrorCode(error) === UNIQUE_VIOLATION_CODE;
+}
+
+/** A reference to a row that does not exist, or the removal of a row that is still referred to. */
+export function isForeignKeyViolationError(error: unknown): boolean {
+    return readErrorCode(error) === FOREIGN_KEY_VIOLATION_CODE;
 }

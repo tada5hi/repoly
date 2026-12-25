@@ -125,7 +125,7 @@ describe('filters', () => {
         expect(names(await users.findManyBy(eq('group', null)))).toEqual(['b']);
     });
 
-    it('should refuse a relation in a locking read, before any query', async () => {
+    it.runIf(isRowLockSupported(databaseType))('should refuse a relation in a locking read, before any query', async () => {
         const locked = new UserRepository(dataSource.getRepository(UserEntity), { lock: 'write' });
 
         await dataSource.destroy();

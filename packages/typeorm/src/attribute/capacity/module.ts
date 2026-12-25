@@ -33,8 +33,11 @@ import type { AttributeParentId, AttributeStore, AttributeStoreParent } from '..
  * refuses to lock an aggregate.
  *
  * A driver without row locks (better-sqlite3) takes none, and the writer
- * opens no transaction there: the driver serializes statements, not the
- * count and the insert, so two writers can both insert at the bound.
+ * opens no transaction of its own there. Where a repository opened one
+ * (`transaction`, `saveMany`), its statements run in that one, which is open
+ * on the shared connection, joined by parallel writers, and locks no row. Either
+ * way the driver serializes statements, not the count and the insert, so two
+ * writers can both insert at the bound.
  */
 export async function lockAttributeParent(
     manager: EntityManager,
@@ -128,8 +131,10 @@ export function preflightNewCustomAttributes(store: AttributeStore, input: unkno
 
 /**
  * The check of the values and the capacity of a write of custom attributes,
- * ahead of the save of the parent: without a transaction (better-sqlite3) a refusal after it
- * would leave the changes of the parent stored.
+ * ahead of the save of the parent: a single write on better-sqlite3 runs in
+ * no transaction (a repository opens one there for `transaction` and
+ * `saveMany` only), and a refusal after the save would leave the changes of
+ * the parent stored.
  */
 export async function preflightCustomAttributes(
     manager: EntityManager,

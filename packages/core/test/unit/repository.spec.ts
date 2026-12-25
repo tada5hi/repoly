@@ -29,6 +29,7 @@ import {
     defineEntityQuery,
     dropUnmatchableIds,
     isUUID,
+    resolveEntityPatch,
 } from '../../src';
 
 type Group = {
@@ -236,6 +237,46 @@ describe('src/repository', () => {
             const condition = and(eq('id', 'foo'));
 
             expect(dropUnmatchableIds(condition, undefined, isUUID)).toBe(condition);
+        });
+    });
+
+    describe('resolveEntityPatch', () => {
+        const isProperty = (property: string) => ['name', 'age', 'name.first'].includes(property);
+
+        it('should answer the properties that are defined', () => {
+            expect(resolveEntityPatch<User>({
+                name: 'a',
+                age: null,
+                createdAt: undefined,
+            }, isProperty)).toEqual({ name: 'a', age: null });
+            expect(resolveEntityPatch<User>({}, isProperty)).toEqual({});
+        });
+
+        it('should take an instance of a class', () => {
+            class Patch {
+                name = 'a';
+            }
+
+            expect(resolveEntityPatch<User>(new Patch(), isProperty)).toEqual({ name: 'a' });
+        });
+
+        it.each([
+            ['a property that is refused', { id }],
+            ['a path', { 'name.first': 'a' }],
+            ['the object of a relation', { group: { id, name: 'a' } }],
+            ['a list', ['name']],
+            ['null', null],
+            ['text', 'name'],
+            ['a function as a value', { name: () => 'a' }],
+            ['a class as a value', { name: Date }],
+        ])('should refuse %s', (_name, patch) => {
+            expect(() => resolveEntityPatch(patch as never, isProperty)).toThrow(TypeError);
+        });
+
+        it('should refuse the prototype as a property, whatever isProperty answers', () => {
+            const patch = JSON.parse('{"name":"a","__proto__":{"role":"admin"}}');
+
+            expect(() => resolveEntityPatch(patch, () => true)).toThrow(TypeError);
         });
     });
 });

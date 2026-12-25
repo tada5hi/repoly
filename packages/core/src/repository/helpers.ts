@@ -283,3 +283,51 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
 
     return Math.min(chunkSize, CHUNK_SIZE_MAX);
 }
+
+/**
+ * Whether a key names one property of an entity. A path does not, and
+ * `__proto__` is refused whatever the implementation stores: assigned to an
+ * object, it replaces the prototype.
+ */
+function isPropertyName(key: string): boolean {
+    return key !== '__proto__' && !key.includes('.');
+}
+
+/**
+ * The properties an `updateById` sets, without the ones that are `undefined`.
+ * `isProperty` answers whether the entity itself stores a property and an
+ * update may set it: not for the primary property, a relation or a key stored
+ * elsewhere. Only a name it accepts may reach a statement.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * A value that is a function is refused: an implementation may run it in
+ * place of storing it (typeorm reads one as a raw SQL expression).
+ *
+ * @throws TypeError when the patch is no object, names a path
+ * (`contact.email`), `__proto__` or a property `isProperty` refuses, or holds
+ * a function as a value.
+ */
+export function resolveEntityPatch<T extends ObjectLiteral = ObjectLiteral>(
+    patch: Partial<T>,
+    isProperty: (property: string) => boolean,
+): ObjectLiteral {
+    if (!isObject(patch) || Array.isArray(patch)) {
+        throw new TypeError('The patch is no object.');
+    }
+
+    const entries = Object.entries(patch).filter(([, value]) => typeof value !== 'undefined');
+    const refused = entries.find(([property]) => !isPropertyName(property) || !isProperty(property));
+
+    if (refused) {
+        throw new TypeError(`The patch names ${JSON.stringify(refused[0])}, which is no stored property of the entity an update can set.`);
+    }
+
+    const executable = entries.find(([, value]) => typeof value === 'function');
+
+    if (executable) {
+        throw new TypeError(`The value of ${executable[0]} in the patch is a function.`);
+    }
+
+    return Object.fromEntries(entries);
+}

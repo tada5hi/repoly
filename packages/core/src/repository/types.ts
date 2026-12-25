@@ -76,6 +76,18 @@ export type EntityRepositoryChunkOptions = {
     chunkSize?: number,
 };
 
+/** Options of the writes that take an id in place of an entity (`updateById`, `removeById`). */
+export type EntityRepositoryByIdOptions = {
+    /**
+     * Whether the implementation may read the entity before it writes, so
+     * that what it runs for an entity on a `save` or a `remove` (a hook, a
+     * subscriber of its store, an override of a subclass) runs with it. With
+     * `false` it writes without reading the entity where it can, and what
+     * needs the entity gets none or does not run. default: true
+     */
+    load?: boolean,
+};
+
 /**
  * A read that finds nothing answers `null`, it never throws. The primary key
  * is the one of the entity: a single property of any name, or several.
@@ -114,7 +126,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * listed values, and an object holds operators (`{ $gte: 18 }`)
      * or the fields of a relation. A negated condition matches an unset
      * property too. Text equality is the one of the property, not folded as in
-     * `findMany`.
+     * `findMany`. The entities come in the order of the store: an ordered read
+     * is a `findMany` with `sorts`.
      *
      * Every condition is applied or refused, none is dropped. One that
      * requires the single primary property to equal a value no entity can have
@@ -165,19 +178,79 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * key carries every property as it is stored.
      *
      * @throws EntityConflictError when a unique key is already stored.
+     * @throws EntityRelationError when the store refuses a reference to an
+     * entity that does not exist.
      */
     save(entity: T): Promise<T>;
 
     /**
-     * Insert, never overwrite. The entity answered carries every property as it
-     * is stored: a nullable one it did not carry is null.
+     * Insert, never overwrite. The entity answered is a copy of the one
+     * passed, which is left as it was. The copy carries every property as it
+     * is stored: a generated one is set, a nullable one the entity did not
+     * carry is null.
      *
      * @throws EntityConflictError when the primary key or a unique key is already stored.
+     * @throws EntityRelationError when the store refuses a reference to an
+     * entity that does not exist.
      */
     insert(entity: T): Promise<T>;
 
-    /** Removing an entity that is not stored is a no-op. The entity passed keeps its primary key. */
+    /**
+     * Set the properties `patch` names on the entity of that primary key,
+     * which has to be a single property. No entity is inserted when none has
+     * the id. A property that is `undefined` in the patch is left alone,
+     * `null` sets it to null. What the store generates for an update (e.g. an
+     * update date) is set as well; an implementation that read the entity may
+     * write nothing when the patch changes none of its values.
+     *
+     * By default an implementation may read the entity first and write it as
+     * `save` does, so that what it runs for an entity (a hook, a subscriber
+     * of its store) runs. With `load: false` it writes in one statement
+     * without that read where it can, and such a hook or subscriber gets no
+     * entity or does not run. Both answer the same, and refuse the same.
+     *
+     * Answers whether an entity has the id, also when the patch changed none
+     * of its values. An id no entity can have answers `false`. A patch without
+     * a defined property writes nothing and answers whether the entity exists.
+     *
+     * @throws TypeError when the entity has no single primary property, the id
+     * is no string (`undefined`, `null`, a number, an object), or the patch
+     * names the primary property or anything but a property the entity itself
+     * stores (the object of a relation, an unknown key, `__proto__`) or holds
+     * a function as a value, before anything is written.
+     * @throws EntityConflictError when a unique key is already stored.
+     * @throws EntityRelationError when the store refuses a reference to an
+     * entity that does not exist.
+     */
+    updateById(id: string, patch: Partial<T>, options?: EntityRepositoryByIdOptions): Promise<boolean>;
+
+    /**
+     * Removing an entity that is not stored is a no-op. The entity passed keeps its primary key.
+     *
+     * @throws EntityRelationError when the store refuses the removal of an
+     * entity that is still referred to.
+     */
     remove(entity: T): Promise<void>;
+
+    /**
+     * Delete the entity of that primary key, which has to be a single
+     * property. Answers whether an entity was deleted: of two callers that
+     * remove the same id at once, one gets `true`. An id no entity can have
+     * answers `false`.
+     *
+     * By default an implementation may read the entity first and remove it
+     * as `remove` does, so that what it runs for an entity (a hook, a
+     * subscriber of its store) runs. With `load: false` it deletes in one
+     * statement without that read where it can, and such a hook or
+     * subscriber gets no entity or does not run. Both answer the same.
+     *
+     * @throws TypeError when the entity has no single primary property, or the
+     * id is no string (`undefined`, `null`, a number, an object), before
+     * anything is deleted.
+     * @throws EntityRelationError when the store refuses the removal of an
+     * entity that is still referred to.
+     */
+    removeById(id: string, options?: EntityRepositoryByIdOptions): Promise<boolean>;
 
     /**
      * `save` for many entities, all or nothing: when one is refused, none is
@@ -189,6 +262,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * entity freeing the unique key of another.
      *
      * @throws EntityConflictError when a unique key is already stored.
+     * @throws EntityRelationError as `save`.
      * @throws TypeError when `chunkSize` is no positive integer.
      */
     saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]>;
@@ -197,6 +271,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * `remove` for many entities, all or nothing as `saveMany`. One that is
      * not stored is ignored. Pass each entity once.
      *
+     * @throws EntityRelationError as `remove`.
      * @throws TypeError when `chunkSize` is no positive integer.
      */
     removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void>;
@@ -208,7 +283,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * all of its reference values (`undefined` is none), and when one that
      * may be null is `null`. In a transaction an entity written there exists.
      *
-     * @throws EntityValidationError when a referenced entity does not exist.
+     * @throws EntityRelationError when a referenced entity does not exist. It
+     * is an `EntityValidationError`.
      */
     validateRelations(data: Partial<T>): Promise<void>;
 

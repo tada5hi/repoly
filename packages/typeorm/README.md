@@ -28,6 +28,7 @@ and key-value attributes behave the same for each of them.
 - [Transactions](#transactions)
   - [Locks](#locks)
   - [Failures](#failures)
+  - [A transaction opened elsewhere](#a-transaction-opened-elsewhere)
   - [Repositories with dependencies](#repositories-with-dependencies)
 - [Attribute store](#attribute-store)
   - [Define a store](#define-a-store)
@@ -49,12 +50,13 @@ The repository of TypeORM covers single statements. What an application needs ar
 | **Create versus update** | `save` updates a row whose primary key is already stored | `insert` refuses it with a conflict, `save` updates it |
 | **Saving a partial entity twice** | `save` sets the nullable columns it did not carry to `null` on the entity, and the next `save` stores them | They stay absent, so the second save erases nothing |
 | **Unique violations** | A driver error, different per database | `EntityConflictError`, with the driver error as `cause` |
+| **Foreign key violations** | A driver error, different per database | `EntityRelationError`, with the driver error as `cause` |
 | **Locked reads** | Choose a lock mode per database, and avoid joins under it | `transaction(fn, { lock: 'write' })`, eager relations are loaded apart |
 | **A caught failure on postgres** | The commit becomes a rollback, and nothing reports it | `transaction` rejects, with the database error as `cause` |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
 | **Free-form attributes** | A side table joined and written by hand | An [attribute store](#attribute-store), written in one transaction with the entity |
 
-On better-sqlite3 there are no transactions and no row locks, see [Databases](#databases).
+On better-sqlite3 there are no row locks, and transactions that run in parallel are not kept apart, see [Databases](#databases).
 
 ## Installation
 
@@ -121,7 +123,9 @@ The methods and their semantics (`save` versus `insert`, `null` for a missing ro
 
 The primary key comes from the entity metadata, whatever its columns are named. `findOneById` requires a single primary property and throws a `TypeError` without one. With a composite key, `findOneByIdOrName` and `findOneWithQuery` look up the name only: read a row with `findOneBy({ accountId, roleId })`.
 
-`findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists, defaults and bounds apply when the query is decoded, not in the repository.
+`findMany` takes a decoded [rapiq](https://github.com/tada5hi/rapiq) query, or the input `defineQuery` builds one from. Decode a request with a schema first: its allow-lists and defaults apply when the query is decoded, not in the repository.
+
+The one bound the repository keeps itself is the `maxLimit` of `options.query.schema`, for every query of `findMany`, decoded or built in code: a query without a limit (`undefined` or `null`) is paged at `maxLimit` (`meta.limit` says so), and a higher limit, or one that is no positive integer (`0`, `-1`, `1.5`, `'10'`), throws `EntityValidationError` before anything is read. Without a schema, or without a `maxLimit` in it, a list is not bounded. A schema given by name has to be in `options.query.registry`: one that is not found throws a `TypeError`. `findOneWithQuery` reads one row and is not concerned.
 
 `findOneBy` and `findManyBy` take a record or a built condition, see [conditions in repoly](https://github.com/tada5hi/repoly/tree/master/packages/core#conditions):
 
@@ -146,6 +150,41 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 
 - A binary value needs `eq('hash', buffer)`: in a record it reads as an object of fields.
 
+### Update by id
+
+`updateById(id, patch)` answers whether a row has the id, and never inserts one:
+
+```typescript
+const found = await articles.updateById(id, { views: 10 });
+const quick = await articles.updateById(id, { views: 10 }, { load: false });
+```
+
+- **By default the row is read and written as `save` writes it**, in one transaction (an open one is joined) on the instance of `withManager`: the read takes a write lock where the driver has row locks, the patch is set on the entity, and `saveRow` stores it through `persist`. So an override of `saveRow` and the [attribute store](#attribute-store) run, and a subscriber of TypeORM gets the entity and the stored one (`databaseEntity`). TypeORM writes what changed: a patch that changes no value runs no `UPDATE` and sets no update date and no version. A class `withManager` can not build throws a `TypeError`.
+- **`{ load: false }` runs one `UPDATE`** through `persist`, on the manager of the repository (so inside its transaction, when it is bound to one), without a read: `saveRow` is not called, and a subscriber of TypeORM gets the event without an entity. An update date is set and a version column counted up, as by every update of TypeORM.
+- **It never inserts.** The lock keeps the row between the read and the write. On better-sqlite3, which has no row locks, and for a row the transaction itself removes in between, the insert of the entity that was read is refused before its statement. The `UPDATE` of `load: false` then writes the patch and answers whether the row is there: `false` for one that is gone, `true` for one TypeORM did not find because its plain read answers from a snapshot (mysql, a row another transaction stored after the first plain read of the open one). For that row `saveRow` stored nothing, and a subscriber gets the event without an entity. An override of `saveRow` that hands TypeORM a copy of the entity is not covered by that.
+
+- **The patch takes the columns of the entity itself.** The primary column, a relation, a column of an embedded object, a key of the [attribute store](#attribute-store), a column declared with `update: false` and a column TypeORM writes itself (create, update and delete date, version) throw a `TypeError` before the statement. So does a function as a value, which TypeORM would run as an SQL expression, and an id that is no string. Set a reference by its column (`groupId`).
+- **A soft-deleted row is not updated.** For an entity with a delete date column the statement matches a row without a delete date only, as the reads do: the answer is `false`.
+- **On mysql a missed id costs a second statement with `load: false`.** A driver without its `FOUND_ROWS` flag counts the rows an update changed, not the ones it matched, and TypeORM hands on nothing else of its answer: when no row is reported there, a read answers whether the row exists.
+- A [`TypeormAttributeRepository`](#attribute-repository) writes the patch through its `save`, which encodes and checks the value under the lock of the parent, and refuses `load: false` with a `TypeError`.
+
+### Remove by id
+
+`removeById(id)` answers whether it deleted a row:
+
+```typescript
+const removed = await articles.removeById(id);
+const quick = await articles.removeById(id, { load: false });
+```
+
+- **By default the row is read and removed as `remove` removes it**, in one transaction (an open one is joined) on the instance of `withManager`: the read takes a write lock where the driver has row locks, `beforeRemove` runs for the entity, and TypeORM removes that entity, so its subscribers get the entity and the stored one (`databaseEntity`). A class `withManager` can not build throws a `TypeError`.
+- **`{ load: false }` runs one `DELETE`** through `persist`, on the manager of the repository, without a read: `beforeRemove` does not run, and a subscriber of TypeORM gets the event without an entity.
+- **Of several callers for one id, one gets `true`** and runs the hook: the others wait for the lock and find no row. On better-sqlite3 the callers of `removeById` on one data source wait for each other in the process instead. A `remove(entity)` or a `load: false` that deletes the row there between the read and the removal is not noticed: both report the removal, and the hook has run.
+- **What depends on the row is left to the database**, as by `remove`: a foreign key with `onDelete: 'CASCADE'` takes the dependent rows along (the rows of an [attribute store](#attribute-store) go with their parent this way, nothing in the repository deletes them), and a row that is still referred to without such a rule throws `EntityRelationError`.
+- **A soft-deleted row is deleted like any other**, and answers `true`, with and without the read: the statement is a `DELETE`, as the one of `remove`, and neither sets a delete date. The hook and the subscribers get such a row too.
+- An id that is no string throws a `TypeError` before the statement.
+- A [`TypeormAttributeRepository`](#attribute-repository) removes custom rows only: the id of an internal row answers `false`.
+
 ## Options
 
 | Option | Type | Default | Description |
@@ -156,10 +195,10 @@ await articles.findManyBy(and(gt('views', 10), or(eq('tenantId', 'a'), eq('tenan
 | `nameProperty` | `string \| false` | `'name'` | The property a lookup by name matches. `false`: the entity has no name, `findOneByName` answers `null`. That is also the default for an entity without a `name` column; a property you name yourself has to exist. |
 | `scopeProperties` | `string[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, so a typo can not widen a lookup. |
 | `requiredProperties` | `string[]` | `[]` | Properties `findMany` and `findOneWithQuery` always select and leave on the row, whatever the query projects. |
-| `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. `caseSensitive` lists the full paths (`name`, `references.refId`) whose text `findMany` and `findOneWithQuery` compare by the collation of the column instead of through `lower()`, so that a plain index of it serves the filter. |
+| `query` | `TypeormQueryOptions` | none | The rapiq `schema`, schema `registry` and `keyResolvers` of the entity. `caseSensitive` lists the full paths (`name`, `references.refId`) whose text `findMany` and `findOneWithQuery` compare by the collation of the column instead of through `lower()`, so that a plain index of it serves the filter; `true` stands for every path. |
 | `attributes` | `AttributeStore` | none | The [attribute store](#attribute-store) of the entity. |
 | `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. Any other string answers `null` without a query, which postgres would refuse for a malformed uuid. A composite key is not checked. **Set it when your ids are no UUIDs.** |
-| `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. |
+| `lock` | `EntityRepositoryLockMode` | `'none'` | Set by `transaction`. Do not pass it yourself: a locking read outside of a transaction throws. A driver without row locks (better-sqlite3) takes none. |
 
 `nameProperty` and `scopeProperties` name columns of the entity, not names of its [attribute store](#attribute-store).
 
@@ -176,16 +215,16 @@ Protected methods to override or call in a subclass:
 | `restrictQuery(qb)` | override | Narrow `findMany`, `findOneWithQuery` and the lookups by name to the rows the repository serves. Use a WHERE: a HAVING gives a wrong `total` in `findMany`, and breaks the single-row reads, which are not grouped. |
 | `extendOne(entity)` | override | Complete a row of `findOneById`, `findOneByName`, `findOneByIdOrName` or `findOneWithQuery`. |
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
-| `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
+| `beforeRemove(entity, manager)` | override | Runs before `remove`, `removeMany` and `removeById` remove a row (not for a `removeById` with `load: false`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
-| `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
-| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |
+| `withManager(manager, lock?)` | call, override | The repository on another manager, public: `transaction` hands it to its callback, and you call it to bind the repository to [a transaction opened elsewhere](#a-transaction-opened-elsewhere). Override it for [repositories with dependencies](#repositories-with-dependencies). |
+| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
-| `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
+| `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `insertRow` gets a copy of what `insert` was handed, which it completes and answers. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
 | `createNameQueryBuilder(name, { scope }?)` | call | The query builder of a lookup by name, `undefined` when it can match nothing. It runs neither `resolveLookupOptions` nor `restrictQuery`. |
 | `createFiltersQueryBuilder(where, options?)` | call | The query builder of `findOneBy` and `findManyBy`, `undefined` when it can match nothing. `options` are the find options of TypeORM without `where`; with a `lock` in them a condition on a relation throws. It does not run `restrictQuery`. |
-| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredProperties` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. |
+| `applyQuery(qb, query?)` | call | Apply a decoded query with the `query` options and the `requiredProperties` of the repository, for a list read of your own. Fetch with `fetchMany` or `fetchOne` and hand them the `complete` it answers. It does not keep the `maxLimit` of the schema: run the query through `boundQueryPagination` first. |
 | `fetchOneWithQuery(qb, query?)` | call | The single-row counterpart: narrows the builder by `restrictQuery`, applies the query, and extends the row. |
 | `complete(entity)` | call | Run `hydrateKeys` and `extendOne` on a row, or pass `null` on. |
 | `isId` | call | The `isId` option, or its default. A getter: `this.isId(value)`. |
@@ -222,11 +261,11 @@ class PublicArticleRepository extends ArticleRepository {
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
 - **`restrictQuery` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
-- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
+- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver, for a unique and for a foreign key violation. The conflict and the relation error hold that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
 
-`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityValidationError` when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension).
+`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityRelationError` (an `EntityValidationError`) when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension). A write the database refuses for a foreign key throws the same class with the driver error as `cause`: `save`, `insert` and `saveMany` for a reference to nothing (also when `validateRelations` passed and the row was deleted since), `remove` and `removeMany` for a row that is still referred to.
 
 To change a reference after `validateRelations` attached its entity, use `merge(entity, { groupId })`, which drops the outdated object. With `entity.groupId = id` typeorm stores the reference of the attached object.
 
@@ -267,7 +306,7 @@ await runInTransaction(dataSource.manager, async (manager) => {
 });
 ```
 
-A third argument of `false` nests a savepoint in an open transaction instead of joining it.
+A third argument of `false` nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` opens none, unlike `transaction`: the callback runs on the manager as it is, and a throw undoes nothing unless a transaction is open on the shared connection.
 
 ### Locks
 
@@ -279,7 +318,7 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 
 - **Only `findOneBy` and `findOneById` lock.** `findOneByName`, `findManyBy`, `findMany` and `findOneWithQuery` never do.
 - **Make the locking read the first one of the transaction.** On mysql (REPEATABLE READ) a plain read before it fixes the snapshot later plain reads answer from.
-- **On better-sqlite3 there is no transaction.** The driver has no row locks and shares one connection, so the callback runs on the repository itself, and a throw undoes nothing.
+- **On better-sqlite3 nothing locks.** `transaction` takes any `lock` there and reads without one, so one repository class serves both.
 
 ### Failures
 
@@ -306,7 +345,24 @@ await articles.transaction(async (outer) => {
 ```
 
 - **Do not run nested transactions of one transaction in parallel**: their savepoints would overlap.
+- **On better-sqlite3 serialize your transactions yourself.** The driver shares one connection, and a transaction covers everything that runs on it. `transaction` joins the one that is open on the connection, whoever opened it, and opens one otherwise; `join: false` nests a savepoint in the open one. So transactions that run in parallel share one commit and one rollback, the ones of the transaction that was opened first: a throw there undoes the writes of the others, and what a callback writes after that commit is stored by itself.
 - **Every write has to settle before the callback ends.** Await writes one by one. `Promise.all` rejects at the first failure, and a write still running then can store its row after the rollback. For parallel writes use `Promise.allSettled` and throw after it.
+
+### A transaction opened elsewhere
+
+`transaction` covers one repository. To write the rows of several in one transaction, open it yourself (`dataSource.transaction`, or a runner of your own) and bind each repository to its manager with `withManager(manager, lock?)`:
+
+```typescript
+await dataSource.transaction(async (manager) => {
+    const boundOrders = orders.withManager(manager);
+    const boundItems = items.withManager(manager);
+
+    const order = await boundOrders.insert(boundOrders.create({ name: 'a' }));
+    await boundItems.insert(boundItems.create({ orderId: order.id }));
+});
+```
+
+A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read. The check for a [caught failure on postgres](#failures) covers transactions repoly opened, not this one.
 
 ### Repositories with dependencies
 
@@ -331,7 +387,7 @@ class ArchiveRepository extends TypeormEntityRepository<Article> {
         });
     }
 
-    protected override withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+    override withManager(manager: EntityManager, lock: EntityRepositoryLockMode = this.options.lock ?? 'none'): this {
         return new ArchiveRepository(
             manager.withRepository(this.repository),
             new ArticleRepository(manager.getRepository(Article)),
@@ -341,7 +397,7 @@ class ArchiveRepository extends TypeormEntityRepository<Article> {
 }
 ```
 
-A constructor with more than one parameter and no override is refused with an error, also when the others are optional (`lock?`). Only a parameter with a default value and a rest parameter are not noticed: inside the transaction the first has its default and the second is empty.
+A constructor with more than one parameter and no override is refused with a `TypeError`, also when the others are optional (`lock?`). Only a parameter with a default value and a rest parameter are not noticed: inside the transaction the first has its default and the second is empty.
 
 ## Attribute store
 
@@ -570,7 +626,7 @@ await accountAttributes.save(accountAttributes.create({
 }));
 ```
 
-- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save` and `remove` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it.
+- Values are decoded on a read and encoded on a write. Internal rows are never served, by id, by name or by a query, and `save`, `remove` and `removeById` leave them alone: `save` throws `EntityNotFoundError` for one, `remove` ignores it, `removeById` answers `false`. `updateById` writes a custom row through `save` and answers `false` for an internal one; its patch takes the name, the value and the parent, and `load: false` is refused, see [Update by id](#update-by-id). The row `beforeRemove` gets from `removeById` is the stored one, not decoded.
 - `save` and `insert` check the key and the value a row carries like a write of the store does; what an update leaves out is not checked again. A `null` value is stored here, while it deletes a key of the map.
 - A new row has to name its parent, which has to be stored (`EntityValidationError` otherwise). The scope properties come from the parent, whatever the row carries.
 - `save` of a row with an id updates it, and throws `EntityNotFoundError` when it is not stored any more. What the row leaves out stays. Use `insert` for a new row with an id of its own.
@@ -583,13 +639,13 @@ await accountAttributes.save(accountAttributes.create({
 |---|---|---|
 | postgres | yes | yes |
 | mysql | yes | yes |
-| better-sqlite3 | no, `transaction` runs the callback as it is | yes |
+| better-sqlite3 | transactions on one shared connection, see [Failures](#failures); no row locks | yes |
 | cockroachdb, mariadb, mssql, oracle | yes | no |
-| any other | no, as better-sqlite3 | no |
+| any other | as better-sqlite3 | no |
 
 On sqlite, TypeORM counts the composite key of a joined `findMany` by concatenating its columns with `|;|`: keys containing that text can miscount `total`.
 
-Without transactions, an entity whose attribute rows are refused by the database stays stored, and concurrent writers can exceed `customKeysMax`.
+On better-sqlite3 a single `save` or `insert` opens no transaction: outside of `transaction`, an entity whose attribute rows are refused by the database stays stored. Without row locks concurrent writers can exceed `customKeysMax`.
 
 ## Running the specs on postgres and mysql
 
@@ -613,6 +669,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 |---|---|---|
 | `TypeormEntityRepository`, `TypeormEntityRepositoryOptions` | abstract class, type | The base repository and its [options](#options). |
 | `applyQuery`, `fetchMany`, `fetchOne` | functions | Apply a decoded query to a query builder of your own, and fetch its rows. Always fetch through these two: any other fetch skips `complete` and ships what a field condition denies. |
+| `boundQueryPagination` | function | Keep the page of a query within the `maxLimit` of a schema, as `findMany` does, for a list read of your own: `applyQuery` does not. |
 | `TypeormQueryOptions`, `ApplyQueryOptions`, `ApplyQueryOutput`, `FetchManyOutput` | types | Their options and answers. |
 | `applyFilters`, `ApplyFiltersOptions` | function, type | Apply the filters of `findOneBy` and `findManyBy` to a query builder of your own. Check a `where` with `defineEntityFilters` of `repoly` first. `singleTable` refuses a condition on a relation. |
 | `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |

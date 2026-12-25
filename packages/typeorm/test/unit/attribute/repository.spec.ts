@@ -186,6 +186,26 @@ describe('attribute/repository', () => {
     });
 
     describe('writes', () => {
+        it('should leave the row an insert is handed as it was', async () => {
+            const entity = Object.freeze(attributes.create({
+                accountId,
+                name: 'key',
+                value: 'Foo',
+            }));
+            const before = { ...entity };
+
+            const inserted = await attributes.insert(entity);
+
+            expect(inserted).not.toBe(entity);
+            expect(inserted).toBeInstanceOf(AccountAttributeEntity);
+            expect(inserted).toMatchObject({
+                id: expect.any(String),
+                kind: 'custom',
+                value: 'Foo',
+            });
+            expect({ ...entity }).toStrictEqual(before);
+        });
+
         it.each(['save', 'insert'] as const)('should store the encoded form of a row and answer the decoded one (%s)', async (method) => {
             const value = { a: [1, 'B'] };
             const entity = attributes.create({
@@ -197,7 +217,8 @@ describe('attribute/repository', () => {
 
             const saved = await attributes[method](entity);
 
-            expect(saved).toBe(entity);
+            // `insert` writes a copy
+            expect(saved === entity).toBe(method === 'save');
             expect(saved.value).toEqual(value);
             expect(saved.id).toEqual(expect.any(String));
             expect(saved.valueHash).toBeUndefined();
@@ -450,6 +471,24 @@ describe('attribute/repository', () => {
             await expect(bounded.save(bounded.create({ id: row.id, value: 'abce' }))).rejects.toSatisfy(isEntityValidationError);
 
             expect(await readAttributeRows(dataSource, accountId, 'custom')).toMatchObject([{ name: 'renamed', value: 'abcd' }]);
+        });
+
+        it('should keep an unchanged value over the bound of a row without a type', async () => {
+            const { id } = await dataSource.getRepository(AccountAttributeEntity).save({
+                accountId,
+                name: 'a',
+                value: 'abcd',
+            });
+            const store = { ...ACCOUNT_ATTRIBUTE_STORE, customValueLengthMax: 3 };
+            const bounded = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity), { store });
+            const loaded = (await bounded.findOneBy({ id }))!;
+
+            expect(loaded).toMatchObject({ valueType: 'legacy', value: 'abcd' });
+
+            // the row as read: its value encodes as a text, the stored type is another
+            expect(await bounded.save(loaded)).toMatchObject({ value: 'abcd' });
+
+            await expect(bounded.save(bounded.create({ id, value: 'abce' }))).rejects.toSatisfy(isEntityValidationError);
         });
 
         it('should compare the type of a value over the bound', async () => {

@@ -20,6 +20,12 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      * a property of a composite key is refused. default: ['id']
      */
     primaryProperties?: (keyof T & string)[],
+    /**
+     * The properties a row stores. With it, the patch of `updateById` refuses
+     * any other property, as a database repository does from its schema.
+     * default: unknown, every property is taken
+     */
+    properties?: (keyof T & string)[],
     /** The property a lookup by name matches. default: 'name' */
     nameProperty?: keyof T & string,
     /**

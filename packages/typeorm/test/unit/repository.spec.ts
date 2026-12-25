@@ -18,10 +18,12 @@ import {
     Relation,
     Relations,
     Schema,
+    SchemaRegistry,
+    defineSchema,
     eq,
 } from '@rapiq/core';
 import type { EntityRepositoryLookupOptions } from 'repoly';
-import { EntityConflictError, EntityValidationError } from 'repoly';
+import { EntityConflictError, EntityRelationError, EntityValidationError } from 'repoly';
 import type { DataSource, SelectQueryBuilder } from 'typeorm';
 import { EntityPropertyNotFoundError } from 'typeorm';
 import { EntityRelationLookupError, isDatabaseUniqueViolationError } from 'typeorm-extension';
@@ -33,6 +35,7 @@ import {
     it,
 } from 'vitest';
 import type { TypeormEntityRepositoryOptions } from '../../src';
+import { boundQueryPagination } from '../../src';
 import { GroupEntity } from '../data/group';
 import { MembershipEntity } from '../data/membership';
 import { MembershipRepository } from '../data/membership-repository';
@@ -362,6 +365,129 @@ describe('repository/module', () => {
         });
     });
 
+    describe('maxLimit of the schema', () => {
+        const schema = defineSchema<UserEntity>({ name: 'user', pagination: { maxLimit: 2 } });
+
+        beforeEach(async () => {
+            for (const name of ['a', 'b', 'c']) {
+                await store({ name });
+            }
+        });
+
+        it('should page a query without a limit at the bound, built or not', async () => {
+            const bounded = build({ query: { schema } });
+
+            for (const query of [undefined, {}, new Query(), { pagination: { offset: 1 } }]) {
+                const { data, meta } = await bounded.findMany(query);
+
+                expect(data).toHaveLength(2);
+                expect(meta).toMatchObject({ total: 3, limit: 2 });
+            }
+
+            expect((await bounded.findMany({ pagination: { offset: 1 } })).meta).toEqual({
+                total: 3,
+                limit: 2,
+                offset: 1,
+            });
+        });
+
+        it('should keep a limit up to the bound', async () => {
+            const bounded = build({ query: { schema } });
+
+            expect((await bounded.findMany({ pagination: { limit: 1 } })).meta).toEqual({ total: 3, limit: 1 });
+            expect((await bounded.findMany(new Query({ pagination: new Pagination(2) }))).data).toHaveLength(2);
+        });
+
+        it('should refuse a limit above the bound before anything is read', async () => {
+            const bounded = build({ query: { schema } });
+
+            // a read would fail with another error
+            await dataSource.destroy();
+
+            await expect(bounded.findMany({ pagination: { limit: 3 } })).rejects.toBeInstanceOf(EntityValidationError);
+            await expect(bounded.findMany(new Query({ pagination: new Pagination(1000) })))
+                .rejects.toThrow('The limit 1000 exceeds the maximum of 2.');
+        });
+
+        it('should page a limit of null at the bound, as a query without one', async () => {
+            const bounded = build({ query: { schema } });
+
+            for (const query of [
+                { pagination: { limit: null } },
+                new Query({ pagination: new Pagination(null as never) }),
+                new Query({ pagination: new Pagination(null as never, 1) }),
+            ]) {
+                const { data, meta } = await bounded.findMany(query as never);
+
+                expect(data).toHaveLength(2);
+                expect(meta).toMatchObject({ total: 3, limit: 2 });
+            }
+        });
+
+        it.each([
+            ['zero', 0],
+            ['a negative number', -1],
+            ['a fraction', 1.5],
+            ['NaN', NaN],
+            ['infinity', Infinity],
+            ['text', '1'],
+            ['a list', [1]],
+            ['an object', { valueOf: () => 1 }],
+            ['a boolean', true],
+        ])('should refuse a limit that is %s before anything is read', async (_name, limit) => {
+            const bounded = build({ query: { schema } });
+
+            // a read would fail with another error
+            await dataSource.destroy();
+
+            await expect(bounded.findMany({ pagination: { limit: limit as never } }))
+                .rejects.toBeInstanceOf(EntityValidationError);
+            await expect(bounded.findMany(new Query({ pagination: new Pagination(limit as never) })))
+                .rejects.toBeInstanceOf(EntityValidationError);
+        });
+
+        it('should refuse a schema named without a registry that holds it, in place of an unbounded read', async () => {
+            const registry = new SchemaRegistry();
+
+            registry.add(schema);
+
+            expect(() => boundQueryPagination(new Query(), { schema: 'user' })).toThrow(TypeError);
+            expect(() => boundQueryPagination(new Query(), { schema: 'foo', registry })).toThrow(TypeError);
+            expect(boundQueryPagination(new Query(), { schema: 'user', registry }).pagination.limit).toBe(2);
+
+            // a read would fail with another error
+            await dataSource.destroy();
+
+            await expect(build({ query: { schema: 'user' } }).findMany()).rejects.toBeInstanceOf(TypeError);
+            await expect(build({ query: { schema: 'foo', registry } }).findMany({ pagination: { limit: 1 } }))
+                .rejects.toBeInstanceOf(TypeError);
+        });
+
+        it('should keep the bound of a schema named through the registry', async () => {
+            const registry = new SchemaRegistry();
+
+            registry.add(schema);
+
+            const { meta } = await build({ query: { schema: 'user', registry } }).findMany();
+
+            expect(meta).toEqual({ total: 3, limit: 2 });
+        });
+
+        it('should not bound a query without a schema or without a maxLimit', async () => {
+            const open = build({ query: { schema: defineSchema<UserEntity>({ name: 'user' }) } });
+
+            expect((await users.findMany()).meta).toEqual({ total: 3 });
+            expect((await open.findMany()).meta).toEqual({ total: 3 });
+            expect((await open.findMany({ pagination: { limit: 1000 } })).meta).toEqual({ total: 3, limit: 1000 });
+        });
+
+        it('should not bound a single read with a query', async () => {
+            const bounded = build({ query: { schema } });
+
+            expect((await bounded.findOneByQuery('a', new Query({ pagination: new Pagination(1000) })))?.name).toBe('a');
+        });
+    });
+
     describe('requiredProperties', () => {
         it('should select nothing but the projection without them', async () => {
             await store();
@@ -474,6 +600,9 @@ describe('repository/module', () => {
             expect(kept).toBeGreaterThan(0);
             expect(kept).toBe(folded! / 2);
             expect(await read({ query: { caseSensitive: ['tokens.name', 'name'] } })).toBeUndefined();
+            // every path, without a list to keep in step with the schema
+            expect(await read({ query: { caseSensitive: true } })).toBeUndefined();
+            expect(await read({ query: { caseSensitive: false } })).toBe(folded);
         });
 
         it('should run a query with the schema of the options', async () => {
@@ -678,6 +807,7 @@ describe('repository/module', () => {
         it('should refuse a reference to an entity that does not exist', async () => {
             const error = await users.validateRelations({ groupId: randomUUID() }).catch((e: unknown) => e);
 
+            expect(error).toBeInstanceOf(EntityRelationError);
             expect(error).toBeInstanceOf(EntityValidationError);
             expect((error as EntityValidationError).message).toEqual('The group of the user does not exist.');
             expect((error as EntityValidationError).cause).toBeInstanceOf(EntityRelationLookupError);

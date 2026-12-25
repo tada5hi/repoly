@@ -133,19 +133,19 @@ These methods are its own, `@repoly/typeorm` does not have them:
 | `seed(data)`, `seed([...])` | Store one or many rows synchronously, completed by `defaults`, and answer them. Throws `EntityConflictError` when the primary key or a unique key is taken. |
 | `getAll()` | Copies of every stored row, in insertion order. |
 | `clear()` | Remove every row. |
-| `onValidateRelations(handler)` | Set what `validateRelations` runs. It accepts everything by default. |
+| `onValidateRelations(handler)` | Set what `validateRelations` runs. It accepts everything by default, and no write refuses a reference: the repository knows no other entity. |
 
-`validateRelations` can not know your other entities, so tell it what to refuse. It attaches nothing by itself and throws what your handler throws: to mirror `@repoly/typeorm`, throw `EntityValidationError`:
+`validateRelations` can not know your other entities, so tell it what to refuse. It attaches nothing by itself and throws what your handler throws: to mirror `@repoly/typeorm`, throw `EntityRelationError`:
 
 ```typescript
-import { EntityValidationError } from 'repoly';
+import { EntityRelationError } from 'repoly';
 import { MemoryEntityRepository } from '@repoly/memory';
 
 const members = new MemoryEntityRepository<{ id: string, userId: string }>();
 
 members.onValidateRelations((data) => {
     if (data.userId !== 'known') {
-        throw new EntityValidationError('The user does not exist.');
+        throw new EntityRelationError('The user does not exist.');
     }
 });
 ```
@@ -157,9 +157,10 @@ members.onValidateRelations((data) => {
 | `defaults` | `Partial<T>` | none | Property values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable property to `null` here, as a row of a database carries it. `create` does not apply them. |
 | `primaryProperties` | `(keyof T)[]` | `['id']` | The properties of the primary key, which together identify a row. **Set it to the ones of your entity**, `@repoly/typeorm` reads them from its metadata. |
 | `uniqueProperties` | `(keyof T)[][]` | none | The properties of each unique key. Without it only the primary key is unique. |
+| `properties` | `(keyof T)[]` | unknown | The properties a row stores. With it, the patch of `updateById` throws a `TypeError` for any other property, as a database repository does from its schema. Without it every property is taken, and `updateById` stores a key the rows did not have. |
 | `nameProperty` | `keyof T` | `'name'` | The property a lookup by name matches. |
 | `scopeProperties` | `(keyof T)[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
-| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read that requires any other string finds nothing (below an `or` or a `not`, and negated, such a value is refused with an error, see [Limits](#limits)), and `remove` does nothing. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
+| `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read that requires any other string finds nothing (below an `or` or a `not`, and negated, such a value is refused with an error, see [Limits](#limits)), `remove` does nothing, and `updateById` and `removeById` answer `false`. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
 | `entity` | `string` | `'entity'` | The word for the entity in the message of a conflict. |
 
 With a composite key (`primaryProperties: ['accountId', 'roleId']`), `findOneById` throws a `TypeError`, `findOneByIdOrName` looks up the name only, and a new row has to carry every property of the key: none is generated.
@@ -177,9 +178,34 @@ An unset (`null` or `undefined`) property of a unique key is read in two ways, a
 - The callback gets the repository itself, and `lock` has no effect.
 - **Never open transactions on two repositories in opposite order from concurrent flows**: each waits in the queue of the other one forever.
 
+## Hooks
+
+A subclass overrides one protected method:
+
+| Member | Kind | Description |
+|---|---|---|
+| `beforeRemove(entity)` | override | Runs before `remove`, `removeMany` and `removeById` remove a row (not for a `removeById` with `load: false`), e.g. to remove what depends on it. It gets a copy of the row as it is stored, and runs for a stored row only. Write through `this`: the repository of a transaction is the repository itself, so there is no second argument as in `@repoly/typeorm`. |
+
+```typescript
+class ArticleRepository extends MemoryEntityRepository<Article> {
+    constructor(private readonly comments: MemoryEntityRepository<Comment>) {
+        super();
+    }
+
+    protected override async beforeRemove(article: Article) {
+        await this.comments.removeMany(await this.comments.findManyBy({ articleId: article.id }));
+    }
+}
+```
+
+- **The hook and the removal share one transaction** (an open one is joined): when the hook throws, or the transaction fails later, the row stays and what the hook wrote through this repository is undone. Rows of another repository are not restored, as with every [transaction](#transactions) here.
+- **`removeById` reads the row for the hook by default.** Of several callers for one id, one gets `true` and runs the hook: the others wait for the transaction and find no row. With `{ load: false }` the row is removed without the hook.
+- **Without an override nothing changes**: no transaction is opened, and `load` has no effect.
+
 ## Limits
 
 - **Nothing is persisted, and nothing is evicted.** The rows are held until you remove them or the process ends.
+- **`load` matters for `removeById` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update and no subscriber, and `save` does nothing for an entity that a write by id leaves out. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
 - **Every read scans the rows**, there is no index. A write scans them too, to check the keys.
 - **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. A query with groups or aggregates throws an `AdapterError`, as with `@repoly/typeorm`. Null sorts and text collates as rapiq orders it in memory, which differs per database.
 - **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid in a column other than the primary one misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.

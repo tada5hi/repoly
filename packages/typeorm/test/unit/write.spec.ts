@@ -434,6 +434,7 @@ describe('repository/module: writes of several statements', () => {
             const repository = new DependentRepository(new UserTypeormRepository(dataSource.manager));
 
             await expect(repository.remove(user)).rejects.toThrow(/UserTypeormRepository.*\(target, manager, queryRunner\)/);
+            await expect(repository.remove(user)).rejects.toThrow(TypeError);
             expect(await tokens()).toEqual(['a']);
         });
 
@@ -446,6 +447,7 @@ describe('repository/module: writes of several statements', () => {
                 expect(bindRepository(manager, dataSource.getRepository(UserEntity)).manager).toBe(manager);
                 expect(() => bindRepository(manager, repository))
                     .toThrow(/UserTypeormRepository.*\(target, manager, queryRunner\)/);
+                expect(() => bindRepository(manager, repository)).toThrow(TypeError);
             });
         });
 

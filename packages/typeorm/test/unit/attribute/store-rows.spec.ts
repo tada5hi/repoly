@@ -560,6 +560,30 @@ describe('attribute/store: rows', () => {
             expect(await values(id, 'custom')).toEqual({ a: 'abcd', b: '2' });
         });
 
+        it('should save an entity that carries an unchanged custom value over the bound of a row without a type', async () => {
+            const store: AttributeStore = { ...STORE, customValueLengthMax: 3 };
+            const { id } = await create();
+
+            await dataSource.getRepository(AccountAttributeEntity).save({
+                accountId: id,
+                name: 'a',
+                value: 'abcd',
+            });
+
+            const entity = await hydrate(id, store);
+
+            expect(entity.attributes).toEqual({ a: 'abcd' });
+
+            entity.name = 'renamed';
+
+            await save(entity, store);
+
+            expect((await load(id)).name).toBe('renamed');
+
+            await expect(save(Object.assign(await load(id), { attributes: { a: 'abce' } }), store))
+                .rejects.toSatisfy(isEntityValidationError);
+        });
+
         it.each([
             ['a changed value', { a: 'abce' }],
             ['the same text of another type', { b: '1234' }],

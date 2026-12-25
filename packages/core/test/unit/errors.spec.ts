@@ -12,10 +12,12 @@ import {
     EntityError,
     EntityErrorCode,
     EntityNotFoundError,
+    EntityRelationError,
     EntityValidationError,
     isEntityConflictError,
     isEntityError,
     isEntityNotFoundError,
+    isEntityRelationError,
     isEntityValidationError,
 } from '../../src';
 
@@ -33,6 +35,10 @@ describe('src/errors', () => {
         [new EntityValidationError({ entity: 'role' }), 'The role is not valid.'],
         [new EntityValidationError({ entity: 'role', message: 'Too many.' }), 'Too many.'],
         [new EntityValidationError('Too many.'), 'Too many.'],
+        [new EntityRelationError(), 'A relation of the entity does not hold.'],
+        [new EntityRelationError({ entity: 'role' }), 'A relation of the role does not hold.'],
+        [new EntityRelationError({ entity: 'role', message: 'No realm.' }), 'No realm.'],
+        [new EntityRelationError('No realm.'), 'No realm.'],
     ])('should build the message of %s', (error, message) => {
         expect(error.message).toEqual(message);
     });
@@ -44,6 +50,8 @@ describe('src/errors', () => {
         expect(EntityErrorCode.NOT_FOUND).toEqual('ENTITY_NOT_FOUND');
         expect(new EntityValidationError().code).toEqual('ENTITY_VALIDATION');
         expect(EntityErrorCode.VALIDATION).toEqual('ENTITY_VALIDATION');
+        expect(new EntityRelationError().code).toEqual('ENTITY_RELATION');
+        expect(EntityErrorCode.RELATION).toEqual('ENTITY_RELATION');
     });
 
     it('should keep the cause', () => {
@@ -52,6 +60,7 @@ describe('src/errors', () => {
         expect(new EntityConflictError({ cause }).cause).toBe(cause);
         expect(new EntityNotFoundError({ cause }).cause).toBe(cause);
         expect(new EntityValidationError({ cause }).cause).toBe(cause);
+        expect(new EntityRelationError({ cause }).cause).toBe(cause);
     });
 
     it.each([
@@ -59,6 +68,7 @@ describe('src/errors', () => {
         ['EntityConflictError', EntityConflictError],
         ['EntityNotFoundError', EntityNotFoundError],
         ['EntityValidationError', EntityValidationError],
+        ['EntityRelationError', EntityRelationError],
     ])('should keep the cause of %s out of what is serialised', (_name, ErrorClass) => {
         const cause = new Error('Duplicate entry \'bob@example.com\' for key \'IDX_1\'');
         const error = new ErrorClass({ message: 'foo', cause });
@@ -75,6 +85,7 @@ describe('src/errors', () => {
         ['EntityConflictError', new EntityConflictError()],
         ['EntityNotFoundError', new EntityNotFoundError()],
         ['EntityValidationError', new EntityValidationError()],
+        ['EntityRelationError', new EntityRelationError()],
     ])('should keep the instanceof chain and name of %s', (name, error) => {
         expect(error).toBeInstanceOf(EntityError);
         expect(error).toBeInstanceOf(BaseError);
@@ -106,6 +117,23 @@ describe('src/errors', () => {
         expect(isEntityError(validation)).toBe(true);
         expect(isEntityValidationError({ code: 'ENTITY_VALIDATION' })).toBe(true);
         expect(isEntityError({ code: 'ENTITY_VALIDATION' })).toBe(true);
+    });
+
+    it('should tell a relation error from the other validation errors', () => {
+        const relation = new EntityRelationError();
+
+        expect(relation).toBeInstanceOf(EntityValidationError);
+        expect(isEntityRelationError(relation)).toBe(true);
+        expect(isEntityValidationError(relation)).toBe(true);
+        expect(isEntityError(relation)).toBe(true);
+        expect(isEntityConflictError(relation)).toBe(false);
+        expect(isEntityNotFoundError(relation)).toBe(false);
+        expect(isEntityRelationError(new EntityValidationError())).toBe(false);
+        expect(isEntityRelationError(new EntityConflictError())).toBe(false);
+        expect(isEntityRelationError({ code: 'ENTITY_RELATION' })).toBe(true);
+        expect(isEntityValidationError({ code: 'ENTITY_RELATION' })).toBe(true);
+        expect(isEntityError({ code: 'ENTITY_RELATION' })).toBe(true);
+        expect(isEntityRelationError(JSON.parse(JSON.stringify(relation)))).toBe(true);
     });
 
     it('should recognise an error of another copy by its code', () => {
@@ -144,5 +172,6 @@ describe('src/errors', () => {
         expect(isEntityConflictError(input)).toBe(false);
         expect(isEntityNotFoundError(input)).toBe(false);
         expect(isEntityValidationError(input)).toBe(false);
+        expect(isEntityRelationError(input)).toBe(false);
     });
 });

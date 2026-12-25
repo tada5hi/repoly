@@ -13,3 +13,8 @@ import type { DataSourceOptions } from 'typeorm';
 export function isPostgresFamily(type: DataSourceOptions['type']): boolean {
     return type === 'postgres' || type === 'aurora-postgres' || type === 'cockroachdb';
 }
+
+/** The databases whose driver may count the rows an update changed in place of the ones it matched. */
+export function isMySQLFamily(type: DataSourceOptions['type']): boolean {
+    return type === 'mysql' || type === 'mariadb' || type === 'aurora-mysql';
+}

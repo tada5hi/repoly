@@ -26,6 +26,7 @@ import {
     isGroupedQuery,
 } from '@rapiq/core';
 import type {
+    EntityRepositoryByIdOptions,
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
@@ -40,6 +41,7 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
+    resolveEntityPatch,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
@@ -194,18 +196,65 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async insert(entity: T): Promise<T> {
-        return this.append(entity);
+        // completed and answered in place of the argument, which stays as it was
+        return this.append(cloneRow(entity));
     }
 
-    async remove(entity: T): Promise<void> {
-        if (!this.isMatchable(entity)) {
-            return;
+    /**
+     * A key of the patch the rows do not store is refused only when
+     * `options.properties` is set; without it every key but the primary
+     * property is stored.
+     *
+     * `load` has no effect: the repository has no hook for an update and no
+     * subscriber, and `save` does nothing for an entity that this write
+     * leaves out. An override of `save` in a subclass is not run, with
+     * either value.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
+    async updateById(id: string, patch: Partial<T>, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
+        const index = this.findIndexById(id, 'An update');
+        const values = resolveEntityPatch<T>(patch, (property) => (
+            property !== this.primaryProperty && this.isProperty(property)
+        ));
+        const stored = this.store[index];
+
+        if (!stored) {
+            return false;
         }
 
-        const index = this.findIndex(entity);
+        if (Object.keys(values).length > 0) {
+            const row: T = Object.assign(cloneRow(stored), clone(values));
 
-        if (index !== -1) {
-            this.store.splice(index, 1);
+            this.assertIndexed(row, row);
+            this.store[index] = row;
+        }
+
+        return true;
+    }
+
+    /**
+     * `load` matters with an override of `beforeRemove` only. By default
+     * the row is then read and removed in a transaction (the open one is
+     * joined), and the hook runs for it in between: of several callers one
+     * gets `true` and runs the hook, the others wait for the transaction
+     * and find no row. With `load: false` the row is removed without the
+     * hook and without a transaction, as without an override.
+     *
+     * An override of `remove` in a subclass is not run, with either value.
+     */
+    async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        const find = () => this.findIndexById(id, 'A removal');
+
+        // the rules for the id, before a transaction is waited for
+        find();
+
+        return this.removeRow(find, options.load !== false);
+    }
+
+    /** Runs `beforeRemove` for the stored row, in a transaction with the removal, when it is overridden. */
+    async remove(entity: T): Promise<void> {
+        if (this.isMatchable(entity)) {
+            await this.removeRow(() => this.findIndex(entity));
         }
     }
 
@@ -227,7 +276,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         });
     }
 
-    /** Runs `remove` per entity in a transaction. The chunk size is checked, but has no effect. */
+    /**
+     * Runs `remove` per entity in a transaction, and with it `beforeRemove`
+     * for each stored row before that row is removed. The chunk size is
+     * checked, but has no effect.
+     */
     async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         resolveChunkSize(options);
 
@@ -242,7 +295,12 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         await this.relationsHandler?.(data);
     }
 
-    /** Set what `validateRelations` runs. It accepts everything by default. */
+    /**
+     * Set what `validateRelations` runs. It accepts everything by default: the
+     * repository knows no other entity, and no write of it refuses a
+     * reference. Throw `EntityRelationError` from the handler for a missing
+     * entity, as the database repositories do.
+     */
     onValidateRelations(handler: MemoryEntityRepositoryRelationsHandler<T>): void {
         this.relationsHandler = handler;
     }
@@ -311,6 +369,59 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return this.append(this.create(input));
     }
 
+    /**
+     * Runs before a row is removed (by `remove`, `removeMany`, and
+     * `removeById` unless it is called with `load: false`), e.g. to remove
+     * what depends on it. It gets a copy of the row as it is stored, and
+     * runs in a transaction with the removal: when it throws, or the
+     * transaction fails later, what it wrote through this repository is
+     * undone and the row stays. Rows of another repository are not: undo
+     * them yourself, or write them last.
+     *
+     * It gets no second argument, unlike the hook of `@repoly/typeorm`:
+     * the repository of a transaction is the repository itself, so write
+     * through `this`.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the hook declares what an override receives
+    protected async beforeRemove(_entity: T): Promise<void> {
+        // nothing by default
+    }
+
+    /**
+     * Remove the row `find` answers the index of, and answer whether there
+     * was one. With an override of `beforeRemove` (and `hook`) the row is
+     * read, handed to the hook and removed in one transaction.
+     */
+    private async removeRow(find: () => number, hook: boolean = true): Promise<boolean> {
+        // no transaction without a hook: nothing happens between the read and the removal
+        if (!hook || this.beforeRemove === MemoryEntityRepository.prototype.beforeRemove) {
+            return this.dropRow(find());
+        }
+
+        return this.transaction(async (repository) => {
+            const stored = repository.store[find()];
+
+            if (!stored) {
+                return false;
+            }
+
+            await repository.beforeRemove(cloneRow(stored));
+
+            // the hook may have moved the row, and a removal that joined the same transaction may have taken it
+            return repository.dropRow(find());
+        });
+    }
+
+    private dropRow(index: number): boolean {
+        if (index === -1) {
+            return false;
+        }
+
+        this.store.splice(index, 1);
+
+        return true;
+    }
+
     private async runOrRestore<R>(fn: (repository: this) => Promise<R>): Promise<R> {
         const snapshot = [...this.store];
 
@@ -348,6 +459,31 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     private findIndex(entity: T): number {
         return this.store.findIndex((row) => this.isSameRow(row, entity));
+    }
+
+    /**
+     * The index of the row of an id, -1 when none has it or can have it.
+     *
+     * @throws TypeError when the primary key is composite, or the id is no string.
+     */
+    private findIndexById(id: string, action: string): number {
+        const { primaryProperty } = this;
+
+        if (!primaryProperty) {
+            throw new TypeError(
+                `${action} by id requires a single primary property, the ${this.options.entity ?? 'entity'} has ${this.primaryProperties.length}.`,
+            );
+        }
+
+        if (typeof id !== 'string') {
+            throw new TypeError(`The ${primaryProperty} is no string.`);
+        }
+
+        if (!this.isId(id)) {
+            return -1;
+        }
+
+        return this.store.findIndex((row) => isEqual(row[primaryProperty], id));
     }
 
     private assertInsertable(entity: T): void {
@@ -393,6 +529,13 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     /** The only property of the primary key, undefined when it is composite. */
     private get primaryProperty(): string | undefined {
         return this.primaryProperties.length === 1 ? this.primaryProperties[0] : undefined;
+    }
+
+    /** Whether a row stores the property, as far as the options say: without `properties` every one is taken. */
+    private isProperty(property: string): boolean {
+        const { properties } = this.options;
+
+        return !properties || (properties as string[]).includes(property);
     }
 
     private get uniqueProperties(): string[][] {

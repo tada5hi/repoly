@@ -63,13 +63,90 @@ describe('repository/module: transaction', () => {
     });
 
     describe.skipIf(isRowLockSupported(databaseType))('without row locks', () => {
-        it('should run the callback on the instance itself, whatever the options', async () => {
+        it('should undo every write when the callback throws', async () => {
+            const error = new Error('foo');
+
+            await expect(records.transaction(async (tx) => {
+                expect(tx).not.toBe(records);
+                expect(tx.manager.queryRunner?.isTransactionActive).toBe(true);
+
+                await tx.insert(tx.create({ name: 'foo' }));
+
+                throw error;
+            })).rejects.toBe(error);
+
+            expect(await names()).toEqual([]);
+        });
+
+        it('should take no lock, whatever the option', async () => {
             const { id } = await store();
 
             await records.transaction(async (tx) => {
-                expect(tx).toBe(records);
                 expect((await tx.findOneById(id))?.id).toBe(id);
-            }, { lock: 'write', join: false });
+            }, { lock: 'write' });
+        });
+
+        it('should join a transaction the repository did not open', async () => {
+            const error = new Error('foo');
+
+            await expect(dataSource.transaction(async () => {
+                // the connection is shared: the open one is joined from any manager
+                await records.transaction((tx) => tx.insert(tx.create({ name: 'inner' })));
+
+                throw error;
+            })).rejects.toBe(error);
+
+            expect(await names()).toEqual([]);
+        });
+
+        it('should undo only the inner writes of a savepoint', async () => {
+            const error = new Error('foo');
+
+            await records.transaction(async (tx) => {
+                await tx.insert(tx.create({ name: 'before' }));
+
+                await expect(tx.transaction(async (nested) => {
+                    await nested.insert(nested.create({ name: 'inner' }));
+
+                    throw error;
+                }, { join: false })).rejects.toBe(error);
+
+                await tx.insert(tx.create({ name: 'after' }));
+            });
+
+            expect(await names()).toEqual(['after', 'before']);
+        });
+
+        it('should undo a completed savepoint with the outer transaction', async () => {
+            const error = new Error('foo');
+
+            await expect(records.transaction(async (tx) => {
+                await tx.transaction((nested) => nested.insert(nested.create({ name: 'inner' })), { join: false });
+
+                throw error;
+            })).rejects.toBe(error);
+
+            expect(await names()).toEqual([]);
+        });
+
+        it('should share the rollback of a transaction that runs in parallel', async () => {
+            const error = new Error('foo');
+            const joined = Promise.withResolvers<void>();
+
+            const first = records.transaction(async (tx) => {
+                await tx.insert(tx.create({ name: 'first' }));
+                await joined.promise;
+
+                throw error;
+            });
+            // not serialized by the caller: it joins the one the first opened
+            const second = records.transaction((tx) => tx.insert(tx.create({ name: 'second' })));
+
+            await expect(second).resolves.toMatchObject({ name: 'second' });
+            joined.resolve();
+            await expect(first).rejects.toBe(error);
+
+            expect(await names()).toEqual([]);
         });
     });
 

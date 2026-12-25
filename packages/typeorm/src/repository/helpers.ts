@@ -11,6 +11,7 @@ import type {
     DataSourceOptions,
     EntityManager,
     EntityMetadata,
+    InsertEvent,
     ObjectLiteral,
     Repository,
 } from 'typeorm';
@@ -52,7 +53,7 @@ export function bindDataSource(manager: EntityManager): DataSource {
 /**
  * The typeorm repository on another manager, e.g. the one of a transaction.
  *
- * @throws Error when typeorm can not rebuild it: a subclass with a constructor of its own.
+ * @throws TypeError when typeorm can not rebuild it: a subclass with a constructor of its own.
  */
 export function bindRepository<R extends Repository<any>>(manager: EntityManager, repository: R): R {
     if (repository.manager === manager) {
@@ -72,7 +73,7 @@ export function bindRepository<R extends Repository<any>>(manager: EntityManager
         cause = e;
     }
 
-    throw new Error(
+    throw new TypeError(
         `typeorm can not rebuild ${repository.constructor.name} on another manager: its constructor does not take (target, manager, queryRunner).`,
         cause ? { cause } : undefined,
     );
@@ -175,6 +176,26 @@ export function countConstructorParameters(input: abstract new (...args: any[]) 
     }
 
     return current.length;
+}
+
+/**
+ * A copy of an entity for a write that completes it (a generated id, null for
+ * a missing nullable column), of the same class. The embedded objects are
+ * copied too, since a column of one is set inside of it; a relation keeps its
+ * object.
+ */
+export function copyEntity<T extends ObjectLiteral>(metadata: Pick<EntityMetadata, 'embeddeds'>, entity: T): T {
+    const copy: ObjectLiteral = Object.assign(Object.create(Object.getPrototypeOf(entity)), entity);
+
+    for (const embedded of metadata.embeddeds) {
+        const value = copy[embedded.propertyName];
+
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+            copy[embedded.propertyName] = copyEntity(embedded, value);
+        }
+    }
+
+    return copy as T;
 }
 
 /**
@@ -288,4 +309,83 @@ export function rememberProperties(entities: ObjectLiteral[]): () => void {
 
         Object.defineProperties(entity, snapshot);
     });
+}
+
+/** The error each entity `writeStoredEntity` watches is refused with, in place of its insert. */
+const refusals = new WeakMap<object, Error>();
+
+/** The data sources that hold the subscriber of `writeStoredEntity`. */
+const guarded = new WeakSet<DataSource>();
+
+/**
+ * Run the write of an entity that was read from its row, and answer whether
+ * the row was still there. `Repository.save` inserts an entity whose row it
+ * does not find, so a row that is removed between the read and the write
+ * (by another flow on the connection of better-sqlite3, or by the same
+ * transaction) would be stored again. A subscriber refuses that insert
+ * before its statement, by the identity of the entity: a write that hands
+ * typeorm a copy of it is not covered.
+ */
+export async function writeStoredEntity(
+    dataSource: DataSource,
+    entity: object,
+    write: () => Promise<unknown>,
+): Promise<boolean> {
+    if (!guarded.has(dataSource)) {
+        // one per data source, for good: a list that changes per write could skip a subscriber
+        dataSource.subscribers.push({
+            beforeInsert(event: InsertEvent<object>) {
+                const refusal = event.entity && refusals.get(event.entity);
+
+                if (refusal) {
+                    throw refusal;
+                }
+            },
+        });
+        guarded.add(dataSource);
+    }
+
+    const refusal = new Error('The row of the entity is not stored any more.');
+
+    refusals.set(entity, refusal);
+
+    try {
+        await write();
+
+        return true;
+    } catch (e) {
+        if (e === refusal) {
+            return false;
+        }
+
+        throw e;
+    } finally {
+        refusals.delete(entity);
+    }
+}
+
+/** The calls that run or wait, by data source and key. */
+const queues = new WeakMap<DataSource, Map<string, Promise<unknown>>>();
+
+/**
+ * Run `fn` after every earlier call of the same key has settled: what a row
+ * lock does on a database that has one, for the flows of one process on a
+ * driver without (better-sqlite3). A call of the same key inside of `fn`
+ * waits for itself.
+ */
+export async function runQueued<O>(dataSource: DataSource, key: string, fn: () => Promise<O>): Promise<O> {
+    const queue = queues.get(dataSource) ?? new Map<string, Promise<unknown>>();
+    const output = (queue.get(key) ?? Promise.resolve()).then(fn);
+    const settled = output.catch(() => undefined);
+
+    queues.set(dataSource, queue);
+    queue.set(key, settled);
+
+    try {
+        return await output;
+    } finally {
+        if (queue.get(key) === settled) {
+            queue.delete(key);
+        }
+    }
 }

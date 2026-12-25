@@ -58,7 +58,8 @@ export type TypeormEntityRepositoryOptions = {
     /**
      * Lock taken by single-row reads. `transaction` sets it on the instance it
      * hands its callback (see `TypeormEntityRepository.withManager`); do not
-     * pass it yourself, a locking read outside of a transaction throws.
+     * pass it yourself, a locking read outside of a transaction throws. A
+     * driver without row locks (better-sqlite3) takes none.
      * default: 'none'
      */
     lock?: EntityRepositoryLockMode,

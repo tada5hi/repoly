@@ -13,9 +13,10 @@ export type TypeormQueryOptions = Pick<TypeormAdapterOptions, 'schema' | 'regist
     /**
      * Full paths (`name`, `references.refId`) whose text a filter compares by the
      * collation of the column, instead of folded through `lower()`, which no
-     * plain index of the column serves. default: []
+     * plain index of the column serves. `true` for every path, as `findOneBy`
+     * and `findManyBy` compare; `false` for none. default: []
      */
-    caseSensitive?: string[],
+    caseSensitive?: string[] | boolean,
 };
 
 export type ApplyQueryOptions = TypeormQueryOptions & {
