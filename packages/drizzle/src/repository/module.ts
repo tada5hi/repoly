@@ -195,10 +195,10 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
      * A value is data: an object of drizzle (an SQL expression, a column, a
      * query) is refused, drizzle would run it in the statement.
      *
-     * One UPDATE with either value of `load`: the repository has no hook,
-     * drizzle has no subscriber, and `save` does nothing for an entity that
-     * this statement leaves out, so nothing needs the row. An override of
-     * `save` in a subclass is not run.
+     * One UPDATE with either value of `load`: the repository has no hook
+     * for an update, drizzle has no subscriber, and `save` does nothing for
+     * an entity that this statement leaves out, so nothing needs the row.
+     * An override of `save` in a subclass is not run.
      *
      * @throws TypeError as the contract, and when a value of the patch is an
      * object of drizzle.
@@ -233,32 +233,68 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     /**
-     * One DELETE, whose answer tells whether it deleted a row, with either
-     * value of `load`: the repository has no hook, drizzle has no
-     * subscriber, and `remove` does nothing for an entity that this
-     * statement leaves out, so nothing needs the row. An override of
-     * `remove` in a subclass is not run, as by `removeMany`.
+     * `load` matters with an override of `beforeRemove` only. By default
+     * the row is then read by its id with `FOR UPDATE` and deleted in one
+     * transaction (the open one is joined), on the instance of
+     * `withDatabase`, and the hook runs for the row in between. An id
+     * without a row answers `false` after the read. Of several callers one
+     * gets `true` and runs the hook: the others wait for the lock and find
+     * no row.
+     *
+     * With `load: false`, and without an override of the hook, it is one
+     * DELETE whose answer tells whether it deleted a row: no read, no
+     * transaction, no hook.
+     *
+     * An override of `remove` in a subclass is not run, as by `removeMany`.
      */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
-    async removeById(id: string, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
+    async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
         const where = this.buildIdCondition(id, 'A removal');
 
         if (!where) {
             return false;
         }
 
-        const key = { id: getTableColumns(this.table)[this.primaryProperty!]! };
-        const rows = await this.persist(() => this.db.delete(this.table).where(where).returning(key));
+        if (options.load === false || !this.isRemovalHooked) {
+            const key = { id: getTableColumns(this.table)[this.primaryProperty!]! };
+            const rows = await this.persist(() => this.db.delete(this.table).where(where).returning(key));
 
-        return rows.length > 0;
+            return rows.length > 0;
+        }
+
+        return this.persist(() => this.transaction(async (repository) => {
+            if (!await repository.runBeforeRemove(where)) {
+                return false;
+            }
+
+            await repository.db.delete(repository.table).where(where);
+
+            return true;
+        }));
     }
 
+    /**
+     * One DELETE without an override of `beforeRemove`. With one the row is
+     * read with `FOR UPDATE`, handed to the hook and deleted in one
+     * transaction, on the instance of `withDatabase`.
+     */
     async remove(entity: T): Promise<void> {
         const where = this.buildRemovalCondition(entity);
 
-        if (where) {
-            await this.persist(() => this.db.delete(this.table).where(where));
+        if (!where) {
+            return;
         }
+
+        if (!this.isRemovalHooked) {
+            await this.persist(() => this.db.delete(this.table).where(where));
+
+            return;
+        }
+
+        await this.persist(() => this.transaction(async (repository) => {
+            if (await repository.runBeforeRemove(where)) {
+                await repository.db.delete(repository.table).where(where);
+            }
+        }));
     }
 
     /** Runs `save` per entity in a transaction. The chunk size is checked, but has no effect. */
@@ -280,7 +316,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         });
     }
 
-    /** Does not run `remove`: a subclass that overrides it overrides this as well. */
+    /**
+     * Runs `beforeRemove` for every stored row, each read with `FOR UPDATE`,
+     * then deletes the rows, in one transaction. An override of `remove` is
+     * not run: override this as well.
+     */
     async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         const chunkSize = resolveChunkSize(options);
         const conditions = entities
@@ -292,6 +332,12 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         }
 
         await this.persist(() => this.transaction(async (repository) => {
+            if (repository.isRemovalHooked) {
+                for (const condition of conditions) {
+                    await repository.runBeforeRemove(condition);
+                }
+            }
+
             for (let i = 0; i < conditions.length; i += chunkSize) {
                 await repository.db.delete(this.table).where(orSQL(...conditions.slice(i, i + chunkSize)));
             }
@@ -371,6 +417,42 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         const Constructor = this.constructor as new (db: DrizzleDatabase, options: DrizzleEntityRepositoryOptions) => this;
 
         return new Constructor(db, { ...this.options, lock });
+    }
+
+    /* eslint-disable @typescript-eslint/no-unused-vars -- the hook declares what an override receives */
+
+    /**
+     * Runs before a row is removed (by `remove`, `removeMany`, and
+     * `removeById` unless it is called with `load: false`), e.g. to remove
+     * the rows that depend on it. It gets the row as it is stored, read
+     * with `FOR UPDATE`, and runs in the transaction of the removal: when
+     * the row is refused, what the hook wrote is undone. It runs on the
+     * instance of `withDatabase`, as a callback of `transaction` does, so
+     * write through `db`, which is the transaction and the `this.db` of
+     * that instance, and keep no state on the instance.
+     */
+    protected async beforeRemove(_entity: T, _db: DrizzleDatabase): Promise<void> {
+        // nothing by default
+    }
+
+    /* eslint-enable @typescript-eslint/no-unused-vars */
+
+    /** Without an override no row is read, and a single DELETE needs no transaction. */
+    private get isRemovalHooked(): boolean {
+        return this.beforeRemove !== DrizzleEntityRepository.prototype.beforeRemove;
+    }
+
+    /** Read the row with a write lock and hand it to `beforeRemove`. Answers whether there is one. */
+    private async runBeforeRemove(where: SQL): Promise<boolean> {
+        const [row] = await this.db.select().from(this.table).where(where).limit(1).for('update');
+
+        if (!row) {
+            return false;
+        }
+
+        await this.beforeRemove(row as T, this.db);
+
+        return true;
     }
 
     /** Text is compared as the column does, not folded as in `findMany`. */
