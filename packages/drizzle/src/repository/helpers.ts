@@ -15,6 +15,8 @@ import type { TableDescription, TableReference } from './types';
 
 const UNIQUE_VIOLATION_CODE = '23505';
 
+const FOREIGN_KEY_VIOLATION_CODE = '23503';
+
 export function isUnset(value: unknown): value is null | undefined {
     return value === null || typeof value === 'undefined';
 }
@@ -158,4 +160,9 @@ export function readErrorCode(error: unknown): string | undefined {
 
 export function isUniqueViolationError(error: unknown): boolean {
     return readErrorCode(error) === UNIQUE_VIOLATION_CODE;
+}
+
+/** A reference to a row that does not exist, or the removal of a row that is still referred to. */
+export function isForeignKeyViolationError(error: unknown): boolean {
+    return readErrorCode(error) === FOREIGN_KEY_VIOLATION_CODE;
 }

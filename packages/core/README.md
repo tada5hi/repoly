@@ -96,7 +96,7 @@ class ArticleService {
 | `remove(entity)` | Delete the row. |
 | `saveMany(entities, { chunkSize }?)` | `save` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). Answers them in the order passed. |
 | `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). |
-| `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityValidationError` for a missing one. |
+| `validateRelations(data)` | Check that every relation `data` refers to (e.g. by `accountId`) names an entity that exists, and attach it to the relation property of `data`. Throws `EntityRelationError` (an `EntityValidationError`) for a missing one. |
 | `checkUniqueness(data, existing?)` | Check the unique keys before a write. |
 | `transaction(fn, options?)` | Run `fn` with a repository of the same class, bound to a transaction. |
 
@@ -156,6 +156,7 @@ eq<Article>('tenantId', 'a');
 - **A relation is written by its reference value** (`accountId`), not by an object (`account: { id }`): an implementation may ignore the object, and then stores no reference. Change a reference with `merge(entity, { accountId })`: the new value wins over an account `validateRelations` attached before.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
+- **A write the store refuses for a relation throws `EntityRelationError`**: a reference to an entity that does not exist, or the removal of an entity that is still referred to. `validateRelations` throws the same error for the first before the write, with a message that names the relation.
 
 ### Uniqueness
 
@@ -215,7 +216,7 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
 - `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
 
-Throw `EntityConflictError` for a taken key and `EntityValidationError` for a missing relation. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
+Throw `EntityConflictError` for a taken key and `EntityRelationError` for a missing relation and for a removal the store refuses because the entity is still referred to. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
 
 ## Errors
 
@@ -224,8 +225,9 @@ Throw `EntityConflictError` for a taken key and `EntityValidationError` for a mi
 | `EntityConflictError` | `ENTITY_CONFLICT` | `isEntityConflictError` | `The entity already exists.` |
 | `EntityNotFoundError` | `ENTITY_NOT_FOUND` | `isEntityNotFoundError` | `The entity could not be found.` |
 | `EntityValidationError` | `ENTITY_VALIDATION` | `isEntityValidationError` | `The entity is not valid.` |
+| `EntityRelationError` | `ENTITY_RELATION` | `isEntityRelationError` | `A relation of the entity does not hold.` |
 
-All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). The constructors of these three take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed. `cause` stays on the error for your logs, but `toJSON` and `JSON.stringify` leave it out: the message of a driver can hold stored values.
+All extend `EntityError`, which extends `BaseError` of [@ebec/core](https://github.com/tada5hi/ebec). `EntityRelationError` extends `EntityValidationError`: `isEntityValidationError` matches it as well, `isEntityRelationError` tells it apart, and its `code` is its own. The constructors of these four take a message, or options: `entity` is the word for the entity in the default message, the others (`message`, `cause`, ...) are those of `@ebec/core`. The code is fixed. `cause` stays on the error for your logs, but `toJSON` and `JSON.stringify` leave it out: the message of a driver can hold stored values.
 
 Use the guards, not `instanceof`: they compare the code, so an error of a second copy of the package matches too. `isEntityError` matches every subclass of `EntityError`, your own included. That makes it the place to map repoly's errors to yours:
 
@@ -243,6 +245,7 @@ function toStatusCode(error: unknown): number {
         case EntityErrorCode.NOT_FOUND:
             return 404;
         case EntityErrorCode.VALIDATION:
+        case EntityErrorCode.RELATION:
             return 400;
         default:
             return 500;
@@ -306,8 +309,8 @@ isAttributeValueValid('x'.repeat(5000), 8192); // true
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
 | `EntityRepositoryChunkOptions` | type | The options of `saveMany` and `removeMany`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |
-| `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError` | classes | See [Errors](#errors). |
-| `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError` | functions | The guards. |
+| `EntityError`, `EntityConflictError`, `EntityNotFoundError`, `EntityValidationError`, `EntityRelationError` | classes | See [Errors](#errors). |
+| `isEntityError`, `isEntityConflictError`, `isEntityNotFoundError`, `isEntityValidationError`, `isEntityRelationError` | functions | The guards. |
 | `EntityErrorCode`, `EntityErrorOptions`, `ENTITY_ERROR_INSTANCE` | enum, type, symbol | The codes, the constructor options, and the marker `isEntityError` reads. |
 | `encodeAttributeValue`, `decodeAttributeValue`, `decodeAttributeRow` | functions | See [Attribute value codec](#attribute-value-codec). |
 | `AttributeValue`, `AttributeStoredValue`, `AttributeValueType` | types, enum | A value, its stored form, and the types it is stored as. |

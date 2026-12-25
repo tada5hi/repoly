@@ -32,7 +32,7 @@ import type {
 } from 'repoly';
 import {
     EntityConflictError,
-    EntityValidationError,
+    EntityRelationError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
@@ -53,6 +53,7 @@ import {
     describeTable,
     getTable,
     getTableColumns,
+    isForeignKeyViolationError,
     isUniqueViolationError,
     isUnset,
     pickDefined,
@@ -186,7 +187,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         const where = this.buildRemovalCondition(entity);
 
         if (where) {
-            await this.db.delete(this.table).where(where);
+            await this.persist(() => this.db.delete(this.table).where(where));
         }
     }
 
@@ -220,11 +221,11 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             return;
         }
 
-        await this.transaction(async (repository) => {
+        await this.persist(() => this.transaction(async (repository) => {
             for (let i = 0; i < conditions.length; i += chunkSize) {
                 await repository.db.delete(this.table).where(orSQL(...conditions.slice(i, i + chunkSize)));
             }
-        });
+        }));
     }
 
     /** Reads on the connection of the repository: in a transaction it sees the rows written there. */
@@ -252,7 +253,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             );
 
             if (!entity) {
-                throw new EntityValidationError({ message: `The ${relation} of the ${this.options.entity} does not exist.` });
+                throw new EntityRelationError({ message: `The ${relation} of the ${this.options.entity} does not exist.` });
             }
 
             Object.assign(data, { [relation]: entity });
@@ -421,11 +422,22 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return typeof id === 'string' && !this.isId(id) ? undefined : this.buildPrimaryCondition(entity);
     }
 
+    /**
+     * Run a write. A unique violation is answered with a conflict, a foreign
+     * key violation (a reference to nothing, a removal of a row that is still
+     * referred to) with a relation error.
+     */
     private async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            throw isUniqueViolationError(e) ? this.createConflictError(e) : e;
+            if (isUniqueViolationError(e)) {
+                throw this.createConflictError(e);
+            }
+
+            throw isForeignKeyViolationError(e) ?
+                new EntityRelationError({ entity: this.options.entity, cause: e }) :
+                e;
         }
     }
 

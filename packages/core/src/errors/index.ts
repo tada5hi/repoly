@@ -10,5 +10,6 @@ export * from './conflict';
 export * from './constants';
 export * from './helpers';
 export * from './not-found';
+export * from './relation';
 export * from './types';
 export * from './validation';

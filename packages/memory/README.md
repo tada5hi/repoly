@@ -133,19 +133,19 @@ These methods are its own, `@repoly/typeorm` does not have them:
 | `seed(data)`, `seed([...])` | Store one or many rows synchronously, completed by `defaults`, and answer them. Throws `EntityConflictError` when the primary key or a unique key is taken. |
 | `getAll()` | Copies of every stored row, in insertion order. |
 | `clear()` | Remove every row. |
-| `onValidateRelations(handler)` | Set what `validateRelations` runs. It accepts everything by default. |
+| `onValidateRelations(handler)` | Set what `validateRelations` runs. It accepts everything by default, and no write refuses a reference: the repository knows no other entity. |
 
-`validateRelations` can not know your other entities, so tell it what to refuse. It attaches nothing by itself and throws what your handler throws: to mirror `@repoly/typeorm`, throw `EntityValidationError`:
+`validateRelations` can not know your other entities, so tell it what to refuse. It attaches nothing by itself and throws what your handler throws: to mirror `@repoly/typeorm`, throw `EntityRelationError`:
 
 ```typescript
-import { EntityValidationError } from 'repoly';
+import { EntityRelationError } from 'repoly';
 import { MemoryEntityRepository } from '@repoly/memory';
 
 const members = new MemoryEntityRepository<{ id: string, userId: string }>();
 
 members.onValidateRelations((data) => {
     if (data.userId !== 'known') {
-        throw new EntityValidationError('The user does not exist.');
+        throw new EntityRelationError('The user does not exist.');
     }
 });
 ```

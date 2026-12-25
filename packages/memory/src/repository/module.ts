@@ -242,7 +242,12 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         await this.relationsHandler?.(data);
     }
 
-    /** Set what `validateRelations` runs. It accepts everything by default. */
+    /**
+     * Set what `validateRelations` runs. It accepts everything by default: the
+     * repository knows no other entity, and no write of it refuses a
+     * reference. Throw `EntityRelationError` from the handler for a missing
+     * entity, as the database repositories do.
+     */
     onValidateRelations(handler: MemoryEntityRepositoryRelationsHandler<T>): void {
         this.relationsHandler = handler;
     }

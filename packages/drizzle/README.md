@@ -29,6 +29,7 @@ A service written against the contract of [repoly](https://github.com/tada5hi/re
 |---|---|---|
 | **Create versus update** | Choose between `insert`, `update` and `onConflictDoUpdate` per call | `insert` never overwrites, `save` inserts or updates by primary key |
 | **Unique violations** | A `DrizzleQueryError` around the error of the driver | `EntityConflictError`, with that error as `cause` |
+| **Foreign key violations** | A `DrizzleQueryError` around the error of the driver | `EntityRelationError`, with that error as `cause`, for a write that refers to nothing and a removal of a row that is still referred to |
 | **Locked reads** | The select builder, as a relational query takes no lock | `transaction(fn, { lock: 'write' })`, with the same conditions as every other read |
 | **A caught failure in a transaction** | The commit becomes a rollback, and nothing reports it | `transaction` rejects, with the database error as `cause` |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |

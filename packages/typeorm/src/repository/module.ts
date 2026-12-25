@@ -23,7 +23,7 @@ import type {
 } from 'repoly';
 import {
     EntityConflictError,
-    EntityValidationError,
+    EntityRelationError,
     defineEntityFilters,
     defineEntityQuery,
     dropUnmatchableIds,
@@ -40,6 +40,7 @@ import type {
 } from 'typeorm';
 import {
     EntityRelationLookupError,
+    isDatabaseForeignKeyViolationError,
     isDatabaseUniqueViolationError,
     isEntityUnique,
     isRowLockSupported,
@@ -259,7 +260,7 @@ export abstract class TypeormEntityRepository<
                 throw e;
             }
 
-            throw new EntityValidationError({
+            throw new EntityRelationError({
                 message: `The ${e.relation} of the ${this.options.entity} does not exist.`,
                 cause: e,
             });
@@ -483,13 +484,21 @@ export abstract class TypeormEntityRepository<
     /**
      * Run a write. A unique index refusing the row is answered with a
      * conflict: the losing side of a race `checkUniqueness` can not close.
+     * A foreign key refusing it (a reference to nothing, a removal of a row
+     * that is still referred to) is answered with an `EntityRelationError`.
      * Every write a subclass adds has to go through here.
      */
     protected async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            throw isDatabaseUniqueViolationError(e) ? this.createConflictError(e) : e;
+            if (isDatabaseUniqueViolationError(e)) {
+                throw this.createConflictError(e);
+            }
+
+            throw isDatabaseForeignKeyViolationError(e) ?
+                new EntityRelationError({ entity: this.options.entity, cause: e }) :
+                e;
         }
     }
 
@@ -661,18 +670,18 @@ export abstract class TypeormEntityRepository<
         try {
             // the transaction of typeorm is enough, and the class may be one `withManager` can not build
             if (this.beforeRemove === TypeormEntityRepository.prototype.beforeRemove) {
-                await this.repository.remove(removable, { chunk });
+                await this.persist(() => this.repository.remove(removable, { chunk }));
 
                 return;
             }
 
-            await this.runBound(async (instance) => {
+            await this.persist(() => this.runBound(async (instance) => {
                 for (const entity of removable) {
                     await instance.beforeRemove(entity, instance.repository.manager);
                 }
 
                 await instance.repository.remove(removable, { chunk });
-            });
+            }));
         } finally {
             restores.forEach((restore) => restore());
         }

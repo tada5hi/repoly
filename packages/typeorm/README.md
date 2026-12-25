@@ -49,6 +49,7 @@ The repository of TypeORM covers single statements. What an application needs ar
 | **Create versus update** | `save` updates a row whose primary key is already stored | `insert` refuses it with a conflict, `save` updates it |
 | **Saving a partial entity twice** | `save` sets the nullable columns it did not carry to `null` on the entity, and the next `save` stores them | They stay absent, so the second save erases nothing |
 | **Unique violations** | A driver error, different per database | `EntityConflictError`, with the driver error as `cause` |
+| **Foreign key violations** | A driver error, different per database | `EntityRelationError`, with the driver error as `cause` |
 | **Locked reads** | Choose a lock mode per database, and avoid joins under it | `transaction(fn, { lock: 'write' })`, eager relations are loaded apart |
 | **A caught failure on postgres** | The commit becomes a rollback, and nothing reports it | `transaction` rejects, with the database error as `cause` |
 | **Lists for an API** | Translate fields, filters, sorts and pagination by hand | `findMany` applies a decoded [rapiq](https://github.com/tada5hi/rapiq) query |
@@ -179,7 +180,7 @@ Protected methods to override or call in a subclass:
 | `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
-| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |
+| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
@@ -222,11 +223,11 @@ class PublicArticleRepository extends ArticleRepository {
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
 - **`restrictQuery` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
-- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. The conflict holds that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
+- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver, for a unique and for a foreign key violation. The conflict and the relation error hold that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
 
-`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityValidationError` when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension).
+`checkUniqueness` reads the unique keys from the entity metadata: the unique constraints (`@Unique`, `unique: true` of a column), and the unique indices (`@Index({ unique: true })`) only when the entity has no unique constraint. On mysql, which stores both as indices, it checks all of them. Declare every key the same way, or a violated index is reported by the write alone. `validateRelations(data)` looks up the entity behind each relation whose join columns `data` carries, sets it on `data` under the name of the relation, and throws `EntityRelationError` (an `EntityValidationError`) when it is missing. The `cause` is the `EntityRelationLookupError` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension). A write the database refuses for a foreign key throws the same class with the driver error as `cause`: `save`, `insert` and `saveMany` for a reference to nothing (also when `validateRelations` passed and the row was deleted since), `remove` and `removeMany` for a row that is still referred to.
 
 To change a reference after `validateRelations` attached its entity, use `merge(entity, { groupId })`, which drops the outdated object. With `entity.groupId = id` typeorm stores the reference of the attached object.
 

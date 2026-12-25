@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from '@rapiq/core';
 import type { EntityRepositoryLockMode } from 'repoly';
-import { EntityConflictError, EntityValidationError } from 'repoly';
+import { EntityConflictError, EntityRelationError, EntityValidationError } from 'repoly';
 import { sql } from 'drizzle-orm';
 import {
     afterEach,
@@ -72,7 +72,10 @@ describe('repository/module', () => {
         });
 
         it('should refuse a reference to nothing', async () => {
-            await expect(members.validateRelations({ groupId: randomUUID() })).rejects.toBeInstanceOf(EntityValidationError);
+            const error = await members.validateRelations({ groupId: randomUUID() }).catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(EntityRelationError);
+            expect(error).toBeInstanceOf(EntityValidationError);
         });
 
         it('should refuse a reference to nothing without a foreign key', async () => {
@@ -97,6 +100,43 @@ describe('repository/module', () => {
             const { id } = await members.insert(members.create(data));
 
             expect((await members.findOneById(id))?.groupId).toBe(group.id);
+        });
+    });
+
+    describe('relation errors', () => {
+        const expectRelationError = (error: unknown, entity: string) => {
+            expect(error).toBeInstanceOf(EntityRelationError);
+            expect(error).toBeInstanceOf(EntityValidationError);
+            expect((error as EntityRelationError).message).toEqual(expect.stringContaining(entity));
+            expect(readErrorCode((error as EntityRelationError).cause)).toEqual('23503');
+        };
+
+        it('should answer an insert that refers to nothing with a relation error', async () => {
+            const error = await members.insert(members.create({ name: 'foo', groupId: randomUUID() }))
+                .catch((e: unknown) => e);
+
+            expectRelationError(error, 'member');
+            expect(await members.findManyBy({})).toEqual([]);
+        });
+
+        it('should answer a save that refers to nothing with a relation error', async () => {
+            const member = await members.insert(members.create({ name: 'foo' }));
+
+            const error = await members.save(members.merge(member, { groupId: randomUUID() }))
+                .catch((e: unknown) => e);
+
+            expectRelationError(error, 'member');
+            expect((await members.findOneById(member.id))?.groupId).toBeNull();
+        });
+
+        it('should answer the removal of an entity that is still referred to with a relation error', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: group.id }));
+
+            expectRelationError(await groups.remove(group).catch((e: unknown) => e), 'group');
+            expectRelationError(await groups.removeMany([group]).catch((e: unknown) => e), 'group');
+            expect(await groups.findOneById(group.id)).not.toBeNull();
         });
     });
 

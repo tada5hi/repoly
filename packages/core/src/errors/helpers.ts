@@ -10,6 +10,7 @@ import type { EntityError } from './base';
 import type { EntityConflictError } from './conflict';
 import { ENTITY_ERROR_INSTANCE, EntityErrorCode } from './constants';
 import type { EntityNotFoundError } from './not-found';
+import type { EntityRelationError } from './relation';
 import type { EntityValidationError } from './validation';
 
 // by code and not by `instanceof`: an error of a second copy of this package,
@@ -26,8 +27,13 @@ export function isEntityNotFoundError(input: unknown): input is EntityNotFoundEr
     return hasCode(input, EntityErrorCode.NOT_FOUND);
 }
 
+export function isEntityRelationError(input: unknown): input is EntityRelationError {
+    return hasCode(input, EntityErrorCode.RELATION);
+}
+
+/** Matches an `EntityRelationError` too, which is a validation error with a code of its own. */
 export function isEntityValidationError(input: unknown): input is EntityValidationError {
-    return hasCode(input, EntityErrorCode.VALIDATION);
+    return hasCode(input, EntityErrorCode.VALIDATION) || isEntityRelationError(input);
 }
 
 /**

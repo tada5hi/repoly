@@ -165,6 +165,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * key carries every property as it is stored.
      *
      * @throws EntityConflictError when a unique key is already stored.
+     * @throws EntityRelationError when the store refuses a reference to an
+     * entity that does not exist.
      */
     save(entity: T): Promise<T>;
 
@@ -173,10 +175,17 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * is stored: a nullable one it did not carry is null.
      *
      * @throws EntityConflictError when the primary key or a unique key is already stored.
+     * @throws EntityRelationError when the store refuses a reference to an
+     * entity that does not exist.
      */
     insert(entity: T): Promise<T>;
 
-    /** Removing an entity that is not stored is a no-op. The entity passed keeps its primary key. */
+    /**
+     * Removing an entity that is not stored is a no-op. The entity passed keeps its primary key.
+     *
+     * @throws EntityRelationError when the store refuses the removal of an
+     * entity that is still referred to.
+     */
     remove(entity: T): Promise<void>;
 
     /**
@@ -189,6 +198,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * entity freeing the unique key of another.
      *
      * @throws EntityConflictError when a unique key is already stored.
+     * @throws EntityRelationError as `save`.
      * @throws TypeError when `chunkSize` is no positive integer.
      */
     saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]>;
@@ -197,6 +207,7 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * `remove` for many entities, all or nothing as `saveMany`. One that is
      * not stored is ignored. Pass each entity once.
      *
+     * @throws EntityRelationError as `remove`.
      * @throws TypeError when `chunkSize` is no positive integer.
      */
     removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void>;
@@ -208,7 +219,8 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * all of its reference values (`undefined` is none), and when one that
      * may be null is `null`. In a transaction an entity written there exists.
      *
-     * @throws EntityValidationError when a referenced entity does not exist.
+     * @throws EntityRelationError when a referenced entity does not exist. It
+     * is an `EntityValidationError`.
      */
     validateRelations(data: Partial<T>): Promise<void>;
 
