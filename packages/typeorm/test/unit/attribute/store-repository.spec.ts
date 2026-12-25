@@ -306,6 +306,35 @@ describe('repository/module: attribute store', () => {
             expect(await values(entity.id, 'custom')).toEqual({ a: '1' });
         });
 
+        it('should leave the entity an insert is handed as it was, its embedded object and its attributes included', async () => {
+            const entity = accounts.create({
+                name: 'foo',
+                contact: { email: 'foo@example.com' },
+                locale: 'de',
+                attributes: { level: 3 },
+            });
+            const before = structuredClone({ ...entity });
+
+            Object.freeze(entity.contact);
+            Object.freeze(entity.attributes);
+            Object.freeze(entity);
+
+            const inserted = await accounts.insert(entity);
+
+            expect(inserted).not.toBe(entity);
+            expect(inserted).toBeInstanceOf(AccountEntity);
+            expect(inserted).toMatchObject({
+                id: expect.any(String),
+                tenantId: null,
+                locale: 'de',
+                attributes: { level: 3 },
+            });
+            expect({ ...entity }).toEqual(before);
+            expect(Object.keys(entity)).toEqual(Object.keys(before));
+            expect(Object.keys(entity.contact)).toEqual(['email']);
+            expect(await values(inserted.id)).toEqual({ locale: 'de', level: '3' });
+        });
+
         it('should set the nullable columns of an inserted row', async () => {
             const entity = await accounts.insert(accounts.create({ name: 'foo', locale: 'de' }));
 

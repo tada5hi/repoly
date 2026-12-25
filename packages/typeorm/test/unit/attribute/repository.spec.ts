@@ -186,6 +186,26 @@ describe('attribute/repository', () => {
     });
 
     describe('writes', () => {
+        it('should leave the row an insert is handed as it was', async () => {
+            const entity = Object.freeze(attributes.create({
+                accountId,
+                name: 'key',
+                value: 'Foo',
+            }));
+            const before = { ...entity };
+
+            const inserted = await attributes.insert(entity);
+
+            expect(inserted).not.toBe(entity);
+            expect(inserted).toBeInstanceOf(AccountAttributeEntity);
+            expect(inserted).toMatchObject({
+                id: expect.any(String),
+                kind: 'custom',
+                value: 'Foo',
+            });
+            expect({ ...entity }).toStrictEqual(before);
+        });
+
         it.each(['save', 'insert'] as const)('should store the encoded form of a row and answer the decoded one (%s)', async (method) => {
             const value = { a: [1, 'B'] };
             const entity = attributes.create({
@@ -197,7 +217,8 @@ describe('attribute/repository', () => {
 
             const saved = await attributes[method](entity);
 
-            expect(saved).toBe(entity);
+            // `insert` writes a copy
+            expect(saved === entity).toBe(method === 'save');
             expect(saved.value).toEqual(value);
             expect(saved.id).toEqual(expect.any(String));
             expect(saved.valueHash).toBeUndefined();

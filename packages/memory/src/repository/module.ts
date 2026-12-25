@@ -194,7 +194,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async insert(entity: T): Promise<T> {
-        return this.append(entity);
+        // completed and answered in place of the argument, which stays as it was
+        return this.append(cloneRow(entity));
     }
 
     async remove(entity: T): Promise<void> {

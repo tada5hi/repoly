@@ -238,6 +238,18 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(id)).toEqual(inserted);
             });
 
+            it('should answer a copy and leave the entity it is handed as it was', async () => {
+                const entity = Object.freeze(repository.create({ name: 'foo' }));
+                const before = Object.entries(entity);
+
+                const inserted = await repository.insert(entity);
+
+                expect(inserted).not.toBe(entity);
+                expect(Object.getPrototypeOf(inserted)).toBe(Object.getPrototypeOf(entity));
+                expect(inserted).toEqual(buildData({ id: inserted.id }));
+                expect(Object.entries(entity)).toEqual(before);
+            });
+
             it('should throw on a stored id and leave the row unchanged', async () => {
                 const data = await store({ value: 'old' });
 

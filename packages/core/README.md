@@ -92,7 +92,7 @@ class ArticleService {
 | `findOneBy(where)`, `findManyBy(where)` | By a record of property values or a built condition, see [Conditions](#conditions). |
 | `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`. |
 | `save(entity)` | Insert, or update by primary key. |
-| `insert(entity)` | Insert, never overwrite. |
+| `insert(entity)` | Insert, never overwrite. Answers a copy, the entity passed is left as it was. |
 | `remove(entity)` | Delete the row. |
 | `saveMany(entities, { chunkSize }?)` | `save` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). Answers them in the order passed. |
 | `removeMany(entities, { chunkSize }?)` | `remove` for many entities, all or nothing, at most `chunkSize` rows per statement (default: 500, maximum: 900). |
@@ -155,6 +155,7 @@ eq<Article>('tenantId', 'a');
 - **`save` hands back the entity you passed**, plus what the store generated. A nullable property it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without a primary key carries every column, as after `insert`.
 - **A relation is written by its reference value** (`accountId`), not by an object (`account: { id }`): an implementation may ignore the object, and then stores no reference. Change a reference with `merge(entity, { accountId })`: the new value wins over an account `validateRelations` attached before.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
+- **`insert` hands back a copy**, of the same class, with every property as it is stored (a generated id, `null` for a nullable property the entity did not carry). The entity you passed is left as it was, so a frozen one works: go on with the answer.
 - **`remove` of an entity that is not stored is a no-op.** The object you pass keeps its primary key.
 
 ### Uniqueness

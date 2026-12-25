@@ -55,6 +55,7 @@ import { runInTransaction } from '../transaction';
 import {
     bindDataSource,
     bindRepository,
+    copyEntity,
     countConstructorParameters,
     dropOutdatedRelations,
     hasPrimaryKey,
@@ -191,7 +192,10 @@ export abstract class TypeormEntityRepository<
     }
 
     async insert(entity: T): Promise<T> {
-        return this.persist(() => this.insertRow(entity));
+        // the write completes the copy: the argument stays as it was
+        const copy = copyEntity(this.repository.metadata, entity);
+
+        return this.persist(() => this.insertRow(copy));
     }
 
     async remove(entity: T): Promise<void> {
@@ -502,7 +506,7 @@ export abstract class TypeormEntityRepository<
         return this.writeRow(entity, (repository) => saveEntity(repository, entity));
     }
 
-    /** The write of `insert`, run by `persist`. */
+    /** The write of `insert`, run by `persist` on a copy of the argument, which it completes and answers. */
     protected async insertRow(entity: T): Promise<T> {
         return this.writeRow(entity, (repository) => insertEntity(repository, entity), true);
     }

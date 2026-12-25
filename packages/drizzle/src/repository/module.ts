@@ -179,7 +179,10 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     async insert(entity: T): Promise<T> {
-        return this.persist(() => this.insertRow(entity));
+        // completed and answered in place of the argument, which stays as it was
+        const copy: T = Object.assign(Object.create(Object.getPrototypeOf(entity)), entity);
+
+        return this.persist(() => this.insertRow(copy));
     }
 
     async remove(entity: T): Promise<void> {

@@ -169,8 +169,10 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     save(entity: T): Promise<T>;
 
     /**
-     * Insert, never overwrite. The entity answered carries every property as it
-     * is stored: a nullable one it did not carry is null.
+     * Insert, never overwrite. The entity answered is a copy of the one
+     * passed, which is left as it was. The copy carries every property as it
+     * is stored: a generated one is set, a nullable one the entity did not
+     * carry is null.
      *
      * @throws EntityConflictError when the primary key or a unique key is already stored.
      */

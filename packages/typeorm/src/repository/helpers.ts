@@ -178,6 +178,26 @@ export function countConstructorParameters(input: abstract new (...args: any[]) 
 }
 
 /**
+ * A copy of an entity for a write that completes it (a generated id, null for
+ * a missing nullable column), of the same class. The embedded objects are
+ * copied too, since a column of one is set inside of it; a relation keeps its
+ * object.
+ */
+export function copyEntity<T extends ObjectLiteral>(metadata: Pick<EntityMetadata, 'embeddeds'>, entity: T): T {
+    const copy: ObjectLiteral = Object.assign(Object.create(Object.getPrototypeOf(entity)), entity);
+
+    for (const embedded of metadata.embeddeds) {
+        const value = copy[embedded.propertyName];
+
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+            copy[embedded.propertyName] = copyEntity(embedded, value);
+        }
+    }
+
+    return copy as T;
+}
+
+/**
  * Insert an entity and set what `Repository.save` would: it answers null for
  * a nullable column without a value, `Repository.insert` does not.
  */
