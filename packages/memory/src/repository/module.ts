@@ -205,9 +205,10 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      * `options.properties` is set; without it every key but the primary
      * property is stored.
      *
-     * `load` changes nothing: the repository has no hook and no subscriber,
-     * and `save` does nothing for an entity that this write leaves out. An
-     * override of `save` in a subclass is not run, with either value.
+     * `load` has no effect: the repository has no hook for an update and no
+     * subscriber, and `save` does nothing for an entity that this write
+     * leaves out. An override of `save` in a subclass is not run, with
+     * either value.
      */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
     async updateById(id: string, patch: Partial<T>, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
@@ -232,32 +233,28 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /**
-     * `load` changes nothing: the repository has no hook and no subscriber,
-     * and `remove` does nothing for an entity that this removal leaves out.
+     * `load` matters with an override of `beforeRemove` only. By default
+     * the row is then read and removed in a transaction (the open one is
+     * joined), and the hook runs for it in between: of several callers one
+     * gets `true` and runs the hook, the others wait for the transaction
+     * and find no row. With `load: false` the row is removed without the
+     * hook and without a transaction, as without an override.
+     *
      * An override of `remove` in a subclass is not run, with either value.
      */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
-    async removeById(id: string, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
-        const index = this.findIndexById(id, 'A removal');
+    async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
+        const find = () => this.findIndexById(id, 'A removal');
 
-        if (index === -1) {
-            return false;
-        }
+        // the rules for the id, before a transaction is waited for
+        find();
 
-        this.store.splice(index, 1);
-
-        return true;
+        return this.removeRow(find, options.load !== false);
     }
 
+    /** Runs `beforeRemove` for the stored row, in a transaction with the removal, when it is overridden. */
     async remove(entity: T): Promise<void> {
-        if (!this.isMatchable(entity)) {
-            return;
-        }
-
-        const index = this.findIndex(entity);
-
-        if (index !== -1) {
-            this.store.splice(index, 1);
+        if (this.isMatchable(entity)) {
+            await this.removeRow(() => this.findIndex(entity));
         }
     }
 
@@ -279,7 +276,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         });
     }
 
-    /** Runs `remove` per entity in a transaction. The chunk size is checked, but has no effect. */
+    /**
+     * Runs `remove` per entity in a transaction, and with it `beforeRemove`
+     * for each stored row before that row is removed. The chunk size is
+     * checked, but has no effect.
+     */
     async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         resolveChunkSize(options);
 
@@ -366,6 +367,61 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
 
         return this.append(this.create(input));
+    }
+
+    /**
+     * Runs before a row is removed (by `remove`, `removeMany`, and
+     * `removeById` unless it is called with `load: false`), e.g. to remove
+     * what depends on it. It gets a copy of the row as it is stored, and
+     * runs in a transaction with the removal: when it throws, or the
+     * transaction fails later, what it wrote through this repository is
+     * undone and the row stays. Rows of another repository are not: undo
+     * them yourself, or write them last.
+     *
+     * It gets no second argument, unlike the hook of `@repoly/typeorm`:
+     * the repository of a transaction is the repository itself, so write
+     * through `this`.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the hook declares what an override receives
+    protected async beforeRemove(_entity: T): Promise<void> {
+        // nothing by default
+    }
+
+    /**
+     * Remove the row `find` answers the index of, and answer whether there
+     * was one. With an override of `beforeRemove` (and `hook`) the row is
+     * read, handed to the hook and removed in one transaction.
+     */
+    private async removeRow(find: () => number, hook: boolean = true): Promise<boolean> {
+        // no transaction without a hook: nothing happens between the read and the removal
+        if (!hook || this.beforeRemove === MemoryEntityRepository.prototype.beforeRemove) {
+            return this.dropRow(find());
+        }
+
+        return this.transaction(async (repository) => {
+            const stored = repository.store[find()];
+
+            if (!stored) {
+                return false;
+            }
+
+            await repository.beforeRemove(cloneRow(stored));
+
+            // the hook may have moved the row
+            repository.dropRow(find());
+
+            return true;
+        });
+    }
+
+    private dropRow(index: number): boolean {
+        if (index === -1) {
+            return false;
+        }
+
+        this.store.splice(index, 1);
+
+        return true;
     }
 
     private async runOrRestore<R>(fn: (repository: this) => Promise<R>): Promise<R> {
