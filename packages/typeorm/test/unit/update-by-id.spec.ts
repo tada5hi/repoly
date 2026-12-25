@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { EntityRepositoryByIdOptions } from 'repoly';
-import { EntityConflictError, EntityRelationError } from 'repoly';
+import { EntityConflictError, EntityNotFoundError, EntityRelationError } from 'repoly';
 import type {
     DataSource,
     LoadEvent,
@@ -25,7 +25,8 @@ import {
     expect,
     it,
 } from 'vitest';
-import { readAttributeValues } from '../attribute';
+import { hashAttributeValue } from '../../src';
+import { readAttributeRows, readAttributeValues } from '../attribute';
 import { AccountEntity } from '../data/account';
 import { AccountAttributeEntity } from '../data/account-attribute';
 import { AccountAttributeRepository } from '../data/account-attribute-repository';
@@ -562,6 +563,123 @@ describe.each<[string, EntityRepositoryByIdOptions | undefined]>([
             }));
 
             expect(await rows.countBy({ id })).toBe(1);
+        });
+
+        describe.runIf(databaseType === 'mysql' && isLoading).each([
+            ['without the parent', false],
+            ['with the parent', true],
+        ])('attribute rows stored after the snapshot of a transaction, %s', (_name, hasParent) => {
+            let attributes: AccountAttributeRepository;
+            let accountId: string;
+
+            /** On another connection than the transaction: a row, a removed one and an internal one. */
+            const storeRows = async () => {
+                const rows = dataSource.getRepository(AccountAttributeEntity);
+                const stored = await attributes.save(attributes.create({
+                    accountId,
+                    name: 'department',
+                    value: 'it',
+                }));
+                const missed = await attributes.save(attributes.create({
+                    accountId,
+                    name: 'team',
+                    value: 'a',
+                }));
+
+                await rows.delete({ id: missed.id });
+
+                const other = await accounts.insert(accounts.create({ name: 'bar', locale: 'en' }));
+                const internal = await rows.findOneByOrFail({ accountId: other.id, name: 'locale' });
+
+                return {
+                    stored,
+                    missed,
+                    internal,
+                };
+            };
+
+            beforeEach(async () => {
+                attributes = new AccountAttributeRepository(dataSource.getRepository(AccountAttributeEntity));
+                ({ id: accountId } = await accounts.insert(accounts.create({ name: 'foo', locale: 'de' })));
+            });
+
+            it('should update the row, and neither a removed nor an internal one', async () => {
+                const parent = hasParent ? { accountId } : {};
+
+                const output = await attributes.transaction(async (repository) => {
+                    // REPEATABLE READ: the first plain read fixes what later plain reads see
+                    await repository.findManyBy({});
+
+                    const {
+                        stored, 
+                        missed, 
+                        internal, 
+                    } = await storeRows();
+
+                    return [
+                        // the value it holds: nothing to write
+                        await repository.updateById(stored.id, { ...parent, value: 'it' }),
+                        await repository.updateById(stored.id, { ...parent, value: 5 }),
+                        await repository.updateById(stored.id, { ...parent, name: 'unit' }),
+                        await repository.updateById(missed.id, { ...parent, value: 5 }),
+                        await repository.updateById(internal.id, { ...parent, value: 'fr' }),
+                        // to another parent
+                        internal.accountId,
+                        !hasParent || await repository.updateById(stored.id, { accountId: internal.accountId }),
+                    ];
+                });
+                const parentId = hasParent ? output[5] as string : accountId;
+
+                expect(output.slice(0, 5)).toEqual([true, true, true, false, false]);
+                expect(output[6]).toBe(true);
+                expect(await readAttributeRows(dataSource, parentId, 'custom')).toMatchObject([{
+                    accountId: parentId,
+                    name: 'unit',
+                    value: '5',
+                    valueType: 'number',
+                    valueHash: hashAttributeValue('5'),
+                }]);
+                expect(await dataSource.getRepository(AccountAttributeEntity).countBy({ name: 'locale', value: 'fr' })).toBe(0);
+            });
+
+            it('should save the row and answer the stored one, and refuse a removed and an internal one', async () => {
+                const parent = hasParent ? { accountId } : {};
+
+                const output = await attributes.transaction(async (repository) => {
+                    await repository.findManyBy({});
+
+                    const {
+                        stored, 
+                        missed, 
+                        internal, 
+                    } = await storeRows();
+
+                    await expect(repository.save(repository.create({
+                        ...parent,
+                        id: missed.id,
+                        value: 5,
+                    }))).rejects.toBeInstanceOf(EntityNotFoundError);
+                    await expect(repository.save(repository.create({
+                        ...parent,
+                        id: internal.id,
+                        value: 'fr',
+                    }))).rejects.toBeInstanceOf(EntityNotFoundError);
+
+                    return repository.save(repository.create({
+                        ...parent,
+                        id: stored.id,
+                        value: 5,
+                    }));
+                });
+
+                expect(output).toMatchObject({
+                    accountId,
+                    name: 'department',
+                    value: 5,
+                    valueType: 'number',
+                });
+                expect(await readAttributeValues(dataSource, accountId, 'custom')).toEqual({ department: '5' });
+            });
         });
 
         it.runIf(isLoading)('should update no internal attribute row, insert none and refuse what the write sets itself', async () => {
