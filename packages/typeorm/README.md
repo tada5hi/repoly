@@ -28,6 +28,7 @@ and key-value attributes behave the same for each of them.
 - [Transactions](#transactions)
   - [Locks](#locks)
   - [Failures](#failures)
+  - [A transaction opened elsewhere](#a-transaction-opened-elsewhere)
   - [Repositories with dependencies](#repositories-with-dependencies)
 - [Attribute store](#attribute-store)
   - [Define a store](#define-a-store)
@@ -178,7 +179,7 @@ Protected methods to override or call in a subclass:
 | `extendMany(entities)` | override | Complete the rows of `findMany`. |
 | `beforeRemove(entity, manager)` | override | Runs before `remove` and `removeMany` remove a row, e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
-| `withManager(manager, lock)` | override | Build the instance a transaction hands its callback, see [Repositories with dependencies](#repositories-with-dependencies). |
+| `withManager(manager, lock?)` | call, override | The repository on another manager, public: `transaction` hands it to its callback, and you call it to bind the repository to [a transaction opened elsewhere](#a-transaction-opened-elsewhere). Override it for [repositories with dependencies](#repositories-with-dependencies). |
 | `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
@@ -309,6 +310,22 @@ await articles.transaction(async (outer) => {
 - **On better-sqlite3 serialize your transactions yourself.** The driver shares one connection, and a transaction covers everything that runs on it. `transaction` joins the one that is open on the connection, whoever opened it, and opens one otherwise; `join: false` nests a savepoint in the open one. So transactions that run in parallel share one commit and one rollback, the ones of the transaction that was opened first: a throw there undoes the writes of the others, and what a callback writes after that commit is stored by itself.
 - **Every write has to settle before the callback ends.** Await writes one by one. `Promise.all` rejects at the first failure, and a write still running then can store its row after the rollback. For parallel writes use `Promise.allSettled` and throw after it.
 
+### A transaction opened elsewhere
+
+`transaction` covers one repository. To write the rows of several in one transaction, open it yourself (`dataSource.transaction`, or a runner of your own) and bind each repository to its manager with `withManager(manager, lock?)`:
+
+```typescript
+await dataSource.transaction(async (manager) => {
+    const boundOrders = orders.withManager(manager);
+    const boundItems = items.withManager(manager);
+
+    const order = await boundOrders.insert(boundOrders.create({ name: 'a' }));
+    await boundItems.insert(boundItems.create({ orderId: order.id }));
+});
+```
+
+A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read. The check for a [caught failure on postgres](#failures) covers transactions repoly opened, not this one.
+
 ### Repositories with dependencies
 
 By default `transaction` calls the constructor of your class with the TypeORM repository alone. Override `withManager` when it takes anything else, and build every repository it depends on from `manager` as well: one left on the old manager works outside of the transaction. Pass `lock` on through the options.
@@ -332,7 +349,7 @@ class ArchiveRepository extends TypeormEntityRepository<Article> {
         });
     }
 
-    protected override withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+    override withManager(manager: EntityManager, lock: EntityRepositoryLockMode = this.options.lock ?? 'none'): this {
         return new ArchiveRepository(
             manager.withRepository(this.repository),
             new ArticleRepository(manager.getRepository(Article)),

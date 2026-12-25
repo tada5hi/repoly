@@ -330,8 +330,11 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * The instance a transaction hands its callback: this repository on
-     * another manager, whose single-row reads take the lock.
+     * This repository on another manager, whose single-row reads take the
+     * lock: the instance a transaction hands its callback. Call it to bind
+     * the repository to a transaction opened elsewhere (`manager` of
+     * `dataSource.transaction`), next to the other repositories that write
+     * in it. `lock` is the one of the options by default.
      *
      * The default calls the constructor with the typeorm repository alone and
      * hands the instance the options of this one.
@@ -342,7 +345,7 @@ export abstract class TypeormEntityRepository<
      * is refused, an optional one (`?`) included. One with a default value and
      * a rest parameter go unnoticed: the instance gets the default.
      */
-    protected withManager(manager: EntityManager, lock: EntityRepositoryLockMode): this {
+    withManager(manager: EntityManager, lock: EntityRepositoryLockMode = this.options.lock ?? 'none'): this {
         const Constructor = this.constructor as new (repository: R) => this;
         const isBuildable = countConstructorParameters(Constructor) === 1;
         let repository: R | undefined;

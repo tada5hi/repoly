@@ -20,6 +20,8 @@ import {
 } from 'vitest';
 import type { TypeormEntityRepositoryOptions } from '../../src';
 import { TypeormEntityRepository } from '../../src';
+import { CodeEntity } from '../data/code';
+import { CodeRepository } from '../data/code-repository';
 import { RecordEntity } from '../data/record';
 import { RecordRepository } from '../data/record-repository';
 import { createTestDataSource, databaseType } from '../data-source';
@@ -96,7 +98,7 @@ describe('repository/module: withManager', () => {
     let dataSource: DataSource;
 
     beforeEach(async () => {
-        dataSource = await createTestDataSource([RecordEntity]);
+        dataSource = await createTestDataSource([CodeEntity, RecordEntity]);
     });
 
     afterEach(async () => {
@@ -161,6 +163,61 @@ describe('repository/module: withManager', () => {
         await expect(bound.findOneById(randomUUID())).rejects.toThrow(/lock/i);
         await expect(bound.findManyBy({ name: 'foo' })).resolves.toEqual([]);
         await expect(repository.findOneBy({ name: 'foo' })).resolves.toBeNull();
+    });
+
+    describe('a transaction opened elsewhere', () => {
+        let codes: CodeRepository;
+        let records: RecordRepository;
+
+        beforeEach(() => {
+            codes = new CodeRepository(dataSource.getRepository(CodeEntity));
+            records = new RecordRepository(dataSource.getRepository(RecordEntity));
+        });
+
+        it('should bind several repositories to it', async () => {
+            await dataSource.transaction(async (manager) => {
+                const boundCodes = codes.withManager(manager);
+                const boundRecords = records.withManager(manager);
+
+                expect(boundRecords.manager).toBe(manager);
+
+                await boundCodes.insert(boundCodes.create({ name: 'foo' }));
+                await boundRecords.insert(boundRecords.create({ name: 'foo' }));
+
+                // each reads what the transaction wrote
+                expect(await boundCodes.findManyBy({})).toHaveLength(1);
+                expect(await boundRecords.findOneByName('foo')).not.toBeNull();
+            });
+
+            expect(await codes.findManyBy({})).toHaveLength(1);
+            expect(await records.findManyBy({})).toHaveLength(1);
+        });
+
+        it('should undo the writes of every repository with it', async () => {
+            const error = new Error('foo');
+
+            await expect(dataSource.transaction(async (manager) => {
+                const boundCodes = codes.withManager(manager);
+                const boundRecords = records.withManager(manager);
+
+                await boundCodes.insert(boundCodes.create({ name: 'foo' }));
+                await boundRecords.insert(boundRecords.create({ name: 'foo' }));
+
+                throw error;
+            })).rejects.toBe(error);
+
+            expect(await codes.findManyBy({})).toEqual([]);
+            expect(await records.findManyBy({})).toEqual([]);
+        });
+
+        it('should take the lock of the options unless one is named', () => {
+            const repository = new WithOptions(dataSource.getRepository(RecordEntity), { lock: 'write' });
+
+            expect(new WithOptions(dataSource.getRepository(RecordEntity)).withManager(dataSource.manager).getOptions().lock)
+                .toBe('none');
+            expect(repository.withManager(dataSource.manager).getOptions().lock).toBe('write');
+            expect(repository.withManager(dataSource.manager, 'write-non-key').getOptions().lock).toBe('write-non-key');
+        });
     });
 
     it('should refuse a class it can not build', () => {
