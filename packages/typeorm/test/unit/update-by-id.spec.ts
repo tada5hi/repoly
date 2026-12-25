@@ -10,7 +10,12 @@
 import { randomUUID } from 'node:crypto';
 import type { EntityRepositoryByIdOptions } from 'repoly';
 import { EntityConflictError, EntityRelationError } from 'repoly';
-import type { DataSource, Repository, UpdateEvent } from 'typeorm';
+import type {
+    DataSource,
+    LoadEvent,
+    Repository,
+    UpdateEvent,
+} from 'typeorm';
 import { IsNull, Not } from 'typeorm';
 import { isDatabaseForeignKeyViolationError } from 'typeorm-extension';
 import {
@@ -101,6 +106,42 @@ describe.each<[string, EntityRepositoryByIdOptions | undefined]>([
         });
 
         expect(output).toEqual([false, false]);
+    });
+
+    it.runIf(databaseType === 'mysql')('should update in a transaction a row stored after its snapshot', async () => {
+        const output = await folders.transaction(async (repository) => {
+            // REPEATABLE READ: the first plain read fixes what later plain reads see
+            await repository.findManyBy({});
+
+            // on another connection
+            const { identifiers: [stored] } = await dataSource.getRepository(FolderEntity).insert({ name: 'inbox' });
+            const { identifiers: [missed] } = await dataSource.getRepository(FolderEntity).insert({ name: 'inbox' });
+
+            await dataSource.getRepository(FolderEntity).delete({ id: missed!.id });
+
+            return [
+                stored!.id,
+                await repository.updateById(stored!.id, { name: 'outbox' }, options),
+                await repository.updateById(missed!.id, { name: 'outbox' }, options),
+            ];
+        });
+
+        expect(output.slice(1)).toEqual([true, false]);
+        expect(await dataSource.getRepository(FolderEntity).find()).toMatchObject([{ id: output[0], name: 'outbox' }]);
+    });
+
+    it('should answer whether the row exists for a patch without a defined property in a transaction', async () => {
+        const { id } = await folders.insert(folders.create({ name: 'inbox' }));
+
+        const output = await folders.transaction(async (repository) => [
+            await repository.updateById(id, {}, options),
+            await repository.updateById(id, { name: undefined }, options),
+            await repository.updateById(randomUUID(), {}, options),
+            await repository.updateById(randomUUID(), { name: undefined }, options),
+        ], { lock: 'none' });
+
+        expect(output).toEqual([true, true, false, false]);
+        expect((await folders.findOneById(id))?.name).toEqual('inbox');
     });
 
     it.runIf(!isLoading)('should run one update and nothing else', async () => {
@@ -477,6 +518,50 @@ describe.each<[string, EntityRepositoryByIdOptions | undefined]>([
             expect(await attributes.updateById(id, {}, options)).toBe(true);
             expect(await attributes.updateById(id, { name: 'team' }, options)).toBe(true);
             expect(await readAttributeValues(dataSource, accountId)).toEqual({ team: '5', locale: 'de' });
+        });
+
+        // with row locks no other flow removes the row, and the throw would undo a removal of the transaction itself
+        it.runIf(isLoading && !hasRowLocks)('should not insert an attribute row that is removed between its read and its write', async () => {
+            const rows = dataSource.getRepository(AccountAttributeEntity);
+            const attributes = new AccountAttributeRepository(rows);
+            const { id: accountId } = await accounts.insert(accounts.create({ name: 'foo', locale: 'de' }));
+            const { id } = await attributes.save(attributes.create({
+                accountId,
+                name: 'department',
+                value: 'it',
+            }));
+            let isRacing = true;
+
+            dataSource.subscribers.push({
+                listenTo: () => AccountAttributeEntity,
+                // the read of the stored row: another flow removes the row after it
+                async afterLoad(_entity: AccountAttributeEntity, event?: LoadEvent<AccountAttributeEntity>) {
+                    if (!isRacing) {
+                        return;
+                    }
+
+                    isRacing = false;
+                    await event!.manager.delete(AccountAttributeEntity, { id });
+                },
+            });
+
+            statements.length = 0;
+
+            // the parent is named: the row is read once, in the transaction of the write
+            expect(await attributes.updateById(id, { accountId, value: 'hr' })).toBe(false);
+            expect(isRacing).toBe(false);
+            expect(readVerbs(statements)).not.toContain('INSERT');
+            expect(await rows.countBy({ id })).toBe(0);
+
+            // a row of that id is stored again by a write that inserts
+            await attributes.insert(attributes.create({
+                id,
+                accountId,
+                name: 'department',
+                value: 'it',
+            }));
+
+            expect(await rows.countBy({ id })).toBe(1);
         });
 
         it.runIf(isLoading)('should update no internal attribute row, insert none and refuse what the write sets itself', async () => {

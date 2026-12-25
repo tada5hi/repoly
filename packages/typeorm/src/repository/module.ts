@@ -232,8 +232,13 @@ export abstract class TypeormEntityRepository<
      * one. `Repository.save` writes what changed: a patch that changes no
      * value runs no UPDATE, and sets no update date and no version. It never
      * inserts: the lock keeps the row, and an insert of the entity that was
-     * read is refused before its statement (`writeStoredEntity`), which
-     * answers `false` for a row that is gone by then.
+     * read is refused before its statement (`writeStoredEntity`). The
+     * statement of `load: false` then writes the patch and answers whether
+     * the row is there: `false` for one that is gone by then, `true` for one
+     * `Repository.save` did not find because its plain read answers from a
+     * snapshot (mysql, a row another transaction stored after the first
+     * plain read of this one). For that row `saveRow` stored nothing, and a
+     * subscriber of typeorm gets the event without an entity.
      *
      * With `load: false` it is one UPDATE through `persist`, on the manager
      * of the repository, without a read. It sets an update date and counts a
@@ -285,17 +290,14 @@ export abstract class TypeormEntityRepository<
 
                 Object.assign(entity, values);
 
-                return writeStoredEntity(instance.dataSource, entity, () => instance.saveRow(entity));
+                const isStored = await writeStoredEntity(instance.dataSource, entity, () => instance.saveRow(entity));
+
+                // refused: the row is gone, or the read of `Repository.save` missed it in its snapshot
+                return isStored || instance.updateRow(where, values);
             }));
         }
 
-        const { affected } = await this.persist(() => this.repository.update(where, values as Parameters<R['update']>[1]));
-
-        if (affected) {
-            return true;
-        }
-
-        return isMySQLFamily(this.dataSource.options.type) && this.existsCurrently(where);
+        return this.persist(() => this.updateRow(where, values));
     }
 
     /**
@@ -889,6 +891,21 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
+     * The single statement of `updateById`: whether a row matches, which gets
+     * the values. On the mysql family `affected` may count the rows changed,
+     * so a report of none is followed by a read.
+     */
+    private async updateRow(where: FindOptionsWhere<T>, values: Parameters<R['update']>[1]): Promise<boolean> {
+        const { affected } = await this.repository.update(where, values);
+
+        if (affected) {
+            return true;
+        }
+
+        return isMySQLFamily(this.dataSource.options.type) && this.existsCurrently(where);
+    }
+
+    /**
      * Whether a row matches now, as a write would see it. In a transaction on
      * mysql (REPEATABLE READ) a plain read answers from the snapshot, which
      * may hold a row another transaction removed since: a locking read does not.
@@ -896,8 +913,9 @@ export abstract class TypeormEntityRepository<
     private async existsCurrently(where: FindOptionsWhere<T>): Promise<boolean> {
         const { manager } = this.repository;
 
-        // typeorm refuses a locking read outside of a transaction, where a plain one is current
-        if (!manager.queryRunner?.isTransactionActive) {
+        // typeorm refuses a locking read outside of a transaction, where a plain one is
+        // current, and on a driver without row locks, which has no snapshot either
+        if (!manager.queryRunner?.isTransactionActive || !isRowLockSupported(this.dataSource)) {
             return this.repository.existsBy(where);
         }
 

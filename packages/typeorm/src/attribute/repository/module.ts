@@ -24,7 +24,12 @@ import type {
     SelectQueryBuilder,
 } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
-import { bindRepository, insertEntity, resolveLockMode } from '../../repository/helpers';
+import {
+    bindRepository,
+    insertEntity,
+    resolveLockMode,
+    writeStoredEntity,
+} from '../../repository/helpers';
 import { TypeormEntityRepository } from '../../repository/module';
 import { runInTransaction } from '../../transaction/module';
 import { createAttributeCapacityError, readAttributeParent } from '../capacity/module';
@@ -110,8 +115,10 @@ export abstract class TypeormAttributeRepository<
      * locks the parent, reads the stored row under that lock, checks and
      * encodes the value, and leaves what the patch does not name as it is
      * stored. A row that is not stored (any more), and an internal one,
-     * answers `false`; none is inserted. The patch takes the name, the value
-     * and the parent. What the write sets itself (`kind`, `valueType`,
+     * answers `false`; none is inserted. On mysql so does a row another
+     * transaction stored after the first plain read of the open one: the
+     * plain reads of the write answer from the snapshot. The patch takes the
+     * name, the value and the parent. What the write sets itself (`kind`, `valueType`,
      * `valueHash`, the scope properties) throws a `TypeError`.
      *
      * `load: false` is not served: one UPDATE would store a value without
@@ -137,7 +144,7 @@ export abstract class TypeormAttributeRepository<
 
             return true;
         } catch (e) {
-            // the stored row is read under the lock of the parent, and refused when it is gone
+            // the stored row is read under the lock of the parent, and refused when it is gone then or by the write
             if (e instanceof EntityNotFoundError) {
                 return false;
             }
@@ -320,7 +327,23 @@ export abstract class TypeormAttributeRepository<
                 ...buildAttributeScope(store, parent),
                 kind: AttributeKind.CUSTOM,
             } as T;
-            const { id } = isInsert ? await insertEntity(repository, row) : await repository.save(row);
+            let isStored = true;
+
+            if (isInsert) {
+                await insertEntity(repository, row);
+            } else if (current) {
+                // typeorm inserts a row it does not find: without a row lock another
+                // flow may have removed the stored one since it was read
+                isStored = await writeStoredEntity(manager.dataSource, row, () => repository.save(row));
+            } else {
+                await repository.save(row);
+            }
+
+            if (!isStored) {
+                throw new EntityNotFoundError({ entity: this.options.entity });
+            }
+
+            const { id } = row;
 
             // the answer is the stored row: what `save` of typeorm hands back
             // holds null for each nullable column the caller left out
