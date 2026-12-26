@@ -24,7 +24,7 @@ import type {
     Repository,
     SelectQueryBuilder,
 } from 'typeorm';
-import { isRowLockSupported } from 'typeorm-extension';
+import { isRowLockSupported, runInTransaction } from 'typeorm-extension';
 import {
     bindRepository,
     insertEntity,
@@ -32,7 +32,6 @@ import {
     writeStoredEntity,
 } from '../../repository/helpers';
 import { TypeormEntityRepository } from '../../repository/module';
-import { runInTransaction } from '../../transaction/module';
 import { createAttributeCapacityError, readAttributeParent } from '../capacity/module';
 import { encodeAttributeColumns } from '../columns/helpers';
 import type { AttributeColumns } from '../columns/types';
@@ -391,7 +390,7 @@ export abstract class TypeormAttributeRepository<
         };
 
         // the locks, the reads and the write share one transaction
-        const stored = await runInTransaction(manager, run);
+        const stored = await runInTransaction(manager, run, { strict: false });
 
         delete entity.valueHash;
         decoded.delete(entity);

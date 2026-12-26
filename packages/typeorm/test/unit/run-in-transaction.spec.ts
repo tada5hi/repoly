@@ -6,7 +6,7 @@
  */
 
 import type { DataSource, EntityManager } from 'typeorm';
-import { isRowLockSupported } from 'typeorm-extension';
+import { DriverError, isRowLockSupported } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -18,7 +18,7 @@ import { runInTransaction } from '../../src';
 import { RecordEntity } from '../data/record';
 import { createTestDataSource, databaseType } from '../data-source';
 
-describe('transaction/module: runInTransaction', () => {
+describe('transaction: runInTransaction', () => {
     let dataSource: DataSource;
 
     const insert = (manager: EntityManager, name: string) => manager.getRepository(RecordEntity).insert({ name });
@@ -32,7 +32,7 @@ describe('transaction/module: runInTransaction', () => {
         await dataSource.destroy();
     });
 
-    it('should store the writes and answer the result', async () => {
+    it.skipIf(!isRowLockSupported(databaseType))('should store the writes and answer the result', async () => {
         const output = await runInTransaction(dataSource.manager, async (manager) => {
             await insert(manager, 'a');
 
@@ -43,10 +43,12 @@ describe('transaction/module: runInTransaction', () => {
         expect(await names()).toEqual(['a']);
     });
 
-    it.skipIf(isRowLockSupported(databaseType))('should run on the manager itself without row locks', async () => {
+    it.skipIf(isRowLockSupported(databaseType))('should refuse a driver without row locks, or run on the manager itself', async () => {
+        await expect(runInTransaction(dataSource.manager, async () => undefined)).rejects.toBeInstanceOf(DriverError);
+
         await runInTransaction(dataSource.manager, async (manager) => {
             expect(manager).toBe(dataSource.manager);
-        }, false);
+        }, { strict: false });
     });
 
     describe.skipIf(!isRowLockSupported(databaseType))('with row locks', () => {
@@ -74,7 +76,7 @@ describe('transaction/module: runInTransaction', () => {
                     await insert(manager, 'nested');
 
                     throw error;
-                }, false)).rejects.toBe(error);
+                }, { join: false })).rejects.toBe(error);
             });
 
             expect(await names()).toEqual(['joined']);
@@ -83,7 +85,7 @@ describe('transaction/module: runInTransaction', () => {
         it.skipIf(databaseType !== 'postgres')('should reject when the callback swallows the error of a statement', async () => {
             await expect(runInTransaction(dataSource.manager, async (manager) => {
                 await manager.query('SELECT * FROM missing').catch(() => undefined);
-            })).rejects.toThrow(/not committed/);
+            })).rejects.toBeInstanceOf(DriverError);
         });
     });
 });
