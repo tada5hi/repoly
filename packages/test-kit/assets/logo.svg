@@ -1,0 +1,19 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rjk-title">
+    <title id="rjk-title">@repoly/test-kit logo: a teal chameleon on a branch of check marks</title>
+    <defs>
+        <linearGradient id="rjk-skin" x1="40" y1="0" x2="220" y2="0" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#5AD1C0"/>
+            <stop offset="1" stop-color="#1C8F84"/>
+        </linearGradient>
+    </defs>
+    <path d="M88 208 l14 14 l26 -28 M146 208 l14 14 l26 -28 M204 208 l14 14 l22 -24" stroke="#2F76B3" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <g stroke="url(#rjk-skin)" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M70 142 C22 146 10 214 58 222 C96 226 100 178 68 176 C50 176 46 198 62 200" stroke-width="16"/>
+        <path d="M104 150 L92 176 L108 200 M158 144 L174 170 L160 200" stroke-width="17"/>
+    </g>
+    <path d="M56 144 C60 84 104 58 146 68 C150 46 160 34 174 28 C184 44 204 58 222 84 C236 104 240 112 230 120 C212 130 192 128 180 134 C160 170 92 176 56 144 Z" fill="url(#rjk-skin)"/>
+    <path d="M190 116 C204 116 218 114 230 108" stroke="#0C4A44" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="184" cy="84" r="20" fill="#D5F5F0"/>
+    <circle cx="188" cy="83" r="9" fill="#1B2A33"/>
+    <path d="M92 96 V136 M116 86 V144 M140 86 V142" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="8" stroke-linecap="round"/>
+</svg>

@@ -11,7 +11,7 @@ import {
     PrimaryColumn,
     Unique,
 } from 'typeorm';
-import type { ContractAssignmentEntity } from '../../../core/test/contract';
+import type { ContractAssignmentEntity } from '@repoly/test-kit';
 
 /** An entity of the shared contract suite with a composite primary key. */
 @Entity({ name: 'assignment' })

@@ -15,6 +15,9 @@
         },
         "packages/drizzle": {
             "component": "drizzle"
+        },
+        "packages/test-kit": {
+            "component": "test-kit"
         }
     },
     "plugins": [

@@ -13,6 +13,9 @@
             ],
             "@repoly/drizzle": [
                 "./packages/drizzle/src/index.ts"
+            ],
+            "@repoly/test-kit": [
+                "./packages/test-kit/src/index.ts"
             ]
         }
     }

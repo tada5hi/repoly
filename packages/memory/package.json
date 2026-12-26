@@ -52,5 +52,8 @@
     },
     "publishConfig": {
         "access": "public"
+    },
+    "devDependencies": {
+        "@repoly/test-kit": "^0.0.0"
     }
 }

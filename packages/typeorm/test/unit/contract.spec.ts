@@ -8,7 +8,7 @@
 import {
     defineEntityRepositoryContractSuite,
     defineEntityRepositoryPrimaryKeyContractSuite,
-} from '../../../core/test/contract';
+} from '@repoly/test-kit';
 import { AssignmentEntity } from '../data/assignment';
 import { AssignmentRepository } from '../data/assignment-repository';
 import { CodeEntity } from '../data/code';

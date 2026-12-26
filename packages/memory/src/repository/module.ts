@@ -30,6 +30,7 @@ import type {
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
+    EntityRepositoryMergeOptions,
     EntityRepositoryRemoveManyByOptions,
     EntityRepositoryTransactionOptions,
     EntityRepositoryUpsertManyOptions,
@@ -48,6 +49,7 @@ import {
     isUUID,
     resolveChunkSize,
     resolveEntityPatch,
+    resolveMergeData,
     resolveUpsertKey,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
@@ -193,8 +195,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return { ...data } as unknown as T;
     }
 
-    merge(entity: T, data: Partial<T>): T {
-        return Object.assign(entity, pickDefined(data));
+    merge(entity: T, data: Partial<T>, options?: EntityRepositoryMergeOptions): T {
+        return Object.assign(entity, pickDefined(resolveMergeData(data, options, this.primaryProperties)));
     }
 
     /** An update keeps the stored value of a property that is absent or `undefined` in the entity. */

@@ -11,7 +11,7 @@ import {
     PrimaryGeneratedColumn,
     Unique,
 } from 'typeorm';
-import type { ContractCodeEntity } from '../../../core/test/contract';
+import type { ContractCodeEntity } from '@repoly/test-kit';
 
 /** An entity of the shared contract suite whose primary column is not named `id`. */
 @Entity({ name: 'code' })

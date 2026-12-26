@@ -39,7 +39,7 @@ A service that imports its ORM inherits what that ORM decides: what a missing ro
 npm install repoly --save
 ```
 
-This is the contract alone, it stores nothing: add one of the [implementations](#implementations), or write your own.
+This is the contract alone, it stores nothing: add one of the [implementations](#implementations), or write your own and check it with the contract suite of [@repoly/test-kit](https://github.com/tada5hi/repoly/tree/master/packages/test-kit).
 
 ESM only, Node.js 24 or later. The package has no database dependency.
 
@@ -90,7 +90,7 @@ class ArticleService {
 | `findOneByName(name, { scope }?)` | The entity of that name, or `null`. |
 | `findOneByIdOrName(idOrName, { scope }?)` | By primary key first, then by name. Without a single primary property by name only. `scope` narrows the lookup by name only. |
 | `findOneBy(where)`, `findManyBy(where)` | By a record of property values or a built condition, see [Conditions](#conditions). `findManyBy` answers the rows in the order of the store: an ordered read is a `findMany` with `sorts`. |
-| `create(data)`, `merge(entity, data)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`. |
+| `create(data)`, `merge(entity, data, { undefined }?)` | Build or change an entity without storing it. `create` assigns no primary key, the write may generate one. `merge` skips a property that is `undefined` in `data`, see [clearing a property](#clearing-a-property). |
 | `save(entity)` | Insert, or update by primary key. |
 | `insert(entity)` | Insert, never overwrite. Answers a copy, the entity passed is left as it was. |
 | `upsert(entity, { by }?)` | Insert, or replace the row that holds the same primary key, or the same unique key `by` names. Answers the row as it is stored. |
@@ -158,6 +158,7 @@ eq<Article>('tenantId', 'a');
 
 - **`save` merges onto the stored row.** An update leaves a property alone that is absent or `undefined` in the entity; `null` sets it to null. It throws `EntityConflictError` when a unique key is taken.
 - **`save` hands back the entity you passed**, plus what the store generated. A nullable property it did not carry stays absent, so saving it again erases nothing: read the row again when you need all of it. A new entity without a primary key carries every column, as after `insert`.
+- <a id="clearing-a-property"></a>**`merge(entity, data, { undefined: 'clear' })` sets a property to `null` that is `undefined` in `data`**, for a model that uses `undefined` for "not set". It is `null` and not `undefined`, since `save` leaves an `undefined` one alone. A primary property keeps its value, and so does a property `data` does not have.
 - **A relation is written by its reference value** (`accountId`), not by an object (`account: { id }`): an implementation may ignore the object, and then stores no reference. Change a reference with `merge(entity, { accountId })`: the new value wins over an account `validateRelations` attached before.
 - **`insert` never overwrites.** It throws `EntityConflictError` when the primary key or a unique key is already stored. Use it for new entities, above all for ones with a key of their own.
 - **`insert` hands back a copy**, of the same class, with every property as it is stored (a generated id, `null` for a nullable property the entity did not carry). The entity you passed is left as it was, so a frozen one works: go on with the answer.
@@ -251,6 +252,7 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `resolveUpsertKey(by, primaryProperties, uniqueProperties)` answers the key of an `upsert`, and refuses one that is not declared. `splitUpsertEntities(entities, size, readKey)` splits an `upsertMany` into statements that name no key twice.
 - `defineEntityQuery(query)` does the same for the input of `findMany`.
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
+- `resolveMergeData(data, options, primaryProperties)` answers what `merge` applies.
 - `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
 - `resolveEntityPatch(patch, isProperty)` answers the properties an `updateById` sets, without the ones that are `undefined`. It refuses a path, `__proto__`, a function as a value, and every property your `isProperty` does not know as a stored one an update may set (not the primary one).
 
@@ -344,11 +346,12 @@ isAttributeValueValid('x'.repeat(5000), 8192); // true
 |---|---|---|
 | `IEntityRepository` | interface | The contract. |
 | `EntityRepositoryFindManyResult`, `EntityRepositoryPaginationMeta` | types | The answer of `findMany`. |
-| `defineEntityFilters`, `defineEntityRemovalFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize`, `resolveEntityPatch`, `resolveUpsertKey`, `splitUpsertEntities` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, the chunk size of a `saveMany` or `removeMany`, the checked patch of an `updateById`, and the key and the statements of an upsert. |
+| `defineEntityFilters`, `defineEntityRemovalFilters`, `defineEntityQuery`, `dropUnmatchableIds`, `resolveChunkSize`, `resolveEntityPatch`, `resolveMergeData`, `resolveUpsertKey`, `splitUpsertEntities` | functions | For an implementation of the contract: the checked filters of a `where`, the query of a `findMany`, the filters without the ids no row can have, the chunk size of a `saveMany` or `removeMany`, the checked patch of an `updateById`, and the key and the statements of an upsert. |
 | `EntityRepositoryLookupOptions` | type | `{ scope }` of a lookup by name. |
 | `EntityRepositoryTransactionOptions`, `EntityRepositoryLockMode` | types | The options of `transaction`. |
 | `EntityRepositoryChunkOptions` | type | The options of `saveMany` and `removeMany`. |
 | `EntityRepositoryByIdOptions` | type | `{ load }` of `updateById` and `removeById`. |
+| `EntityRepositoryMergeOptions` | type | `{ undefined }` of `merge`. |
 | `EntityRepositoryUpsertOptions`, `EntityRepositoryUpsertManyOptions` | types | `{ by }` of `upsert`, and with `chunkSize` of `upsertMany`. |
 | `EntityRepositoryRemoveManyByOptions` | type | `{ load }` of `removeManyBy`. |
 | `ObjectLiteral` | type | `Record<string, any>`, the bound of an entity type. |

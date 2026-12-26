@@ -20,6 +20,7 @@ import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
+    EntityRepositoryMergeOptions,
     EntityRepositoryRemoveManyByOptions,
     EntityRepositoryTransactionOptions,
     EntityRepositoryUpsertManyOptions,
@@ -38,6 +39,7 @@ import {
     isUUID,
     resolveChunkSize,
     resolveEntityPatch,
+    resolveMergeData,
     resolveUpsertKey,
     splitUpsertEntities,
 } from 'repoly';
@@ -227,12 +229,14 @@ export abstract class TypeormEntityRepository<
         return this.carryKeys(this.repository.create(data as DeepPartial<T>), data);
     }
 
-    merge(entity: T, data: Partial<T>): T {
-        const output = this.repository.merge(entity, data as DeepPartial<T>);
+    merge(entity: T, data: Partial<T>, options?: EntityRepositoryMergeOptions): T {
+        const { metadata } = this.repository;
+        const values = resolveMergeData(data, options, metadata.primaryColumns.map((column) => column.propertyName));
+        const output = this.repository.merge(entity, values as DeepPartial<T>);
 
-        dropOutdatedRelations(this.repository.metadata, output, data);
+        dropOutdatedRelations(metadata, output, values);
 
-        return this.carryKeys(output, data);
+        return this.carryKeys(output, values);
     }
 
     async save(entity: T): Promise<T> {

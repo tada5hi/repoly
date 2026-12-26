@@ -1,0 +1,56 @@
+{
+    "name": "@repoly/test-kit",
+    "version": "0.0.0",
+    "type": "module",
+    "description": "The contract suite of repoly, to run against a repository of your own.",
+    "author": {
+        "name": "Peter Placzek",
+        "email": "contact@tada5hi.net",
+        "url": "https://github.com/tada5hi"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/tada5hi/repoly.git",
+        "directory": "packages/test-kit"
+    },
+    "main": "dist/index.mjs",
+    "types": "dist/index.d.mts",
+    "exports": {
+        "./package.json": "./package.json",
+        ".": {
+            "types": "./dist/index.d.mts",
+            "import": "./dist/index.mjs"
+        }
+    },
+    "files": [
+        "assets",
+        "dist"
+    ],
+    "engines": {
+        "node": ">=24.0.0"
+    },
+    "scripts": {
+        "build:types": "tsc --noEmit -p tsconfig.build.json && tsc --noEmit -p tsconfig.json",
+        "build:js": "tsdown",
+        "build": "npm run build:types && npm run build:js"
+    },
+    "keywords": [
+        "repoly",
+        "repository",
+        "entity",
+        "contract",
+        "testing",
+        "vitest"
+    ],
+    "license": "MIT",
+    "dependencies": {
+        "@rapiq/core": "^2.12.0",
+        "repoly": "^0.3.0"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "peerDependencies": {
+        "vitest": "^5.0.0"
+    }
+}

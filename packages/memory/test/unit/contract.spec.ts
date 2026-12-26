@@ -5,11 +5,11 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { ContractAssignmentEntity, ContractCodeEntity, ContractEntity } from '../../../core/test/contract';
+import type { ContractAssignmentEntity, ContractCodeEntity, ContractEntity } from '@repoly/test-kit';
 import {
     defineEntityRepositoryContractSuite,
     defineEntityRepositoryPrimaryKeyContractSuite,
-} from '../../../core/test/contract';
+} from '@repoly/test-kit';
 import { MemoryEntityRepository, MemoryStore } from '../../src';
 
 defineEntityRepositoryContractSuite({
