@@ -20,9 +20,6 @@ import {
     readDatabaseErrorCode,
 } from 'typeorm-extension';
 
-/** `23001`: the refusal of a RESTRICT rule since postgres 18, which typeorm-extension does not know. */
-const RESTRICT_CODE = '23001';
-
 /** The last one is the number of mssql. */
 const DEADLOCK_CODES = ['40P01', 'ER_LOCK_DEADLOCK', '1205'];
 
@@ -132,7 +129,7 @@ export function translateDatabaseError<T extends ObjectLiteral>(
     const { metadata, manager } = repository;
     const code = readDatabaseErrorCode(cause) ?? '';
 
-    if (isDatabaseForeignKeyViolationError(cause) || code === RESTRICT_CODE) {
+    if (isDatabaseForeignKeyViolationError(cause)) {
         return new EntityRelationError({
             entity,
             relation: findRelation(manager.dataSource.entityMetadatas, readDriverError(cause)),

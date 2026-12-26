@@ -316,7 +316,7 @@ Use the repository the callback receives. The outer one reads and writes outside
 
 A `transaction` call on that repository joins the open transaction by default, and takes its `lock` unless you name another one. `join: false` nests a savepoint instead, see [Failures](#failures).
 
-For a write of several statements that needs no repository, `runInTransaction` gives you the same joining, savepoints and failure check on an entity manager:
+For a write of several statements that needs no repository, `runInTransaction` of [typeorm-extension](https://github.com/tada5hi/typeorm-extension), exported here too, gives you the same joining, savepoints and failure check on an entity manager:
 
 ```typescript
 import { runInTransaction } from '@repoly/typeorm';
@@ -327,7 +327,7 @@ await runInTransaction(dataSource.manager, async (manager) => {
 });
 ```
 
-A third argument of `false` nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` opens none, unlike `transaction`: the callback runs on the manager as it is, and a throw undoes nothing unless a transaction is open on the shared connection.
+`{ join: false }` as the third argument nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` throws, unlike `transaction`, since the driver can not isolate one. With `{ strict: false }` it opens none there: the callback runs on the manager as it is, and a throw undoes nothing unless a transaction is open on the shared connection.
 
 ### Locks
 
@@ -344,7 +344,7 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 
 ### Failures
 
-- **On postgres a failed statement aborts the transaction**, a conflict of `save` or `insert` included. When the callback catches the error and returns, nothing is stored and `transaction` rejects at the commit, with the database error as `cause`. This check covers transactions repoly opened, not one you opened with TypeORM and joined.
+- **On postgres a failed statement aborts the transaction**, a conflict of `save` or `insert` included. When the callback catches the error and returns, nothing is stored and `transaction` rejects at the commit with a `DriverError` of typeorm-extension, whose `cause` is the error of the failed statement. On mysql and mariadb a deadlock does the same, and every later statement of the callback is refused. This check covers transactions repoly opened, not one you opened with TypeORM and joined.
 - **A failure you want to survive belongs in a nested transaction** with `join: false`, which runs as a savepoint:
 
 ```typescript
@@ -696,7 +696,7 @@ For another server, set `DB_TYPE` (`postgres` or `mysql`), `DB_HOST`, `DB_PORT`,
 | `applyFilters`, `ApplyFiltersOptions` | function, type | Apply the filters of `findOneBy` and `findManyBy` to a query builder of your own. Check a `where` with `defineEntityFilters` of `repoly` first. `singleTable` refuses a condition on a relation. |
 | `hasPrimaryKey` | function | Whether an entity carries every column of its primary key: without one it is a new row. |
 | `insertEntity`, `saveEntity` | functions | The writes behind `insert` and `save`, for a write of your own: `Repository.insert` that sets null for a missing nullable column, and `Repository.save` that does not. Call them through `persist`. |
-| `runInTransaction` | function | Run several statements in a transaction, see [Transactions](#transactions). |
+| `runInTransaction`, `TransactionOptions` | function, type | Run several statements in a transaction (from typeorm-extension), see [Transactions](#transactions). |
 | `resolveLockMode` | function | The TypeORM lock of a lock mode on a database type. |
 
 ### Attribute store functions

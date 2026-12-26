@@ -13,8 +13,8 @@ import type {
     ObjectLiteral,
     Repository,
 } from 'typeorm';
+import { runInTransaction } from 'typeorm-extension';
 import { bindRepository, hasPrimaryKey, saveEntity } from '../../repository/helpers';
-import { runInTransaction } from '../../transaction/module';
 import { preflightCustomAttributes, preflightNewCustomAttributes } from '../capacity/module';
 import { hydrateAttributeStore } from '../read/module';
 import {
@@ -195,7 +195,7 @@ export async function saveWithAttributeStore<T extends ObjectLiteral>(
     let saved: T;
 
     try {
-        saved = await runInTransaction(manager, run);
+        saved = await runInTransaction(manager, run, { strict: false });
     } catch (e) {
         // the entity of a write that failed keeps the update date it came with
         if (stamp && updateDate) {

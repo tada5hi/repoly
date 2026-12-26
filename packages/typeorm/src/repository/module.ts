@@ -57,6 +57,7 @@ import {
     EntityRelationLookupError,
     isEntityUnique,
     isRowLockSupported,
+    runInTransaction,
     validateEntityJoinColumns,
 } from 'typeorm-extension';
 import { hydrateAttributeStore } from '../attribute/read/module';
@@ -70,7 +71,6 @@ import {
     fetchMany,
     fetchOne,
 } from '../query';
-import { runInTransaction } from '../transaction';
 import { isMySQLFamily, isPostgresFamily } from '../transaction/helpers';
 import { isDeadlockError, translateDatabaseError } from './errors';
 import {
@@ -632,10 +632,11 @@ export abstract class TypeormEntityRepository<
      * plain reads answer from.
      *
      * On postgres a failed statement aborts the transaction, a conflict of
-     * `save` or `insert` included. When the callback catches the error and
-     * returns, nothing is stored and `transaction` rejects, with the database
-     * error as `cause`. To go on after a failure, run what may fail in a nested
-     * transaction with `join: false`, a savepoint. Nested ones of one
+     * `save` or `insert` included, and on mysql a deadlock ends it. When the
+     * callback catches the error and returns, nothing is stored and
+     * `transaction` rejects with a `DriverError` of typeorm-extension, with
+     * the error of that statement as `cause`. To go on after a failure, run
+     * what may fail in a nested transaction with `join: false`, a savepoint. Nested ones of one
      * transaction must not run in parallel: their savepoints would overlap.
      * A transaction opened with typeorm itself and joined here has no such
      * check.
@@ -1301,7 +1302,7 @@ export abstract class TypeormEntityRepository<
         const { manager } = this.repository;
 
         if (isRowLockSupported(this.dataSource)) {
-            return runInTransaction(manager, fn, join);
+            return runInTransaction(manager, fn, { join });
         }
 
         const { isTransactionActive } = manager.queryRunner ?? this.dataSource.createQueryRunner();

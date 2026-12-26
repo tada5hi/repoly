@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { EntityRepositoryLockMode } from 'repoly';
 import { EntityConflictError, EntityDeadlockError, EntityValidationError } from 'repoly';
 import type { DataSource } from 'typeorm';
-import { isRowLockSupported } from 'typeorm-extension';
+import { DriverError, isDatabaseLockConflictError, isRowLockSupported } from 'typeorm-extension';
 import {
     afterEach,
     beforeEach,
@@ -394,14 +394,38 @@ describe('repository/module: transaction', () => {
         });
 
         describe('failed statement', () => {
+            it('should store nothing of a transaction whose callback swallows a deadlock and writes on', async () => {
+                const { id } = await store();
+                const read = Array.from({ length: 2 }, () => Promise.withResolvers<void>());
+
+                const results = await Promise.allSettled(read.map((own, index) => records.transaction(async (tx) => {
+                    await tx.findOneById(id);
+                    own.resolve();
+                    await read[1 - index]!.promise;
+
+                    try {
+                        await tx.updateById(id, { value: `${index}` }, { load: false });
+                    } catch (e) {
+                        expect(e).toBeInstanceOf(EntityDeadlockError);
+                        await tx.insert(tx.create({ name: 'after' })).catch(() => undefined);
+                    }
+                }, { lock: 'read' })));
+
+                const rejected = results.filter((result) => result.status === 'rejected');
+
+                expect(rejected).toHaveLength(1);
+                expect(isDatabaseLockConflictError(rejected[0]!.reason.cause)).toBe(true);
+                expect(await names()).toEqual(['foo']);
+            });
+
             it.skipIf(databaseType !== 'postgres')('should reject when the callback swallows an error that aborted the transaction', async () => {
                 const transaction = records.transaction(async (tx) => {
                     await tx.insert(tx.create({ name: 'foo' }));
                     await tx.manager.query('SELECT * FROM missing').catch(() => undefined);
                 });
 
-                await expect(transaction).rejects.toThrow(/not committed/);
-                await expect(transaction).rejects.toMatchObject({ cause: { code: '25P02' } });
+                await expect(transaction).rejects.toBeInstanceOf(DriverError);
+                await expect(transaction).rejects.toMatchObject({ cause: { code: '42P01' } });
                 expect(await names()).toEqual([]);
             });
 
@@ -415,8 +439,8 @@ describe('repository/module: transaction', () => {
                         .rejects.toBeInstanceOf(EntityConflictError);
                 });
 
-                await expect(transaction).rejects.toThrow(/not committed/);
-                await expect(transaction).rejects.toMatchObject({ cause: { code: '25P02' } });
+                await expect(transaction).rejects.toBeInstanceOf(DriverError);
+                await expect(transaction).rejects.toMatchObject({ cause: { code: '23505' } });
                 expect(await names()).toEqual(['foo']);
             });
 
