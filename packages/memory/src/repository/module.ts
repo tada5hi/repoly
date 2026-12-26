@@ -5,7 +5,6 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { applyQuery, compileFilters } from '@rapiq/adapter-memory';
 import type {
@@ -40,6 +39,7 @@ import type {
 } from 'repoly';
 import {
     EntityConflictError,
+    EntityRelationError,
     EntityValidationError,
     defineEntityFilters,
     defineEntityQuery,
@@ -51,6 +51,8 @@ import {
     resolveUpsertKey,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
+import type { IMemoryRows } from '../rows';
+import { createRows } from './helpers';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 
 /** The operators that compare the primary property with an id. */
@@ -80,20 +82,20 @@ function pickDefined(data: ObjectLiteral): ObjectLiteral {
  * object the caller holds changes no stored row until it is saved.
  */
 export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> implements IEntityRepository<T> {
-    /** A stored row is replaced, never changed: a transaction restores the list alone. */
-    protected store: T[] = [];
-
     protected options: MemoryEntityRepositoryOptions<T>;
 
     protected relationsHandler: MemoryEntityRepositoryRelationsHandler<T> | undefined;
 
-    /** Set inside the callback of a transaction, which tells a nested call from a concurrent one. */
-    private readonly transactionContext = new AsyncLocalStorage<true>();
+    private readonly rows: IMemoryRows<T>;
 
-    private transactionQueue: Promise<unknown> = Promise.resolve();
-
+    /**
+     * @throws TypeError when `references` are declared without a `store`, a
+     * `store` is passed without an `entity`, or the store knows the entity
+     * with other keys or references.
+     */
     constructor(options: MemoryEntityRepositoryOptions<T> = {}) {
         this.options = options;
+        this.rows = createRows(options);
     }
 
     /**
@@ -117,7 +119,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             filters,
             sorts,
             pagination,
-        }), this.store);
+        }), this.rows.all());
 
         return {
             data: output.data.map(cloneRow),
@@ -152,8 +154,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             return null;
         }
 
-        // no record: an object in the scope is a value, never operators
-        return this.findOneBy(and(...Object.entries({ ...scope, [nameProperty]: name }).map(([property, value]) => (
+        // no record: an object in the scope is a value, never operators. No lock: a lookup by name takes none
+        return this.bindRows(this.rows.unlocked()).findOneBy(and(...Object.entries({ ...scope, [nameProperty]: name }).map(([property, value]) => (
             Array.isArray(value) ? inArray(property, value) : eq(property, value)
         ))));
     }
@@ -166,15 +168,25 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        return this.store
+        return this.rows.all()
             .filter(this.compileWhere(where))
             .map(cloneRow);
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
-        const row = this.store.find(this.compileWhere(where));
+        const matches = this.compileWhere(where);
 
-        return row ? cloneRow(row) : null;
+        return this.runStatement(({ rows }) => {
+            const row = rows.all().find(matches);
+
+            if (!row) {
+                return null;
+            }
+
+            rows.lock(row);
+
+            return cloneRow(row);
+        });
     }
 
     create(data: Partial<T>): T {
@@ -187,24 +199,22 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** An update keeps the stored value of a property that is absent or `undefined` in the entity. */
     async save(entity: T): Promise<T> {
-        const index = this.findIndex(entity);
-        const stored = this.store[index];
+        return this.runStatement((repository) => {
+            const stored = repository.findRow(entity);
 
-        if (!stored) {
-            return this.append(entity, !this.hasPrimaryKey(entity));
-        }
+            if (!stored) {
+                return repository.append(entity, !this.hasPrimaryKey(entity));
+            }
 
-        const row: T = Object.assign(cloneRow(stored), clone(pickDefined(entity)));
+            repository.replace(stored, Object.assign(cloneRow(stored), clone(pickDefined(entity))));
 
-        this.assertIndexed(row, row);
-        this.store[index] = row;
-
-        return entity;
+            return entity;
+        });
     }
 
     async insert(entity: T): Promise<T> {
         // completed and answered in place of the argument, which stays as it was
-        return this.append(cloneRow(entity));
+        return this.runStatement((repository) => repository.append(cloneRow(entity)));
     }
 
     async upsert(entity: T, options: EntityRepositoryUpsertOptions<T> = {}): Promise<T> {
@@ -212,28 +222,29 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         // a property the entity leaves out gets its default, also in the key
         const values = { ...this.options.defaults, ...pickDefined(entity) };
         const isKeyed = key.every((property) => !isUnset(values[property]));
-        const index = isKeyed ?
-            this.store.findIndex((row) => key.every((property) => isEqual(row[property], values[property]))) :
-            -1;
-        const stored = this.store[index];
 
-        if (!stored) {
-            return this.append(cloneRow(entity));
-        }
+        return this.runStatement((repository) => {
+            const stored = isKeyed ?
+                repository.rows.all().find((row) => key.every((property) => isEqual(row[property], values[property]))) :
+                undefined;
 
-        const row: T = Object.assign(
-            // of the class of the entity, without what it leaves out
-            Object.create(Object.getPrototypeOf(entity)),
-            clone({
-                ...values,
-                ...Object.fromEntries(this.primaryProperties.map((property) => [property, stored[property]])),
-            }),
-        );
+            if (!stored) {
+                return repository.append(cloneRow(entity));
+            }
 
-        this.assertIndexed(row, row);
-        this.store[index] = row;
+            const row: T = Object.assign(
+                // of the class of the entity, without what it leaves out
+                Object.create(Object.getPrototypeOf(entity)),
+                clone({
+                    ...values,
+                    ...Object.fromEntries(this.primaryProperties.map((property) => [property, stored[property]])),
+                }),
+            );
 
-        return cloneRow(row);
+            repository.replace(stored, row);
+
+            return cloneRow(row);
+        });
     }
 
     /** Runs `upsert` per entity in a transaction. The chunk size is checked, but has no effect. */
@@ -242,7 +253,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         // also without an entity
         this.resolveKey(options.by);
 
-        return this.transaction(async (repository) => {
+        return this.runBatch(async (repository) => {
             const output: T[] = [];
 
             for (const entity of entities) {
@@ -265,24 +276,22 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the signature of the contract
     async updateById(id: string, patch: Partial<T>, _options?: EntityRepositoryByIdOptions): Promise<boolean> {
-        const index = this.findIndexById(id, 'An update');
+        // the rules for the id, before the ones for the patch
+        this.findRowById(id, 'An update');
+
         const values = resolveEntityPatch<T>(patch, (property) => (
             property !== this.primaryProperty && this.isProperty(property)
         ));
-        const stored = this.store[index];
 
-        if (!stored) {
-            return false;
-        }
+        return this.runStatement((repository) => {
+            const stored = repository.findRowById(id, 'An update');
 
-        if (Object.keys(values).length > 0) {
-            const row: T = Object.assign(cloneRow(stored), clone(values));
+            if (stored && Object.keys(values).length > 0) {
+                repository.replace(stored, Object.assign(cloneRow(stored), clone(values)));
+            }
 
-            this.assertIndexed(row, row);
-            this.store[index] = row;
-        }
-
-        return true;
+            return !!stored;
+        });
     }
 
     /**
@@ -296,18 +305,16 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      * An override of `remove` in a subclass is not run, with either value.
      */
     async removeById(id: string, options: EntityRepositoryByIdOptions = {}): Promise<boolean> {
-        const find = () => this.findIndexById(id, 'A removal');
-
         // the rules for the id, before a transaction is waited for
-        find();
+        this.findRowById(id, 'A removal');
 
-        return this.removeRow(find, options.load !== false);
+        return this.removeRow((repository) => repository.findRowById(id, 'A removal'), options.load !== false);
     }
 
     /** Runs `beforeRemove` for the stored row, in a transaction with the removal, when it is overridden. */
     async remove(entity: T): Promise<void> {
         if (this.isMatchable(entity)) {
-            await this.removeRow(() => this.findIndex(entity));
+            await this.removeRow((repository) => repository.findRow(entity));
         }
     }
 
@@ -318,7 +325,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     async saveMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<T[]> {
         resolveChunkSize(options);
 
-        return this.transaction(async (repository) => {
+        return this.runBatch(async (repository) => {
             const output: T[] = [];
 
             for (const entity of entities) {
@@ -337,7 +344,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     async removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void> {
         resolveChunkSize(options);
 
-        await this.transaction(async (repository) => {
+        await this.runBatch(async (repository) => {
             for (const entity of entities) {
                 await repository.remove(entity);
             }
@@ -356,31 +363,67 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         const matches = this.compileFilters(defineEntityRemovalFilters<T>(where));
 
         if (options.load === false || !this.isRemovalHooked) {
-            const kept = this.store.filter((row) => !matches(row));
-            const count = this.store.length - kept.length;
+            return this.runStatement(({ rows }) => {
+                const removed = rows.all().filter(matches);
 
-            this.store = kept;
+                rows.remove(removed);
 
-            return count;
+                return removed.length;
+            });
         }
 
-        return this.transaction(async (repository) => {
+        return this.runBatch(async (repository) => {
+            // locked at once: no other writer changes one while the hook runs for those before it
+            const matching = await repository.runStatement(({ rows }) => rows.all().filter((row) => {
+                const isMatch = matches(row);
+
+                if (isMatch) {
+                    rows.lock(row, 'write');
+                }
+
+                return isMatch;
+            }));
             let count = 0;
 
-            for (const row of repository.store.filter(matches)) {
-                count += await repository.removeRow(() => repository.findIndex(row)) ? 1 : 0;
+            for (const row of matching) {
+                count += await repository.removeRow((el) => el.findRow(row)) ? 1 : 0;
             }
 
             return count;
         });
     }
 
+    /**
+     * Checks the `references` of the options and attaches the entities they
+     * name, then runs the handler of `onValidateRelations`.
+     */
     async validateRelations(data: Partial<T>): Promise<void> {
+        for (const { relation, properties } of this.options.references ?? []) {
+            const isUnresolved = Object.keys(properties).some((property) => isUnset(data[property]));
+
+            if (isUnresolved) {
+                continue;
+            }
+
+            const referenced = this.rows.findReferenced(relation, data);
+
+            if (!referenced) {
+                throw new EntityRelationError({
+                    entity: this.options.entity,
+                    relation,
+                    message: `The ${relation} of the ${this.options.entity} does not exist.`,
+                });
+            }
+
+            Object.assign(data, { [relation]: cloneRow(referenced) });
+        }
+
         await this.relationsHandler?.(data);
     }
 
     /**
-     * Set what `validateRelations` runs. It accepts everything by default: the
+     * Set what `validateRelations` runs, after it checked the `references` of
+     * the options. Without those it accepts everything by default: the
      * repository knows no other entity, and no write of it refuses a
      * reference. Throw `EntityRelationError` from the handler for a missing
      * entity, as the database repositories do.
@@ -401,56 +444,90 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /**
-     * Restores the rows when `fn` throws. Transactions of one repository run
-     * one after the other, but are not isolated from writes outside of them:
-     * a rollback undoes those as well. `lock` has no effect.
+     * Without a `store`: restores the rows when `fn` throws. Transactions of
+     * one repository run one after the other, but are not isolated from
+     * writes outside of them: a rollback undoes those as well. `lock` has no
+     * effect. With `join: false` a nested call undoes its own writes when it
+     * throws; a joined one leaves that to the transaction it runs in. Never
+     * open transactions on two repositories in opposite order from concurrent
+     * flows: each waits in the queue of the other one forever.
      *
-     * With `join: false` a nested call undoes its own writes when it throws; a
-     * joined one leaves that to the transaction it runs in.
+     * With a `store`: the writes are seen by others once the transaction
+     * commits, and `fn` gets this repository bound to it (see
+     * `withTransaction`), which is refused after the end. The repository it
+     * was called on stays outside: a write through it waits for the locks of
+     * the transaction, forever when the callback awaits it. Every write locks
+     * its row until the end, `lock` the row a `findOneBy` or `findOneById`
+     * answers. A nested call with `join: false` is a savepoint, whose locks
+     * are kept until the outer end.
      *
-     * Never open transactions on two repositories in opposite order from
-     * concurrent flows: each waits in the queue of the other one forever.
+     * @throws EntityDeadlockError with a `store`, when the transaction and
+     * another one wait for each other: also when `fn` caught the error.
      */
     async transaction<R>(
         fn: (repository: this) => Promise<R>,
         options: EntityRepositoryTransactionOptions = {},
     ): Promise<R> {
-        if (this.transactionContext.getStore()) {
-            return options.join === false ? this.runOrRestore(fn) : fn(this);
-        }
+        return this.rows.transaction((rows) => fn(this.bindRows(rows)), options);
+    }
 
-        const result = this.transactionQueue.then(
-            () => this.transactionContext.run(true, () => this.runOrRestore(fn)),
-        );
-
-        this.transactionQueue = result.catch(() => undefined);
-
-        return result;
+    /**
+     * This repository bound to the transaction of another one of the same
+     * store: pass the repository a callback of `transaction` gets, or `this`
+     * in `beforeRemove`. It takes over the lock of that transaction.
+     *
+     * The bound repository is an object that inherits from this one, no
+     * constructor runs: it has the fields of this one, and what it sets stays
+     * its own. A function stored in a field (`find = () => this.findOneBy()`)
+     * keeps this repository as its `this` and so stays outside of the
+     * transaction, and a private `#field` can not be read: use methods and
+     * `private` fields. A repository held in a field is not bound with it.
+     *
+     * @throws TypeError without a store, for a repository of another one, or
+     * one that is bound to no open transaction.
+     */
+    withTransaction(repository: MemoryEntityRepository<any>): this {
+        return this.bindRows(this.rows.join(repository.rows));
     }
 
     getAll(): T[] {
-        return this.store.map(cloneRow);
+        return this.rows.all().map(cloneRow);
     }
 
+    /**
+     * Remove every row synchronously, without `beforeRemove`. With a `store` it
+     * is refused as any other removal: `clear` of the store removes the rows
+     * of every repository.
+     *
+     * @throws EntityRelationError when another entity still refers to a row.
+     * @throws Error when an open transaction locks a row.
+     */
     clear(): void {
-        this.store = [];
+        this.rows.executeSync((rows) => rows.remove(rows.all()));
     }
 
     /**
      * Store rows synchronously, completed by the `defaults`.
      *
+     * With a `store` many rows are one statement: they may refer to each
+     * other in any order, and are stored all or none.
+     *
      * @throws EntityConflictError when the primary key or a unique key is already stored.
+     * @throws EntityRelationError with a `store`, when a reference names no stored entity.
+     * @throws Error with a `store`, when an open transaction locks what the row needs.
      */
     seed(entities: Partial<T>[]): T[];
 
     seed(entity: Partial<T>): T;
 
     seed(input: Partial<T> | Partial<T>[]): T | T[] {
-        if (Array.isArray(input)) {
-            return input.map((data) => this.seed(data));
-        }
+        return this.rows.executeSync((rows) => {
+            const repository = this.bindRows(rows);
 
-        return this.append(this.create(input));
+            return Array.isArray(input) ?
+                input.map((data) => repository.seed(data)) :
+                repository.append(repository.create(input));
+        });
     }
 
     /**
@@ -460,11 +537,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      * runs in a transaction with the removal: when it throws, or the
      * transaction fails later, what it wrote through this repository is
      * undone and the row stays. Rows of another repository are not: undo
-     * them yourself, or write them last.
+     * them yourself, or write them last. With a `store` they are, when they
+     * are written through `other.withTransaction(this)`.
      *
      * It gets no second argument, unlike the hook of `@repoly/typeorm`:
-     * the repository of a transaction is the repository itself, so write
-     * through `this`.
+     * `this` is the repository of the transaction, so write through it.
      */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the hook declares what an override receives
     protected async beforeRemove(_entity: T): Promise<void> {
@@ -472,27 +549,35 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     /**
-     * Remove the row `find` answers the index of, and answer whether there
-     * was one. With an override of `beforeRemove` (and `hook`) the row is
-     * read, handed to the hook and removed in one transaction.
+     * Remove the row `find` answers, and answer whether there was one. With an
+     * override of `beforeRemove` (and `hook`) the row is read, handed to the
+     * hook and removed in one transaction.
      */
-    private async removeRow(find: () => number, hook: boolean = true): Promise<boolean> {
+    private async removeRow(find: (repository: this) => T | undefined, hook: boolean = true): Promise<boolean> {
         // no transaction without a hook: nothing happens between the read and the removal
         if (!hook || !this.isRemovalHooked) {
-            return this.dropRow(find());
+            return this.dropRow(find);
         }
 
         return this.transaction(async (repository) => {
-            const stored = repository.store[find()];
+            const stored = await repository.runStatement((el) => {
+                const row = find(el);
+
+                if (row) {
+                    el.rows.lock(row, 'write');
+                }
+
+                return row;
+            });
 
             if (!stored) {
                 return false;
             }
 
-            await repository.beforeRemove(cloneRow(stored));
+            await repository.bindRows(repository.rows.unbatched()).beforeRemove(cloneRow(stored));
 
-            // the hook may have moved the row, and a removal that joined the same transaction may have taken it
-            return repository.dropRow(find());
+            // the hook may have replaced the row, and a removal that joined the same transaction may have taken it
+            return repository.dropRow(find);
         });
     }
 
@@ -505,26 +590,39 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return resolveUpsertKey(by, this.primaryProperties, this.uniqueProperties);
     }
 
-    private dropRow(index: number): boolean {
-        if (index === -1) {
-            return false;
-        }
+    private async dropRow(find: (repository: this) => T | undefined): Promise<boolean> {
+        return this.runStatement((repository) => {
+            const row = find(repository);
 
-        this.store.splice(index, 1);
+            if (row) {
+                repository.rows.remove([row]);
+            }
 
-        return true;
+            return !!row;
+        });
     }
 
-    private async runOrRestore<R>(fn: (repository: this) => Promise<R>): Promise<R> {
-        const snapshot = [...this.store];
+    /** Run a synchronous read or write, on the repository of its transaction. See `IMemoryRows.execute`. */
+    private runStatement<R>(statement: (repository: this) => R): R | Promise<R> {
+        return this.rows.execute((rows) => statement(this.bindRows(rows)));
+    }
 
-        try {
-            return await fn(this);
-        } catch (e) {
-            this.store = snapshot;
+    /** Run the writes for many entities in a transaction, and check their references at the end. */
+    private runBatch<R>(fn: (repository: this) => Promise<R>): Promise<R> {
+        return this.transaction((repository) => (
+            repository.rows.batch((rows) => fn(repository.bindRows(rows)))
+        ));
+    }
 
-            throw e;
-        }
+    /** This repository on other rows: itself, or an object that inherits from it. */
+    private bindRows(rows: IMemoryRows<T>): this {
+        return rows === this.rows ? this : Object.create(this, { rows: { value: rows } });
+    }
+
+    private replace(stored: T, row: T): void {
+        this.rows.claim(row, stored);
+        this.assertIndexed(row, row);
+        this.rows.replace(stored, row);
     }
 
     /**
@@ -541,25 +639,30 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             .filter(([property]) => (property === primaryProperty ? isUnset(entity[property]) : typeof entity[property] === 'undefined'));
         const row: T = Object.assign(cloneRow(entity), clone(Object.fromEntries(missing)));
 
+        this.rows.claim(row);
         this.assertInsertable(row);
-        this.store.push(row);
+        this.rows.insert(row);
 
-        return Object.assign(
-            entity,
-            clone(Object.fromEntries(missing.filter(([, value]) => fillNull || value !== null))),
-        );
+        this.rows.complete(() => {
+            Object.assign(
+                entity,
+                clone(Object.fromEntries(missing.filter(([, value]) => fillNull || value !== null))),
+            );
+        });
+
+        return entity;
     }
 
-    private findIndex(entity: T): number {
-        return this.store.findIndex((row) => this.isSameRow(row, entity));
+    private findRow(entity: T): T | undefined {
+        return this.rows.all().find((row) => this.isSameRow(row, entity));
     }
 
     /**
-     * The index of the row of an id, -1 when none has it or can have it.
+     * The row of an id, undefined when none has it or can have it.
      *
      * @throws TypeError when the primary key is composite, or the id is no string.
      */
-    private findIndexById(id: string, action: string): number {
+    private findRowById(id: string, action: string): T | undefined {
         const { primaryProperty } = this;
 
         if (!primaryProperty) {
@@ -573,10 +676,10 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         }
 
         if (!this.isId(id)) {
-            return -1;
+            return undefined;
         }
 
-        return this.store.findIndex((row) => isEqual(row[primaryProperty], id));
+        return this.rows.all().find((row) => isEqual(row[primaryProperty], id));
     }
 
     private assertInsertable(entity: T): void {
@@ -590,9 +693,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             });
         }
 
-        const index = this.findIndex(entity);
-
-        if (index !== -1) {
+        if (this.findRow(entity)) {
             throw this.createConflictError();
         }
 
@@ -608,7 +709,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** Check keys of a row against every stored one but `own`. Unset properties are equal. */
     private assertKeysFree(keys: string[][], row: ObjectLiteral, own?: ObjectLiteral): void {
-        const others = this.store.filter((other) => !own || !this.isSameRow(other, own));
+        const others = this.rows.all().filter((other) => !own || !this.isSameRow(other, own));
         const isTaken = keys.some((properties) => others.some((other) => (
             properties.every((property) => isEqual(other[property] ?? null, row[property] ?? null))
         )));
@@ -629,9 +730,10 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** Whether a row stores the property, as far as the options say: without `properties` every one is taken. */
     private isProperty(property: string): boolean {
-        const { properties } = this.options;
+        const { properties, references = [] } = this.options;
 
-        return !properties || (properties as string[]).includes(property);
+        return references.every(({ relation }) => !(relation === property)) &&
+            (!properties || (properties as string[]).includes(property));
     }
 
     private get uniqueProperties(): string[][] {

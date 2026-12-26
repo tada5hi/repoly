@@ -6,6 +6,7 @@
  */
 
 import type { ObjectLiteral } from 'repoly';
+import type { MemoryEntityReference, MemoryStore } from '../store';
 
 export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLiteral> = {
     /**
@@ -39,7 +40,10 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      * is not checked. default: `isUUID` of `repoly`
      */
     isId?: (value: string) => boolean,
-    /** The word for the entity in the message of a conflict. default: 'entity' */
+    /**
+     * The word for the entity in the message of a conflict, and its name in
+     * the `store`, where it is required. default: 'entity'
+     */
     entity?: string,
     /**
      * The properties of each unique key. Two rows conflict when all properties of a
@@ -54,6 +58,20 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      *   without a scope, which the index lets through.
      */
     uniqueProperties?: (keyof T & string)[][],
+    /**
+     * Keep the rows in a store shared with other repositories: references are
+     * enforced, one transaction covers all of them, and rows are locked. Two
+     * repositories with the same `entity` share its rows, and have to name the
+     * same keys and references. default: rows of its own
+     */
+    store?: MemoryStore,
+    /**
+     * The references to other entities of the `store`, enforced as foreign keys
+     * without a cascade: a write that names no stored entity is refused, and so
+     * is the removal of an entity that is still referred to. A reference with
+     * an unset property is not checked. default: []
+     */
+    references?: MemoryEntityReference<T>[],
 };
 
 export type MemoryEntityRepositoryRelationsHandler<T extends ObjectLiteral = ObjectLiteral> = (

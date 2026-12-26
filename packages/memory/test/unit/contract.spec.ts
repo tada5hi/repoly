@@ -10,7 +10,7 @@ import {
     defineEntityRepositoryContractSuite,
     defineEntityRepositoryPrimaryKeyContractSuite,
 } from '../../../core/test/contract';
-import { MemoryEntityRepository } from '../../src';
+import { MemoryEntityRepository, MemoryStore } from '../../src';
 
 defineEntityRepositoryContractSuite({
     name: 'memory',
@@ -39,4 +39,42 @@ defineEntityRepositoryPrimaryKeyContractSuite({
             entity: 'assignment',
         }),
     }),
+});
+
+defineEntityRepositoryContractSuite({
+    name: 'memory (store)',
+    setup: async () => ({
+        repository: new MemoryEntityRepository<ContractEntity>({
+            store: new MemoryStore(),
+            entity: 'record',
+            defaults: { scopeId: null, value: null },
+            properties: ['id', 'name', 'scopeId', 'value'],
+            scopeProperties: ['scopeId'],
+            uniqueProperties: [['name', 'scopeId']],
+        }),
+    }),
+});
+
+defineEntityRepositoryPrimaryKeyContractSuite({
+    name: 'memory (store)',
+    setup: async () => {
+        const store = new MemoryStore();
+
+        return {
+            codes: new MemoryEntityRepository<ContractCodeEntity>({
+                store,
+                entity: 'code',
+                primaryProperties: ['code'],
+                uniqueProperties: [['name']],
+                defaults: { value: null },
+            }),
+            assignments: new MemoryEntityRepository<ContractAssignmentEntity>({
+                store,
+                entity: 'assignment',
+                primaryProperties: ['accountId', 'roleId'],
+                uniqueProperties: [['value']],
+                defaults: { value: null },
+            }),
+        };
+    },
 });
