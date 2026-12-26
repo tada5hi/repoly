@@ -27,9 +27,11 @@ import type { IEntityRepository } from '../../src';
 import {
     defineEntityFilters,
     defineEntityQuery,
+    defineEntityRemovalFilters,
     dropUnmatchableIds,
     isUUID,
     resolveEntityPatch,
+    resolveUpsertKey,
 } from '../../src';
 
 type Group = {
@@ -277,6 +279,43 @@ describe('src/repository', () => {
             const patch = JSON.parse('{"name":"a","__proto__":{"role":"admin"}}');
 
             expect(() => resolveEntityPatch(patch, () => true)).toThrow(TypeError);
+        });
+    });
+
+    describe('defineEntityRemovalFilters', () => {
+        it('should answer the filters of a condition', () => {
+            expect(defineEntityRemovalFilters<User>({ name: 'a' })).toEqual(defineEntityFilters<User>({ name: 'a' }));
+        });
+
+        it.each([
+            ['an empty record', {}],
+            ['an empty group', and()],
+            ['groups that hold nothing', and(and(), and())],
+            ['an undefined value', { name: undefined }],
+        ])('should refuse %s', (_name, where) => {
+            expect(() => defineEntityRemovalFilters(where)).toThrow(TypeError);
+        });
+    });
+
+    describe('resolveUpsertKey', () => {
+        const unique = [['name', 'scopeId'], ['code']];
+
+        it('should answer the primary key by default', () => {
+            expect(resolveUpsertKey(undefined, ['id'], unique)).toEqual(['id']);
+        });
+
+        it('should answer a declared key in its own order', () => {
+            expect(resolveUpsertKey(['scopeId', 'name'], ['id'], unique)).toEqual(['name', 'scopeId']);
+            expect(resolveUpsertKey(['id'], ['id'], unique)).toEqual(['id']);
+        });
+
+        it.each([[['name']], [['name', 'name']], [['name', 'code']], [[]]])('should refuse %s', (by) => {
+            expect(() => resolveUpsertKey(by, ['id'], unique)).toThrow(TypeError);
+        });
+
+        it('should refuse an entity without a primary key', () => {
+            expect(() => resolveUpsertKey(undefined, [], unique)).toThrow(TypeError);
+            expect(() => resolveUpsertKey([], [], unique)).toThrow(TypeError);
         });
     });
 });

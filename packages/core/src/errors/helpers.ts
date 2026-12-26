@@ -9,6 +9,7 @@ import { isObject, matchesInstanceof } from '@ebec/core';
 import type { EntityError } from './base';
 import type { EntityConflictError } from './conflict';
 import { ENTITY_ERROR_INSTANCE, EntityErrorCode } from './constants';
+import type { EntityDeadlockError } from './deadlock';
 import type { EntityNotFoundError } from './not-found';
 import type { EntityRelationError } from './relation';
 import type { EntityValidationError } from './validation';
@@ -21,6 +22,10 @@ function hasCode(input: unknown, code: EntityErrorCode) : boolean {
 
 export function isEntityConflictError(input: unknown): input is EntityConflictError {
     return hasCode(input, EntityErrorCode.CONFLICT);
+}
+
+export function isEntityDeadlockError(input: unknown): input is EntityDeadlockError {
+    return hasCode(input, EntityErrorCode.DEADLOCK);
 }
 
 export function isEntityNotFoundError(input: unknown): input is EntityNotFoundError {
@@ -42,6 +47,7 @@ export function isEntityValidationError(input: unknown): input is EntityValidati
 export function isEntityError(input: unknown): input is EntityError {
     return matchesInstanceof(input, ENTITY_ERROR_INSTANCE) ||
         isEntityConflictError(input) ||
+        isEntityDeadlockError(input) ||
         isEntityNotFoundError(input) ||
         isEntityValidationError(input);
 }

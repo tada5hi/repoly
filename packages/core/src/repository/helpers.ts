@@ -155,6 +155,59 @@ export function defineEntityFilters<T extends ObjectLiteral = ObjectLiteral>(
     return filters;
 }
 
+/** Whether a condition is true for every row: an AND that holds nothing but such ANDs. */
+function isUnconditional(condition: ICondition): boolean {
+    return isFilters(condition, FilterCompoundOperator.AND) && condition.value.every((child) => isUnconditional(child));
+}
+
+/**
+ * The filters of a `removeManyBy` of the contract, for an implementation of
+ * it: the ones of `defineEntityFilters`, refused when they name no condition.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError as `defineEntityFilters`, and when the input matches
+ * every row for lack of a condition.
+ */
+export function defineEntityRemovalFilters<T extends ObjectLiteral = ObjectLiteral>(
+    where: FiltersBuildInput<T> | ICondition,
+): IFilters {
+    const filters = defineEntityFilters<T>(where);
+
+    if (isUnconditional(filters)) {
+        throw new TypeError('The condition of a removal is empty.');
+    }
+
+    return filters;
+}
+
+/**
+ * The key an `upsert` matches a stored entity by, the primary key without a
+ * `by`. The order of the properties does not matter.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when `by` is neither the primary key nor a unique key.
+ */
+export function resolveUpsertKey(
+    by: string[] | undefined,
+    primaryProperties: readonly string[],
+    uniqueProperties: readonly (readonly string[])[],
+): string[] {
+    const keys = [primaryProperties, ...uniqueProperties].filter((key) => key.length > 0);
+    const key = typeof by === 'undefined' ?
+        keys.find((el) => el === primaryProperties) :
+        keys.find((el) => el.length === by.length && el.every((property) => by.includes(property)));
+
+    if (!key) {
+        throw new TypeError(by ?
+            `The properties ${by.join(', ') || '(none)'} are no declared key of the entity.` :
+            'The entity has no primary key.');
+    }
+
+    return [...key];
+}
+
 /**
  * The query of a `findMany` of the contract, for an implementation of it. The
  * filters of a build input are checked by `defineEntityFilters`, a ready query
@@ -269,7 +322,7 @@ export function dropUnmatchableIds(
 const CHUNK_SIZE_MAX = 900;
 
 /**
- * The most rows `saveMany` and `removeMany` write per statement, 900 for a
+ * The most rows `saveMany`, `removeMany` and `upsertMany` write per statement, 900 for a
  * larger option.
  *
  * Meant for implementers of `IEntityRepository`.

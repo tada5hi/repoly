@@ -43,6 +43,11 @@ export type EntityRepositoryLookupOptions = {
 
 /**
  * - `none`: no lock.
+ * - `read`: the entity stays as it is until the transaction ends: others may
+ *   read it with the same lock meanwhile, a writer waits. For a transaction
+ *   that writes other entities on the strength of this one. Two transactions
+ *   that hold it and then both write the entity deadlock: read an entity that
+ *   will be written with `write`.
  * - `write`: the read locks the entity against other writers until the
  *   transaction ends.
  * - `write-non-key`: like `write`, for a writer that will not change the
@@ -50,7 +55,7 @@ export type EntityRepositoryLookupOptions = {
  *   start referring to the entity meanwhile. A store without that distinction
  *   treats it as `write`.
  */
-export type EntityRepositoryLockMode = 'none' | 'write' | 'write-non-key';
+export type EntityRepositoryLockMode = 'none' | 'read' | 'write' | 'write-non-key';
 
 export type EntityRepositoryTransactionOptions = {
     /**
@@ -87,6 +92,28 @@ export type EntityRepositoryByIdOptions = {
      */
     load?: boolean,
 };
+
+/** Options of `removeManyBy`. */
+export type EntityRepositoryRemoveManyByOptions = {
+    /**
+     * Whether the implementation may read the entities before it removes
+     * them, so that what it runs for an entity on a removal (a hook) runs.
+     * With `false` it removes them in one statement. default: true
+     */
+    load?: boolean,
+};
+
+export type EntityRepositoryUpsertOptions<T extends ObjectLiteral = ObjectLiteral> = {
+    /**
+     * The properties of the key that identifies the entity to replace: the
+     * primary key, or one declared unique key, in any order. default: the
+     * primary key
+     */
+    by?: (keyof T & string)[],
+};
+
+export type EntityRepositoryUpsertManyOptions<T extends ObjectLiteral = ObjectLiteral> =    EntityRepositoryUpsertOptions<T> &
+    EntityRepositoryChunkOptions;
 
 /**
  * A read that finds nothing answers `null`, it never throws. The primary key
@@ -180,6 +207,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * @throws EntityConflictError when a unique key is already stored.
      * @throws EntityRelationError when the store refuses a reference to an
      * entity that does not exist.
+     * @throws EntityValidationError when the store refuses a value: null for a
+     * property that has to be set, one that is too long or of a wrong type.
+     * This holds for every write.
      */
     save(entity: T): Promise<T>;
 
@@ -194,6 +224,46 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * entity that does not exist.
      */
     insert(entity: T): Promise<T>;
+
+    /**
+     * Insert, or replace the stored entity that holds the same key: the
+     * primary key, or the unique key `by` names. No other writer comes between
+     * the two: of several callers with one key, one inserts and the others
+     * replace.
+     *
+     * A replaced entity keeps its stored primary key, whatever the one passed
+     * carries, and what the store generated once (a creation date). Every
+     * other property is replaced: one that is absent or `undefined` gets the
+     * value a new entity would (its default, else null), unlike with `save`.
+     * As in a unique index, an unset property of the key equals none: such an
+     * entity is inserted.
+     *
+     * Answers the entity as it is stored, as a new object. The one passed is
+     * left as it was.
+     *
+     * An implementation may write in one statement: what it runs for an
+     * entity on a `save` (a hook, a subscriber of its store) may not run.
+     *
+     * @throws TypeError when `by` names neither the primary key nor a declared
+     * unique key.
+     * @throws EntityConflictError when another key of the entity is taken by
+     * another one.
+     * @throws EntityRelationError as `save`.
+     */
+    upsert(entity: T, options?: EntityRepositoryUpsertOptions<T>): Promise<T>;
+
+    /**
+     * `upsert` for many entities, all or nothing as `saveMany`. Of several
+     * with the same key the last one wins.
+     *
+     * Answers one entity per entity passed, in their order, each as its own
+     * write stored it.
+     *
+     * @throws TypeError as `upsert`, and when `chunkSize` is no positive integer.
+     * @throws EntityConflictError as `upsert`.
+     * @throws EntityRelationError as `save`.
+     */
+    upsertMany(entities: T[], options?: EntityRepositoryUpsertManyOptions<T>): Promise<T[]>;
 
     /**
      * Set the properties `patch` names on the entity of that primary key,
@@ -277,6 +347,25 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     removeMany(entities: T[], options?: EntityRepositoryChunkOptions): Promise<void>;
 
     /**
+     * Remove every entity `findManyBy` finds by the condition, all or
+     * nothing, and answer how many were removed. The condition is refused and
+     * matched as there, and takes no unchecked value from outside in a record
+     * either. One on a relation may be refused with a `TypeError`.
+     *
+     * An implementation removes them in one statement where nothing it runs
+     * for an entity on a `remove` needs them. By default it may read them
+     * first to run a hook, `load: false` forbids it.
+     *
+     * @throws TypeError as `findManyBy`, and for a condition that names
+     * nothing (`{}`), before anything is removed.
+     * @throws EntityRelationError as `remove`.
+     */
+    removeManyBy(
+        where: FiltersBuildInput<T> | ICondition,
+        options?: EntityRepositoryRemoveManyByOptions,
+    ): Promise<number>;
+
+    /**
      * Check that every relation `data` refers to, by its reference value (e.g.
      * `accountId`), names an entity that exists, and attach that entity to the
      * relation property of `data`. A relation is left alone unless `data` has
@@ -305,6 +394,9 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * it. When `fn` throws, its writes are discarded and the same error is
      * rethrown. A callback that joined an open transaction leaves discarding
      * to that one, see `EntityRepositoryTransactionOptions.join`.
+     *
+     * A write or a locking read the store gives up on to resolve a deadlock
+     * throws an `EntityDeadlockError`: run the whole transaction again.
      *
      * After a write failed, the transaction may be unusable, also when `fn`
      * catches the error (it is on postgres). A failure `fn` wants to survive,

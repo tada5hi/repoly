@@ -15,3 +15,13 @@ export type EntityErrorOptions = Omit<ErrorOptions, 'code'> & {
     /** The word for the entity in the default message. default: 'entity' */
     entity?: string,
 };
+
+export type EntityValidationErrorOptions = EntityErrorOptions & {
+    /** The property whose value is refused, where it is known. */
+    property?: string,
+};
+
+export type EntityRelationErrorOptions = EntityErrorOptions & {
+    /** The relation that does not hold, where it is known. */
+    relation?: string,
+};

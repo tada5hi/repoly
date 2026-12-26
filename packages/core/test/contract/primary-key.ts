@@ -84,6 +84,27 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
                 expect(await codes.findManyBy({})).toHaveLength(2);
             });
 
+            it('should upsert by it, or by a unique key', async () => {
+                const data = await store({ value: 'old' });
+
+                const replaced = await codes.upsert(codes.create({ code: data.code, name: 'bar' }));
+
+                expect(replaced).toEqual({
+                    code: data.code,
+                    name: 'bar',
+                    value: null,
+                });
+
+                const renamed = await codes.upsert(codes.create({
+                    code: randomUUID(),
+                    name: 'bar',
+                    value: 'new',
+                }), { by: ['name'] });
+
+                expect(renamed).toEqual({ ...replaced, value: 'new' });
+                expect(await codes.findManyBy({})).toEqual([renamed]);
+            });
+
             it('should generate a missing one on a write', async () => {
                 for (const method of ['save', 'insert'] as const) {
                     const entity = await codes[method](codes.create({ name: method }));
@@ -233,6 +254,48 @@ export function defineEntityRepositoryPrimaryKeyContractSuite(
 
             beforeEach(() => {
                 assignments = context!.assignments;
+            });
+
+            it('should upsert by every property, and by a unique key', async () => {
+                const other = await store('a', 'y');
+
+                await store('a', 'x', 'old');
+
+                // the order of the properties does not matter
+                const entity = {
+                    accountId: 'a',
+                    roleId: 'x',
+                    value: 'new',
+                };
+
+                expect(await assignments.upsert(assignments.create(entity), { by: ['roleId', 'accountId'] })).toEqual(entity);
+                expect(await assignments.upsert(assignments.create({ ...entity, roleId: 'z' }), { by: ['value'] })).toEqual(entity);
+                expect(await assignments.upsertMany([
+                    assignments.create({ accountId: 'a', roleId: 'x' }),
+                    assignments.create({ accountId: 'b', roleId: 'x' }),
+                ])).toEqual([
+                    {
+                        accountId: 'a',
+                        roleId: 'x',
+                        value: null,
+                    },
+                    {
+                        accountId: 'b',
+                        roleId: 'x',
+                        value: null,
+                    },
+                ]);
+                expect(pairs(await assignments.findManyBy({}))).toEqual(['a:x', 'a:y', 'b:x']);
+                expect(await assignments.findOneBy({ accountId: 'a', roleId: 'y' })).toEqual(other);
+            });
+
+            it('should remove by a part of the key', async () => {
+                await store('a', 'x');
+                await store('a', 'y');
+                await store('b', 'x');
+
+                expect(await assignments.removeManyBy({ accountId: 'a' })).toBe(2);
+                expect(pairs(await assignments.findManyBy({}))).toEqual(['b:x']);
             });
 
             it('should insert, then update by every property on save', async () => {

@@ -5,6 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
+import { randomUUID } from 'node:crypto';
 import { EntityConflictError, isUUID } from 'repoly';
 import {
     defineQuery,
@@ -674,5 +675,62 @@ describe('src/repository', () => {
             expect(trackedTransaction).not.toHaveBeenCalled();
             expect(plain.getAll()).toEqual([]);
         });
+    });
+
+    describe('removeManyBy', () => {
+        it('should run the hook for each matching row', async () => {
+            const repository = new TrackedRepository();
+
+            repository.seed([{ name: 'a', scopeId: 'x' }, { name: 'b', scopeId: 'x' }, { name: 'c' }]);
+
+            expect(await repository.removeManyBy({ scopeId: 'x' })).toBe(2);
+            expect(repository.removed.map((entity) => entity.name)).toEqual(['a', 'b']);
+            expect(repository.getAll().map((entity) => entity.name)).toEqual(['c', 'removed:a', 'removed:b']);
+        });
+
+        it('should keep every row when the hook throws', async () => {
+            const repository = new TrackedRepository();
+
+            repository.seed([{ name: 'a', scopeId: 'x' }, { name: 'locked', scopeId: 'x' }]);
+
+            await expect(repository.removeManyBy({ scopeId: 'x' })).rejects.toThrow('locked');
+            expect(repository.getAll().map((entity) => entity.name)).toEqual(['a', 'locked']);
+        });
+
+        it('should not run the hook without a read', async () => {
+            const repository = new TrackedRepository();
+
+            repository.seed([{ name: 'locked' }]);
+
+            expect(await repository.removeManyBy({ name: 'locked' }, { load: false })).toBe(1);
+            expect(repository.removed).toEqual([]);
+            expect(repository.getAll()).toEqual([]);
+        });
+    });
+
+    describe('upsert', () => {
+        it('should reset what the entity leaves out to its default', async () => {
+            const repository = new MemoryEntityRepository<{
+                id: string, 
+                name: string, 
+                status?: string 
+            }>({
+                defaults: { status: 'active' },
+                uniqueProperties: [['name']],
+            });
+            const { id } = repository.seed({ name: 'a', status: 'closed' });
+
+            expect(await repository.upsert({ id: randomUUID(), name: 'a' }, { by: ['name'] })).toEqual({
+                id,
+                name: 'a',
+                status: 'active',
+            });
+        });
+    });
+
+    it('should refuse a new row without a property of its composite key with a validation error', async () => {
+        const repository = new MemoryEntityRepository<{ a: string, b?: string }>({ primaryProperties: ['a', 'b'] });
+
+        await expect(repository.insert({ a: 'x' })).rejects.toMatchObject({ code: 'ENTITY_VALIDATION', property: 'b' });
     });
 });

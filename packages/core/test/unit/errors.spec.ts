@@ -9,12 +9,14 @@ import { BaseError, isBaseError } from '@ebec/core';
 import { describe, expect, it } from 'vitest';
 import {
     EntityConflictError,
+    EntityDeadlockError,
     EntityError,
     EntityErrorCode,
     EntityNotFoundError,
     EntityRelationError,
     EntityValidationError,
     isEntityConflictError,
+    isEntityDeadlockError,
     isEntityError,
     isEntityNotFoundError,
     isEntityRelationError,
@@ -27,12 +29,15 @@ describe('src/errors', () => {
         [new EntityConflictError({ entity: 'role' }), 'The role already exists.'],
         [new EntityConflictError({ entity: 'role', message: 'Name taken.' }), 'Name taken.'],
         [new EntityConflictError('Name taken.'), 'Name taken.'],
+        [new EntityDeadlockError(), 'The transaction on the entity was given up to resolve a deadlock.'],
+        [new EntityDeadlockError('Retry.'), 'Retry.'],
         [new EntityNotFoundError(), 'The entity could not be found.'],
         [new EntityNotFoundError({ entity: 'role' }), 'The role could not be found.'],
         [new EntityNotFoundError({ entity: 'role', message: 'Gone.' }), 'Gone.'],
         [new EntityNotFoundError('Gone.'), 'Gone.'],
         [new EntityValidationError(), 'The entity is not valid.'],
         [new EntityValidationError({ entity: 'role' }), 'The role is not valid.'],
+        [new EntityValidationError({ entity: 'role', property: 'name' }), 'The name of the role is not valid.'],
         [new EntityValidationError({ entity: 'role', message: 'Too many.' }), 'Too many.'],
         [new EntityValidationError('Too many.'), 'Too many.'],
         [new EntityRelationError(), 'A relation of the entity does not hold.'],
@@ -66,6 +71,7 @@ describe('src/errors', () => {
     it.each([
         ['EntityError', EntityError],
         ['EntityConflictError', EntityConflictError],
+        ['EntityDeadlockError', EntityDeadlockError],
         ['EntityNotFoundError', EntityNotFoundError],
         ['EntityValidationError', EntityValidationError],
         ['EntityRelationError', EntityRelationError],
@@ -83,6 +89,7 @@ describe('src/errors', () => {
 
     it.each([
         ['EntityConflictError', new EntityConflictError()],
+        ['EntityDeadlockError', new EntityDeadlockError()],
         ['EntityNotFoundError', new EntityNotFoundError()],
         ['EntityValidationError', new EntityValidationError()],
         ['EntityRelationError', new EntityRelationError()],
@@ -134,6 +141,28 @@ describe('src/errors', () => {
         expect(isEntityValidationError({ code: 'ENTITY_RELATION' })).toBe(true);
         expect(isEntityError({ code: 'ENTITY_RELATION' })).toBe(true);
         expect(isEntityRelationError(JSON.parse(JSON.stringify(relation)))).toBe(true);
+    });
+
+    it('should tell a deadlock from the others', () => {
+        const error = new EntityDeadlockError();
+
+        expect(error.code).toEqual('ENTITY_DEADLOCK');
+        expect(isEntityDeadlockError(error)).toBe(true);
+        expect(isEntityError({ code: 'ENTITY_DEADLOCK' })).toBe(true);
+        expect(isEntityConflictError(error)).toBe(false);
+        expect(isEntityDeadlockError(new EntityConflictError())).toBe(false);
+    });
+
+    it('should name the property and the relation, also when serialised', () => {
+        const validation = new EntityValidationError({ property: 'name' });
+        const relation = new EntityRelationError({ relation: 'realm' });
+
+        expect(validation.property).toBe('name');
+        expect(JSON.parse(JSON.stringify(validation))).toMatchObject({ property: 'name' });
+        expect(relation.relation).toBe('realm');
+        expect(JSON.parse(JSON.stringify(relation))).toMatchObject({ relation: 'realm' });
+        expect(new EntityValidationError('foo').property).toBeUndefined();
+        expect(new EntityRelationError('foo').toJSON()).not.toHaveProperty('relation');
     });
 
     it('should recognise an error of another copy by its code', () => {
