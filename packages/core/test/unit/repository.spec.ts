@@ -31,6 +31,7 @@ import {
     dropUnmatchableIds,
     isUUID,
     resolveEntityPatch,
+    resolveMergeData,
     resolveUpsertKey,
     splitUpsertEntities,
 } from '../../src';
@@ -344,5 +345,31 @@ describe('src/repository', () => {
         it('should let an unset key equal none', () => {
             expect(split([null, null, undefined])).toEqual([[null, null, undefined]]);
         });
+    });
+});
+
+describe('resolveMergeData', () => {
+    it('should answer the data as it is by default', () => {
+        const data = { name: undefined };
+
+        expect(resolveMergeData(data)).toBe(data);
+        expect(resolveMergeData(data, { undefined: 'skip' })).toBe(data);
+    });
+
+    it('should clear what is undefined, but for a primary property', () => {
+        const data = {
+            id: undefined,
+            name: undefined,
+            value: 'a',
+            scopeId: null,
+        };
+
+        expect(resolveMergeData(data, { undefined: 'clear' }, ['id'])).toEqual({
+            id: undefined,
+            name: null,
+            value: 'a',
+            scopeId: null,
+        });
+        expect(data.name).toBeUndefined();
     });
 });

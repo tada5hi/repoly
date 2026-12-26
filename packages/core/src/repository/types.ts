@@ -103,6 +103,18 @@ export type EntityRepositoryRemoveManyByOptions = {
     load?: boolean,
 };
 
+export type EntityRepositoryMergeOptions = {
+    /**
+     * What a property that is `undefined` in the data does. `skip` leaves the
+     * one of the entity alone. `clear` sets it to `null`, which a save stores
+     * (it takes `undefined` for a property to leave alone), except for a
+     * primary property. A property the data does not have is left alone by
+     * both, and so is one inside of a nested object: an implementation may
+     * refuse or skip `null` for the object itself. default: 'skip'
+     */
+    undefined?: 'skip' | 'clear',
+};
+
 export type EntityRepositoryUpsertOptions<T extends ObjectLiteral = ObjectLiteral> = {
     /**
      * The properties of the key that identifies the entity to replace: the
@@ -186,8 +198,12 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
     /** Build an entity without storing it. It gets no primary key: a write may generate a missing one. */
     create(data: Partial<T>): T;
 
-    /** Apply data to an entity without storing it. A property that is `undefined` in `data` is left alone. */
-    merge(entity: T, data: Partial<T>): T;
+    /**
+     * Apply data to an entity without storing it. A property that is
+     * `undefined` in `data` is left alone, or set to `null` with
+     * `{ undefined: 'clear' }`.
+     */
+    merge(entity: T, data: Partial<T>, options?: EntityRepositoryMergeOptions): T;
 
     /**
      * Insert or update by primary key: an entity that misses a property of it is

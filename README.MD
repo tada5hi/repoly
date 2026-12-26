@@ -65,10 +65,11 @@ If a service is tied to one ORM for good and tested against a real database, cal
 | [@repoly/typeorm](./packages/typeorm) | [![npm version](https://img.shields.io/npm/v/@repoly/typeorm)](https://www.npmjs.com/package/@repoly/typeorm) | The TypeORM implementation: repository base class, transactions with row locks, attribute store. |
 | [@repoly/memory](./packages/memory) | [![npm version](https://img.shields.io/npm/v/@repoly/memory)](https://www.npmjs.com/package/@repoly/memory) | The in-memory implementation: rows kept in the process, for tests, prototypes and data that need not be stored. |
 | [@repoly/drizzle](./packages/drizzle) | [![npm version](https://img.shields.io/npm/v/@repoly/drizzle)](https://www.npmjs.com/package/@repoly/drizzle) | The Drizzle implementation, on postgres: transactions with row locks, no attribute store. Needs Drizzle v1, a release candidate so far. |
+| [@repoly/test-kit](./packages/test-kit) | [![npm version](https://img.shields.io/npm/v/@repoly/test-kit)](https://www.npmjs.com/package/@repoly/test-kit) | The contract suite, to run against a repository of your own. |
 
 Every implementation depends on `repoly` and on no other one.
 
-One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions), and runs against each of them. This keeps the implementations from drifting apart, and the contract free of assumptions of a single ORM.
+One contract suite specifies what every implementation promises (save versus insert, conflicts, missing rows, transactions), and runs against each of them. It is published as [@repoly/test-kit](./packages/test-kit). This keeps the implementations from drifting apart, and the contract free of assumptions of a single ORM.
 
 What depends on the store, such as supported databases, locks and limits, is described in the README of each package.
 

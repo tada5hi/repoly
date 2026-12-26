@@ -11,7 +11,7 @@ import {
     PrimaryGeneratedColumn,
     Unique,
 } from 'typeorm';
-import type { ContractEntity } from '../../../core/test/contract';
+import type { ContractEntity } from '@repoly/test-kit';
 
 /** The entity of the shared contract suite. */
 @Entity({ name: 'record' })

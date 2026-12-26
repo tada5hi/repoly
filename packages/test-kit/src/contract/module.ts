@@ -114,6 +114,20 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
                 expect(await repository.findOneById(data.id)).toEqual(data);
             });
 
+            it('should clear what is undefined when it merges with { undefined: \'clear\' }', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+                const entity = await repository.findOneById(data.id);
+
+                const merged = repository.merge(entity!, { id: undefined, value: undefined }, { undefined: 'clear' });
+
+                // the key stays, and a property the data does not have
+                expect(merged).toEqual({ ...data, value: null });
+
+                await repository.save(merged);
+
+                expect(await repository.findOneById(data.id)).toEqual({ ...data, value: null });
+            });
+
             it('should skip undefined when it merges', async () => {
                 const data = buildData({ scopeId: 'a', value: 'old' });
 

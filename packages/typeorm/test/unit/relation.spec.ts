@@ -131,6 +131,38 @@ describe('relation errors', () => {
         expect((wrong as EntityValidationError).property).toBe(isMySQL ? 'position' : undefined);
     });
 
+    it.each([
+        ['null', null, undefined],
+        ['undefined that clears', undefined, { undefined: 'clear' as const }],
+    ])('should store a merged reference over an attached object that is %s in the data', async (_name, empty, options) => {
+        const [a, b] = await folders.saveMany(['a', 'b'].map((name) => folders.create({ name })));
+        const stored = await documents.save(documents.create({
+            name: 'foo', 
+            folder: a, 
+            archive: a, 
+        }));
+        const load = () => dataSource.getRepository(DocumentEntity).findOneOrFail({
+            where: { id: stored.id },
+            relations: { folder: true, archive: true },
+        });
+
+        await documents.save(documents.merge(await load(), {
+            folderId: b!.id,
+            folder: empty,
+            archive: empty,
+        }, options));
+
+        expect(await load()).toMatchObject({
+            folderId: b!.id, 
+            folder: { name: 'b' }, 
+            archive: null, 
+        });
+
+        await documents.save(documents.merge(await load(), { folderId: empty, folder: empty }, options));
+
+        expect(await load()).toMatchObject({ folderId: null, folder: null });
+    });
+
     it('should not name a column of another table the write reached', async () => {
         class LinkedRepository extends DocumentRepository {
             async link(): Promise<unknown> {
