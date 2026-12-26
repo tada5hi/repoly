@@ -92,7 +92,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /**
      * @throws TypeError when `references` are declared without a `store`, a
-     * `store` is passed without an `entity`, or the store knows the entity
+     * `store` is passed without an `entity` or with an empty primary key, or the store knows the entity
      * with other keys or references.
      */
     constructor(options: MemoryEntityRepositoryOptions<T> = {}) {
@@ -641,6 +641,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             .filter(([property]) => (property === primaryProperty ? isUnset(entity[property]) : typeof entity[property] === 'undefined'));
         const row: T = Object.assign(cloneRow(entity), clone(Object.fromEntries(missing)));
 
+        // without its key there is no row to claim
+        this.assertKeyed(row);
         this.rows.claim(row);
         this.assertInsertable(row);
         this.rows.insert(row);
@@ -684,7 +686,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return this.rows.all().find((row) => isEqual(row[primaryProperty], id));
     }
 
-    private assertInsertable(entity: T): void {
+    private assertKeyed(entity: T): void {
         const missing = this.primaryProperties.filter((property) => isUnset(entity[property]));
 
         // no conflict: a database refuses null in its primary key
@@ -694,7 +696,9 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
                 property: missing[0],
             });
         }
+    }
 
+    private assertInsertable(entity: T): void {
         if (this.findRow(entity)) {
             throw this.createConflictError();
         }

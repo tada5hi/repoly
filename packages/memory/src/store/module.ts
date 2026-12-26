@@ -34,6 +34,7 @@ export class MemoryStore {
      *
      * @throws TypeError when the store knows the entity with other keys or
      * references, or a reference names no key of the entity it refers to.
+     * @internal
      */
     connect<T extends ObjectLiteral>(definition: MemoryEntityDefinition): IMemoryRows<T> {
         this.state.define(definition);

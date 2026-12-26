@@ -33,6 +33,11 @@ export function createRows<T extends ObjectLiteral>(options: MemoryEntityReposit
         throw new TypeError('A repository on a store requires the name of its entity.');
     }
 
+    // every row would have the same key
+    if (primaryProperties.length === 0) {
+        throw new TypeError(`The ${entity} requires a primary property on a store.`);
+    }
+
     return store.connect<T>({
         entity,
         primaryProperties,

@@ -219,7 +219,7 @@ await runs.remove(run!); // EntityRelationError: a job still refers to it
 - **The check runs at the end of the call.** `saveMany`, `upsertMany` and a `seed` of many rows may store a child before its parent, and `removeMany` and `removeManyBy` may remove both.
 - **There is no cascade.** Remove what depends on a row first, e.g. in [`beforeRemove`](#hooks).
 - `validateRelations` checks the references and attaches a copy of each referenced entity, as `@repoly/typeorm` does. Then the handler of `onValidateRelations` runs.
-- To empty the store between two tests, call `store.clear()`. It ignores the references, and throws while a transaction is open.
+- To empty the store between two tests, call `store.clear()`. It ignores the references, and throws while a transaction is open: also the one of a single call that was not awaited.
 
 ### Transactions of a store
 

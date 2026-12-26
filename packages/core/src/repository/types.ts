@@ -109,7 +109,8 @@ export type EntityRepositoryMergeOptions = {
      * one of the entity alone. `clear` sets it to `null`, which a save stores
      * (it takes `undefined` for a property to leave alone), except for a
      * primary property. A property the data does not have is left alone by
-     * both. default: 'skip'
+     * both, and so is one inside of a nested object: an implementation may
+     * refuse or skip `null` for the object itself. default: 'skip'
      */
     undefined?: 'skip' | 'clear',
 };

@@ -6,14 +6,19 @@
  */
 
 import type { EntityRepositoryLockMode } from 'repoly';
-import { EntityConflictError, EntityDeadlockError, EntityRelationError } from 'repoly';
+import {
+    EntityConflictError,
+    EntityDeadlockError,
+    EntityRelationError,
+    EntityValidationError,
+} from 'repoly';
 import {
     beforeEach,
     describe,
     expect,
     it,
 } from 'vitest';
-import { MemoryEntityRepository } from '../../src';
+import { MemoryEntityRepository, MemoryStore } from '../../src';
 import type { MemoryEntityRepositoryOptions } from '../../src';
 import type { Job, Run } from '../data/store';
 import { createRunStore, isPending } from '../data/store';
@@ -554,6 +559,29 @@ describe('src/store (transactions)', () => {
             await repository.updateById('r2', { name: 'free' });
             expect(await Promise.all([repository.removeById('r2'), repository.removeById('r2')])).toEqual([true, false]);
             expect(repository.removed).toEqual(['r1', 'r2', 'r2', 'r2']);
+        });
+    });
+
+    describe('keys', () => {
+        it('should refuse an entity without a primary property', () => {
+            expect(() => new MemoryEntityRepository({
+                store: new MemoryStore(),
+                entity: 'log',
+                primaryProperties: [],
+            })).toThrow(TypeError);
+        });
+
+        it('should refuse a row without its key at once, also while another transaction caught the same', async () => {
+            const repository = new MemoryEntityRepository<{ a: string, b?: string }>({
+                store: new MemoryStore(),
+                entity: 'pair',
+                primaryProperties: ['a', 'b'],
+            });
+
+            await repository.transaction(async (tx) => {
+                await expect(tx.insert({ a: 'x' })).rejects.toThrow(EntityValidationError);
+                await expect(repository.insert({ a: 'y' })).rejects.toThrow(EntityValidationError);
+            });
         });
     });
 });

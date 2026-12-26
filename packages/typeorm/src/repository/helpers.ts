@@ -96,7 +96,8 @@ export function dropOutdatedRelations(metadata: EntityMetadata, entity: ObjectLi
         const source = read(data);
         const related = target?.[propertyName];
 
-        if (!source || !related || typeof source[propertyName] !== 'undefined') {
+        // null is no object either: typeorm does not merge it over one
+        if (!source || !related || (source[propertyName] ?? null) !== null) {
             continue;
         }
 
@@ -106,7 +107,9 @@ export function dropOutdatedRelations(metadata: EntityMetadata, entity: ObjectLi
             return typeof value !== 'undefined' && value !== column.referencedColumn?.getEntityValue(related);
         });
 
-        if (isOutdated) {
+        if (isOutdated && source[propertyName] === null) {
+            target[propertyName] = null;
+        } else if (isOutdated) {
             delete target[propertyName];
         }
     }
