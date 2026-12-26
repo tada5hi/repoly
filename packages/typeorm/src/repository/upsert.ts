@@ -5,10 +5,19 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { EntityMetadata, ObjectLiteral, Repository } from 'typeorm';
+import type {
+    DataSource,
+    EntityMetadata,
+    ObjectLiteral,
+    Repository,
+} from 'typeorm';
 import { copyEntity } from './helpers';
 
 type ColumnMetadata = EntityMetadata['columns'][number];
+
+function isUnset(value: unknown): value is null | undefined {
+    return value === null || typeof value === 'undefined';
+}
 
 /**
  * The properties of the unique keys of an entity, by its constraints and its
@@ -25,14 +34,41 @@ export function getKeyColumns(metadata: EntityMetadata, key: string[]): ColumnMe
     return key.map((property) => metadata.findColumnWithPropertyPath(property)!);
 }
 
+/** The default of a column as an entity holds it, undefined without one, or for an SQL expression. */
+function readDefault({ driver }: DataSource, column: ColumnMetadata): unknown {
+    const { default: value } = column;
+
+    // the metadata holds it as the database does: typeorm encodes what an entity holds
+    return isUnset(value) || typeof value === 'function' ? undefined : driver.prepareHydratedValue(value, column);
+}
+
+/** The value of a key column, which is its default when the entity leaves the property out. */
+function readKeyValue(dataSource: DataSource, column: ColumnMetadata, entity: ObjectLiteral): unknown {
+    const value = column.getEntityValue(entity);
+
+    return typeof value === 'undefined' ? readDefault(dataSource, column) : value;
+}
+
+/**
+ * The values that tell the entities of one statement apart. Two that leave a
+ * property to the same SQL expression may get the same value, so it stands for one.
+ */
+export function readKeyValues(dataSource: DataSource, columns: ColumnMetadata[], entity: ObjectLiteral): unknown[] {
+    return columns.map((column) => readKeyValue(dataSource, column, entity) ?? (
+        typeof column.default === 'function' && !column.isPrimary && typeof column.getEntityValue(entity) === 'undefined' ?
+            column.default() :
+            undefined
+    ));
+}
+
 /** The condition on the row that holds the key of an entity, undefined when a property of it is unset. */
-export function buildKeyCondition(metadata: EntityMetadata, entity: ObjectLiteral, key: string[]): ObjectLiteral | undefined {
+export function buildKeyCondition(dataSource: DataSource, metadata: EntityMetadata, entity: ObjectLiteral, key: string[]): ObjectLiteral | undefined {
     const condition: ObjectLiteral = {};
 
     for (const column of getKeyColumns(metadata, key)) {
-        const value = column.getEntityValue(entity);
+        const value = readKeyValue(dataSource, column, entity);
 
-        if (value === null || typeof value === 'undefined') {
+        if (isUnset(value)) {
             return undefined;
         }
 
@@ -72,13 +108,13 @@ export async function upsertEntities<T extends ObjectLiteral>(
     entities: T[],
     key: string[],
 ): Promise<T[]> {
-    const { metadata } = repository;
+    const { metadata, manager: { dataSource } } = repository;
     const names = (columns: ColumnMetadata[]) => columns.map((column) => column.databaseName);
     const keyNames = names(getKeyColumns(metadata, key));
     const replaced = names(metadata.columns.filter((column) => isReplaced(column, key)));
     const read = metadata.columns.filter((column) => column.isSelect && !column.isVirtual && !column.isVirtualProperty);
 
-    const { generatedMaps } = await repository
+    const { raw } = await repository
         .createQueryBuilder()
         .insert()
         // typeorm sets what the database generates on the objects it is handed
@@ -88,10 +124,14 @@ export async function upsertEntities<T extends ObjectLiteral>(
         .returning(read.map((column) => column.propertyPath))
         .execute();
 
-    return generatedMaps.map((row) => {
+    // not `generatedMaps`: typeorm leaves the values there as the driver reads them
+    return raw.map((row: ObjectLiteral) => {
         const entity = repository.create();
 
-        read.forEach((column) => column.setEntityValue(entity, column.getEntityValue(row)));
+        read.forEach((column) => column.setEntityValue(
+            entity,
+            dataSource.driver.prepareHydratedValue(row[column.databaseName], column),
+        ));
 
         return entity;
     });
@@ -102,7 +142,13 @@ export async function upsertEntities<T extends ObjectLiteral>(
  * column an upsert replaces and the entity leaves out gets its default, else
  * null, and every other one what is stored.
  */
-export function replaceStoredEntity(metadata: EntityMetadata, entity: ObjectLiteral, stored: ObjectLiteral, key: string[]): void {
+export function replaceStoredEntity(
+    dataSource: DataSource,
+    metadata: EntityMetadata,
+    entity: ObjectLiteral,
+    stored: ObjectLiteral,
+    key: string[],
+): void {
     for (const column of metadata.columns) {
         if (!isReplaced(column, key)) {
             // undefined for a column no read selects: the save leaves it alone
@@ -114,7 +160,7 @@ export function replaceStoredEntity(metadata: EntityMetadata, entity: ObjectLite
                 column.relationMetadata!.setEntityValue(entity, null);
             } else {
                 // a function is the SQL expression of the default, which typeorm writes as one
-                column.setEntityValue(entity, column.default ?? null);
+                column.setEntityValue(entity, typeof column.default === 'function' ? column.default : readDefault(dataSource, column) ?? null);
             }
         }
     }

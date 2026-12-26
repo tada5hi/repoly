@@ -131,6 +131,19 @@ describe('relation errors', () => {
         expect((wrong as EntityValidationError).property).toBe(isMySQL ? 'position' : undefined);
     });
 
+    it('should not name a column of another table the write reached', async () => {
+        class LinkedRepository extends DocumentRepository {
+            async link(): Promise<unknown> {
+                return this.persist(() => this.repository.manager.insert(FolderEntity, { name: null as never }));
+            }
+        }
+
+        const error = await new LinkedRepository(dataSource.getRepository(DocumentEntity)).link().catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(EntityValidationError);
+        expect((error as EntityValidationError).property).toBeUndefined();
+    });
+
     it('should leave any other error of a write as it is', async () => {
         const error = await documents.updateById(randomUUID(), { name: 'foo' }).then(() => dataSource.destroy())
             .then(() => documents.insert(documents.create({ name: 'foo' })))

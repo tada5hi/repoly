@@ -71,6 +71,7 @@ import {
     pickDefined,
     readDriverError,
     readErrorCode,
+    readKeyValue,
 } from './helpers';
 import { runInTransaction } from './transaction';
 import type { DrizzleDatabase, DrizzleEntityRepositoryOptions, TableDescription } from './types';
@@ -237,11 +238,14 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     async upsertMany(entities: T[], options: EntityRepositoryUpsertManyOptions<T> = {}): Promise<T[]> {
         const { primaryProperties, uniqueProperties } = this.description;
         const key = resolveUpsertKey(options.by, primaryProperties, uniqueProperties);
+        const columns = getTableColumns(this.table);
         const chunkSize = Math.min(
             resolveChunkSize(options),
-            Math.floor(STATEMENT_PARAMETERS_MAX / Object.keys(getTableColumns(this.table)).length),
+            Math.floor(STATEMENT_PARAMETERS_MAX / Object.keys(columns).length),
         );
-        const chunks = splitUpsertEntities(entities, chunkSize, (entity) => key.map((property) => entity[property]));
+        const chunks = splitUpsertEntities(entities, chunkSize, (entity) => (
+            key.map((property) => readKeyValue(columns[property]!, entity[property]))
+        ));
 
         if (chunks.length <= 1) {
             return this.persist(() => this.upsertRows(entities, key));

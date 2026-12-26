@@ -40,6 +40,13 @@ type Member = {
     updatedAt: Date,
     group?: Group | null,
 };
+type Label = {
+    id: string,
+    name: string,
+    market: string,
+    zone: string,
+};
+
 type Entry = {
     id: string,
     name: string,
@@ -301,6 +308,18 @@ describe('repository/module', () => {
 
             expect(replaced.updatedAt.getTime()).toBeGreaterThan(stored.updatedAt.getTime());
             expect(replaced.upperName).toBe('FOO');
+        });
+
+        it('should read a property the key leaves out as its default', async () => {
+            const labels = new DrizzleEntityRepository<Label>(context.db, { table: 'labels', entity: 'label' });
+            const stored = await labels.upsertMany([
+                labels.create({ name: 'a' }),
+                labels.create({ name: 'a' }),
+                labels.create({ name: 'a', market: 'main' }),
+            ], { by: ['name', 'market', 'zone'] });
+
+            expect(new Set(stored.map(({ id }) => id)).size).toBe(1);
+            expect(await labels.findManyBy({})).toEqual([stored[2]]);
         });
 
         it('should write ids that differ in case one after another', async () => {

@@ -5,6 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import type {
     FiltersBuildInput,
     ICondition,
@@ -94,6 +95,7 @@ import {
     getKeyColumns,
     getUniqueProperties,
     pickReplacedValues,
+    readKeyValues,
     replaceStoredEntity,
     upsertEntities,
 } from './upsert';
@@ -283,7 +285,7 @@ export abstract class TypeormEntityRepository<
 
         if (this.isUpsertPlain) {
             const columns = getKeyColumns(metadata, key);
-            const chunks = splitUpsertEntities(entities, chunkSize, (entity) => columns.map((column) => column.getEntityValue(entity)));
+            const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readKeyValues(this.dataSource, columns, entity));
 
             // one statement needs no transaction
             if (chunks.length === 1) {
@@ -561,9 +563,10 @@ export abstract class TypeormEntityRepository<
                 qb.setLock('pessimistic_write');
             }
 
-            const rows = await qb.getMany();
+            // the hook gets the row as from `removeById`. Postgres refuses to lock a join: load eager relations apart
+            const rows = await qb.setFindOptions({ loadEagerRelations: true, relationLoadStrategy: 'query' }).getMany();
 
-            await instance.removeRows(rows, resolveChunkSize());
+            await instance.removeStoredRows(rows, resolveChunkSize());
 
             return rows.length;
         }));
@@ -1130,6 +1133,8 @@ export abstract class TypeormEntityRepository<
             !this.options.attributes &&
             // the statement can not count it up
             !this.repository.metadata.versionColumn &&
+            // it would match the row of another type of a single table inheritance
+            !this.repository.metadata.discriminatorColumn &&
             this.saveRow === prototype.saveRow &&
             this.insertRow === prototype.insertRow;
     }
@@ -1142,11 +1147,12 @@ export abstract class TypeormEntityRepository<
      */
     private async upsertRow(input: T, key: string[], isInsertGuarded: boolean): Promise<T> {
         const { metadata } = this.repository;
-        const where = buildKeyCondition(metadata, input, key) as FindOptionsWhere<T> | undefined;
+        const where = buildKeyCondition(this.dataSource, metadata, input, key) as FindOptionsWhere<T> | undefined;
         const read = (lock: EntityRepositoryLockMode) => (where ? this.findOneForWrite(where, lock, { withDeleted: true }) : null);
 
         // without a lock at first: the one of a missing row is a gap lock on mysql, on which inserts deadlock
-        let stored = await read('none') && await read('write-non-key');
+        const snapshot = await read('none');
+        let stored = snapshot && await read('write-non-key');
 
         if (!stored) {
             const entity = copyEntity(metadata, input);
@@ -1164,14 +1170,23 @@ export abstract class TypeormEntityRepository<
 
         const entity = copyEntity(metadata, input);
 
-        replaceStoredEntity(metadata, entity, stored, key);
+        replaceStoredEntity(this.dataSource, metadata, entity, stored, key);
 
-        const values = pickReplacedValues(metadata, entity, key) as Parameters<R['update']>[1];
-        const id = buildKeyCondition(metadata, stored, [...this.primaryProperties]) as FindOptionsWhere<T>;
+        const id = buildKeyCondition(this.dataSource, metadata, stored, [...this.primaryProperties]) as FindOptionsWhere<T>;
         const isStored = await writeStoredEntity(this.dataSource, entity, () => this.saveRow(entity));
 
-        // the read of `Repository.save` missed the row in its snapshot (mysql), or the row is gone (better-sqlite3)
-        if (!isStored && !await this.updateRow(id, values)) {
+        // `Repository.save` writes what differs from the row it reads: from the snapshot of the
+        // transaction on mysql, which may hold no row or an older one than the locked read
+        const isStale = !isStored || (!!snapshot && !isDeepStrictEqual(snapshot, stored));
+        // after `saveRow`, whose override may change the entity
+        const values = pickReplacedValues(metadata, entity, key) as Parameters<R['update']>[1];
+        const isWritten = isStale && Object.keys(values).length > 0 ?
+            await this.updateRow(id, values) :
+            // without a column to replace a locked row is as it should be
+            isStored || isRowLockSupported(this.dataSource);
+
+        // the row is gone (better-sqlite3)
+        if (!isWritten) {
             return this.readUpserted(await this.insertRow(copyEntity(metadata, input)));
         }
 
@@ -1194,9 +1209,9 @@ export abstract class TypeormEntityRepository<
 
     /** The row an upsert wrote, as a read by id answers it before it is extended. */
     private async readUpserted(entity: T): Promise<T> {
-        const where = buildKeyCondition(this.repository.metadata, entity, [...this.primaryProperties]) as FindOptionsWhere<T>;
+        const where = buildKeyCondition(this.dataSource, this.repository.metadata, entity, [...this.primaryProperties]) as FindOptionsWhere<T>;
         // locked by the write already. A plain read may answer from a snapshot (mysql)
-        const stored = await this.findOneForWrite(where, 'write-non-key');
+        const stored = await this.findOneForWrite(where, 'write-non-key', { withDeleted: true });
 
         // written in this transaction: missing only when a hook or a trigger took it
         if (!stored) {
@@ -1218,8 +1233,11 @@ export abstract class TypeormEntityRepository<
 
     /** Remove the rows of the entities, after `beforeRemove` of each in the same transaction. */
     private async removeRows(entities: T[], chunk: number): Promise<void> {
-        const removable = entities.filter((entity) => this.isRemovable(entity));
+        await this.removeStoredRows(entities.filter((entity) => this.isRemovable(entity)), chunk);
+    }
 
+    /** `removeRows` without the check of the id: the entities were read from the database. */
+    private async removeStoredRows(removable: T[], chunk: number): Promise<void> {
         if (removable.length === 0) {
             return;
         }

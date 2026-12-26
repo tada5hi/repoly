@@ -232,11 +232,11 @@ export interface IEntityRepository<T extends ObjectLiteral = ObjectLiteral> {
      * replace.
      *
      * A replaced entity keeps its stored primary key, whatever the one passed
-     * carries, and what the store generated once (a creation date). Every
+     * carries, and a creation date where the implementation knows which one it is. Every
      * other property is replaced: one that is absent or `undefined` gets the
      * value a new entity would (its default, else null), unlike with `save`.
-     * As in a unique index, an unset property of the key equals none: such an
-     * entity is inserted.
+     * That holds for a property of the key as well. As in a unique index, one
+     * that is null equals none: such an entity is inserted.
      *
      * Answers the entity as it is stored, as a new object. The one passed is
      * left as it was.

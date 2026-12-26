@@ -331,6 +331,7 @@ describe('src/repository', () => {
         it('should start another statement for a key it holds already, also in another case', () => {
             expect(split(['a', 'b', 'A', 'c', 'a'])).toEqual([['a', 'b'], ['A', 'c'], ['a']]);
             expect(split([1n, 1n])).toEqual([[1n], [1n]]);
+            expect(split([1, '1'])).toEqual([[1], ['1']]);
         });
 
         it('should let an unset key equal none', () => {

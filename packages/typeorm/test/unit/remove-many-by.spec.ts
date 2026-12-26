@@ -21,9 +21,10 @@ import { AccountRepository } from '../data/account-repository';
 import { DraftEntity } from '../data/draft';
 import { DraftRepository } from '../data/draft-repository';
 import { GroupEntity } from '../data/group';
+import { HookedMemberRepository } from '../data/hooked-member-repository';
 import { MemberEntity } from '../data/member';
 import { MemberRepository } from '../data/member-repository';
-import { createTestDataSource } from '../data-source';
+import { createTestDataSource, databaseType } from '../data-source';
 
 /** Renames another draft per removed one, and refuses the one named `locked`. */
 class HookedDraftRepository extends DraftRepository {
@@ -92,6 +93,24 @@ describe('repository/module: removeManyBy', () => {
 
         await expect(members.removeManyBy({ group: { name: 'staff' } })).rejects.toThrow(TypeError);
         expect(await members.removeManyBy({ name: 'foo' })).toBe(1);
+    });
+
+    it('should hand the hook a row with its eager relations', async () => {
+        const group = await dataSource.getRepository(GroupEntity).save({ name: 'staff' });
+        const members = new HookedMemberRepository(dataSource.getRepository(MemberEntity));
+
+        await members.save(members.create({ name: 'foo', group }));
+
+        expect(await members.removeManyBy({ name: 'foo' })).toBe(1);
+        expect(members.removed).toMatchObject([{ name: 'foo', group: { id: group.id } }]);
+    });
+
+    // postgres stores no other id in a uuid column
+    it.runIf(databaseType !== 'postgres')('should remove a row whose id is none to the repository', async () => {
+        await dataSource.getRepository(DraftEntity).insert({ id: 'legacy', name: 'legacy' });
+
+        expect(await drafts.removeManyBy({ name: 'legacy' })).toBe(1);
+        expect(await dataSource.getRepository(DraftEntity).countBy({ name: 'legacy' })).toBe(0);
     });
 
     it('should leave the internal rows of an attribute store alone', async () => {

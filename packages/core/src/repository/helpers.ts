@@ -342,7 +342,7 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
  * write them: each holds at most `size` entities and none twice of one key,
  * which a database refuses in one statement (postgres). So the last entity
  * of a key is written last. Text is folded: an equal key of another case may be one
- * to the database (a uuid, a collation), and one statement more does no harm.
+ * to the database (a uuid, a collation), as the number and the text of a bigint are, and one statement more does no harm.
  *
  * `readKey` answers the values of the key. One with an unset value equals none.
  *
@@ -355,7 +355,7 @@ export function splitUpsertEntities<T>(entities: T[], size: number, readKey: (en
     for (const entity of entities) {
         const values = readKey(entity);
         const isUnset = values.some((value) => value === null || typeof value === 'undefined');
-        const key = JSON.stringify(values, (_, value) => (typeof value === 'bigint' ? `${value}` : value)).toLowerCase();
+        const key = JSON.stringify(values, (_, value) => (typeof value === 'bigint' || typeof value === 'number' ? `${value}` : value)).toLowerCase();
         const current = output.at(-1);
 
         if (!current || current.length >= size || (!isUnset && keys.has(key))) {

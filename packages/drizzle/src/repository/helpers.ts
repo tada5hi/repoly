@@ -9,6 +9,7 @@ import type { Datamodel } from '@rapiq/adapter-drizzle';
 import type { ObjectLiteral } from 'repoly';
 import type { AnyRelations } from 'drizzle-orm';
 import {
+    SQL,
     entityKind,
     getColumns,
     is,
@@ -26,6 +27,23 @@ type DriverError = {
     column?: string,
     constraint?: string,
 };
+
+/**
+ * The value of a key column that tells the entities of one statement apart:
+ * its default when the entity leaves the property out. Two that leave it to an
+ * SQL expression or a function may get the same value, so a constant stands for that one.
+ */
+export function readKeyValue(column: PgColumn, value: unknown): unknown {
+    if (typeof value !== 'undefined' || column.primary) {
+        return value;
+    }
+
+    if (column.defaultFn || is(column.default, SQL)) {
+        return 'default';
+    }
+
+    return column.default;
+}
 
 export function isUnset(value: unknown): value is null | undefined {
     return value === null || typeof value === 'undefined';

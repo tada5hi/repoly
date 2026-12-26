@@ -172,7 +172,7 @@ eq<Article>('tenantId', 'a');
 
   - `by` names the primary key (the default) or one declared unique key, in any order. Anything else throws a `TypeError`.
   - A replaced row keeps its primary key, whatever the entity carries. **A property the entity leaves out gets what a new row would**: its default, else `null`.
-  - Another unique key that is taken by another row throws `EntityConflictError`. As in a unique index, an unset property of the key equals none: such an entity is inserted.
+  - Another unique key that is taken by another row throws `EntityConflictError`. A property of the key the entity leaves out counts as its default. As in a unique index, one that is `null` equals none: such an entity is inserted.
   - It answers a new object and leaves the one you passed as it was. An implementation may write in one statement, so an override of `save` or a hook may not run.
 - **`updateById` writes the patch and never inserts.** A caller that holds an id and the values to change says "update, never insert" with it, where `save` inserts a row that is missing:
 

@@ -65,15 +65,23 @@ function readDriverError(error: unknown): DriverError {
     return (error instanceof QueryFailedError ? error.driverError : error) as DriverError;
 }
 
+/** The table an INSERT or UPDATE of mysql writes, whose message names none. */
+function readStatementTable(error: unknown): string | undefined {
+    const statement = error instanceof QueryFailedError ? error.query : '';
+
+    return /^(?:INSERT INTO|UPDATE) (?:`[^`]+`\.)*`([^`]+)`/.exec(statement)?.[1];
+}
+
 /**
  * The property of the column a refused value is for, undefined when the
  * driver does not name one the entity has: nothing else of its message is
  * handed on, which may quote the value.
  */
-function findProperty(metadata: EntityMetadata, error: DriverError): string | undefined {
+function findProperty(metadata: EntityMetadata, cause: unknown): string | undefined {
+    const error = readDriverError(cause);
     const { message = '' } = error;
     const [, sqliteTable, sqliteColumn] = /^NOT NULL constraint failed: (.+)\.([^.]+)$/.exec(message) ?? [];
-    const table = error.table ?? sqliteTable;
+    const table = error.table ?? sqliteTable ?? readStatementTable(cause);
     const name = error.column ??
         sqliteColumn ??
         MYSQL_COLUMN_PATTERNS.map((pattern) => pattern.exec(message)?.[1]).find((match) => !!match);
@@ -137,7 +145,7 @@ export function translateDatabaseError<T extends ObjectLiteral>(
     if (VALIDATION_CODES.includes(code) || /^22[0-9A-Z]{3}$/.test(code)) {
         return new EntityValidationError({
             entity,
-            property: findProperty(metadata, readDriverError(cause)),
+            property: findProperty(metadata, cause),
             cause,
         });
     }

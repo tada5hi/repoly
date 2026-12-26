@@ -726,6 +726,21 @@ describe('src/repository', () => {
                 status: 'active',
             });
         });
+
+        it('should read a property the key leaves out as its default', async () => {
+            const repository = new MemoryEntityRepository<{
+                id: string,
+                name: string,
+                market: string
+            }>({
+                defaults: { market: 'main' },
+                uniqueProperties: [['name', 'market']],
+            });
+            const { id } = await repository.upsert(repository.create({ name: 'a' }), { by: ['name', 'market'] });
+
+            expect(await repository.upsert(repository.create({ name: 'a' }), { by: ['name', 'market'] })).toMatchObject({ id });
+            expect(repository.getAll()).toHaveLength(1);
+        });
     });
 
     it('should refuse a new row without a property of its composite key with a validation error', async () => {

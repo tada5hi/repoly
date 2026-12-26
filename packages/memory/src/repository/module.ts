@@ -209,9 +209,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     async upsert(entity: T, options: EntityRepositoryUpsertOptions<T> = {}): Promise<T> {
         const key = this.resolveKey(options.by);
-        const isKeyed = key.every((property) => !isUnset(entity[property]));
+        // a property the entity leaves out gets its default, also in the key
+        const values = { ...this.options.defaults, ...pickDefined(entity) };
+        const isKeyed = key.every((property) => !isUnset(values[property]));
         const index = isKeyed ?
-            this.store.findIndex((row) => key.every((property) => isEqual(row[property], entity[property]))) :
+            this.store.findIndex((row) => key.every((property) => isEqual(row[property], values[property]))) :
             -1;
         const stored = this.store[index];
 
@@ -223,8 +225,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             // of the class of the entity, without what it leaves out
             Object.create(Object.getPrototypeOf(entity)),
             clone({
-                ...this.options.defaults,
-                ...pickDefined(entity),
+                ...values,
                 ...Object.fromEntries(this.primaryProperties.map((property) => [property, stored[property]])),
             }),
         );
