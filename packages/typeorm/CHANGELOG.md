@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.4.0](https://github.com/tada5hi/repoly/compare/typeorm-v0.3.0...typeorm-v0.4.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **typeorm:** runInTransaction takes an object as its third argument ({ join: false } in place of false), and throws on better-sqlite3 unless it gets { strict: false }. A refused commit rejects with a DriverError of typeorm-extension.
+* a shared store for the memory repositories, and the contract suite as a package ([#49](https://github.com/tada5hi/repoly/issues/49))
+* upsert, remove by condition, a read lock, and errors that name what broke ([#48](https://github.com/tada5hi/repoly/issues/48))
+
+### Features
+
+* a shared store for the memory repositories, and the contract suite as a package ([#49](https://github.com/tada5hi/repoly/issues/49)) ([3fe3090](https://github.com/tada5hi/repoly/commit/3fe3090d62dcf0e964b4c338bbf74be830fb7fd4))
+* **typeorm:** open transactions with runInTransaction of typeorm-extension ([#51](https://github.com/tada5hi/repoly/issues/51)) ([bbb3777](https://github.com/tada5hi/repoly/commit/bbb37772858d080fe610c0147d342ed8621abafd))
+* upsert, remove by condition, a read lock, and errors that name what broke ([#48](https://github.com/tada5hi/repoly/issues/48)) ([7d1ae84](https://github.com/tada5hi/repoly/commit/7d1ae84c40711013cc44eb9f31b3c7d09235fce9))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * repoly bumped from ^0.3.0 to ^0.4.0
+  * devDependencies
+    * @repoly/test-kit bumped from ^0.0.0 to ^0.1.0
+
 ## [0.3.0](https://github.com/tada5hi/repoly/compare/typeorm-v0.2.1...typeorm-v0.3.0) (2026-12-25)
 
 
