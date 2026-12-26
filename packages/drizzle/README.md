@@ -87,10 +87,14 @@ What TypeORM keeps in its entity metadata is read from the table definition and 
 | Fact | Source |
 |---|---|
 | **Primary key** | `primaryKey()` of a column or of the table, single or composite |
-| **Unique keys** of `checkUniqueness` | `unique()` and `uniqueIndex()`. An index on an expression or on a part of the rows is left to the write, which reports it as a conflict. |
+| **Unique keys** of `checkUniqueness` and `upsert` | `unique()` and `uniqueIndex()`. An index on an expression or on a part of the rows is left to the write, which reports it as a conflict. |
 | **References** of `validateRelations` | A to-one relation whose columns have a foreign key, or point at the primary key of the other table. A Drizzle relation does not say which side holds the reference. |
 | **Store generated values** | `$onUpdate` columns are renewed by every `save` that writes another column, whatever the entity carries, and by an `updateById` whose patch does not name them. A `generatedAlwaysAs` column is never written: `save` skips it, `updateById` refuses it with a `TypeError`. |
 | **Properties** of the patch of `updateById` | The columns of the table, by their property name, without the primary one. A value is data: an `sql` expression, a column or another object of Drizzle throws a `TypeError`, Drizzle would run it in the statement. |
+
+`upsert` and `upsertMany` run one `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING` per chunk. Drizzle does not say which column is a creation date, so one the entity leaves out gets its default again when the row is replaced.
+
+A foreign key violation names the relation (`EntityRelationError.relation`) when the constraint has the name Drizzle gives it, or the one of the `foreignKey` in the table definition. A `NOT NULL` violation names the property (`EntityValidationError.property`); postgres names no column for a value that is too long or malformed.
 
 ## Options
 
@@ -105,7 +109,7 @@ What TypeORM keeps in its entity metadata is read from the table definition and 
 
 ## Transactions
 
-- `write` locks the row with `FOR UPDATE`, `write-non-key` with `FOR NO KEY UPDATE`. Only `findOneBy` and `findOneById` take that lock. The read for an overridden [`beforeRemove`](#hooks) always takes `FOR UPDATE`.
+- `read` locks the row with `FOR SHARE`, `write` with `FOR UPDATE`, `write-non-key` with `FOR NO KEY UPDATE`. Only `findOneBy` and `findOneById` take that lock. The read for an overridden [`beforeRemove`](#hooks) always takes `FOR UPDATE`.
 - A nested call joins the open transaction. With `join: false` it runs in a savepoint.
 - A failed statement aborts the transaction on postgres. When the callback catches the error and returns, `transaction` rejects and nothing is stored.
 - `checkUniqueness` and `validateRelations` see what the transaction has written.
@@ -138,6 +142,7 @@ class ArticleRepository extends DrizzleEntityRepository<Article> {
 - **`removeById` reads the row for the hook by default**, and answers `false` after the read when there is none. Of several callers for one id, one gets `true` and runs the hook: the others wait for the lock and find no row. `{ load: false }` runs the single `DELETE` without a read and without the hook.
 - **A row that is still referred to throws `EntityRelationError`**, and what the hook wrote is rolled back with the transaction. Inside of a transaction of the caller that is left to that one, which postgres has aborted by then.
 - **Without an override nothing changes**: `remove` and `removeById` run one `DELETE` without a transaction and without a read, and `load` has no effect.
+- **`removeManyBy` runs one `DELETE`** without an override. With one it reads the matching rows with `FOR UPDATE`, runs the hook for each and deletes them by their primary key, in one transaction. `{ load: false }` keeps the one `DELETE` without the hook.
 
 ## Limits
 

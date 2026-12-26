@@ -167,7 +167,7 @@ With a composite key (`primaryProperties: ['accountId', 'roleId']`), `findOneByI
 
 An unset (`null` or `undefined`) property of a unique key is read in two ways, as with `@repoly/typeorm`:
 
-- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset property never conflicts.
+- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset property never conflicts. `upsert` takes one of the keys in `by`, and inserts an entity that leaves a property of it unset.
 - `checkUniqueness` compares unset properties as equal, and skips a key only when all of its properties are unset.
 
 ## Transactions
@@ -200,6 +200,7 @@ class ArticleRepository extends MemoryEntityRepository<Article> {
 
 - **The hook and the removal share one transaction** (an open one is joined): when the hook throws, or the transaction fails later, the row stays and what the hook wrote through this repository is undone. Rows of another repository are not restored, as with every [transaction](#transactions) here.
 - **`removeById` reads the row for the hook by default.** Of several callers for one id, one gets `true` and runs the hook: the others wait for the transaction and find no row. With `{ load: false }` the row is removed without the hook.
+- **`removeManyBy` runs the hook for each matching row**, in one transaction. `{ load: false }` removes the rows without it.
 - **Without an override nothing changes**: no transaction is opened, and `load` has no effect.
 
 ## Limits

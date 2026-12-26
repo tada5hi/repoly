@@ -52,12 +52,3 @@ export type TableReference = {
     /** Property of the table to the property of the target it refers to. */
     properties: [source: string, target: string][],
 };
-
-/** What a write that postgres refused broke, as far as its error says. */
-export type DriverError = {
-    /** The SQLSTATE. */
-    code: string,
-    table?: string,
-    column?: string,
-    constraint?: string,
-};

@@ -8,6 +8,7 @@
 import type {
     FiltersBuildInput,
     ICondition,
+    IFilters,
     IQuery,
     QueryBuildInput,
 } from '@rapiq/core';
@@ -18,7 +19,10 @@ import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
+    EntityRepositoryRemoveManyByOptions,
     EntityRepositoryTransactionOptions,
+    EntityRepositoryUpsertManyOptions,
+    EntityRepositoryUpsertOptions,
     IEntityRepository,
     ObjectLiteral,
 } from 'repoly';
@@ -27,10 +31,14 @@ import {
     EntityRelationError,
     defineEntityFilters,
     defineEntityQuery,
+    defineEntityRemovalFilters,
     dropUnmatchableIds,
+    isEntityConflictError,
     isUUID,
     resolveChunkSize,
     resolveEntityPatch,
+    resolveUpsertKey,
+    splitUpsertEntities,
 } from 'repoly';
 import type {
     DataSource,
@@ -44,8 +52,6 @@ import type {
 import { IsNull } from 'typeorm';
 import {
     EntityRelationLookupError,
-    isDatabaseForeignKeyViolationError,
-    isDatabaseUniqueViolationError,
     isEntityUnique,
     isRowLockSupported,
     validateEntityJoinColumns,
@@ -62,10 +68,12 @@ import {
     fetchOne,
 } from '../query';
 import { runInTransaction } from '../transaction';
-import { isMySQLFamily } from '../transaction/helpers';
+import { isMySQLFamily, isPostgresFamily } from '../transaction/helpers';
+import { isDeadlockError, translateDatabaseError } from './errors';
 import {
     bindDataSource,
     bindRepository,
+    boundChunkSize,
     copyEntity,
     countConstructorParameters,
     dropOutdatedRelations,
@@ -81,6 +89,14 @@ import {
     writeStoredEntity,
 } from './helpers';
 import type { TypeormEntityRepositoryOptions } from './types';
+import {
+    buildKeyCondition,
+    getKeyColumns,
+    getUniqueProperties,
+    pickReplacedValues,
+    replaceStoredEntity,
+    upsertEntities,
+} from './upsert';
 
 /**
  * The typeorm implementation of the repository contract, configured per
@@ -196,7 +212,12 @@ export abstract class TypeormEntityRepository<
             ...(mode ? { lock: { mode }, relationLoadStrategy: 'query' } : {}),
         });
 
-        return qb ? qb.getOne() : null;
+        try {
+            return qb ? await qb.getOne() : null;
+        } catch (e) {
+            // the lock may be what a deadlock is resolved by
+            throw isDeadlockError(e) ? this.translateError(e) : e;
+        }
     }
 
     create(data: Partial<T>): T {
@@ -220,6 +241,90 @@ export abstract class TypeormEntityRepository<
         const copy = copyEntity(this.repository.metadata, entity);
 
         return this.persist(() => this.insertRow(copy));
+    }
+
+    /** `upsertMany` of one entity. */
+    async upsert(entity: T, options: EntityRepositoryUpsertOptions<T> = {}): Promise<T> {
+        const [row] = await this.upsertMany([entity], { by: options.by });
+
+        return row!;
+    }
+
+    /**
+     * On the postgres family one `INSERT ... ON CONFLICT ... DO UPDATE ...
+     * RETURNING` per chunk, in a transaction when there are several. A
+     * subscriber of typeorm gets an insert event for each entity, also for a
+     * replaced one, as from `Repository.upsert`. An entity whose key an earlier one
+     * of the chunk has starts another statement.
+     *
+     * Otherwise the row is read by its key and written by `saveRow`, or
+     * inserted by `insertRow` when there is none, one entity after another
+     * in a transaction on the instance of `withManager`: on a database
+     * without such a statement (mysql matches any unique key with its own,
+     * and would replace another row), with an attribute store, a version
+     * column, or an override of one of the two. A concurrent insert of the same key is
+     * replaced as well. In a transaction of the caller on mysql, two that
+     * both insert a key can deadlock on it.
+     *
+     * A key is a unique constraint or a unique index of the metadata, partial
+     * ones left out. A replaced row keeps its create date and every
+     * column declared with `update: false`; a delete date the entity does not carry is
+     * cleared, so a soft-deleted row is back. The attribute store writes as by `save`: an attribute
+     * the entity leaves out stays.
+     */
+    async upsertMany(entities: T[], options: EntityRepositoryUpsertManyOptions<T> = {}): Promise<T[]> {
+        const { metadata } = this.repository;
+        const key = resolveUpsertKey(options.by, this.primaryProperties, getUniqueProperties(metadata));
+        const chunkSize = boundChunkSize(metadata, resolveChunkSize(options));
+
+        if (entities.length === 0) {
+            return [];
+        }
+
+        if (this.isUpsertPlain) {
+            const columns = getKeyColumns(metadata, key);
+            const chunks = splitUpsertEntities(entities, chunkSize, (entity) => columns.map((column) => column.getEntityValue(entity)));
+
+            // one statement needs no transaction
+            if (chunks.length === 1) {
+                return this.persist(() => upsertEntities(this.repository, entities, key));
+            }
+
+            return this.persist(() => this.openTransaction(async (manager) => {
+                const repository = bindRepository(manager, this.repository);
+                const output: T[] = [];
+
+                for (const chunk of chunks) {
+                    output.push(...await upsertEntities(repository, chunk, key));
+                }
+
+                return output;
+            }));
+        }
+
+        const write = (isInsertGuarded: boolean) => this.persist(() => this.runBound(async (instance) => {
+            const output: T[] = [];
+
+            for (const entity of entities) {
+                output.push(await instance.upsertRow(entity, key, isInsertGuarded));
+            }
+
+            return output;
+        }));
+
+        // a transaction of its own is rolled back and run again when a concurrent insert took the
+        // key: the failed insert holds a shared lock on mysql, on which parallel ones deadlock
+        if (isRowLockSupported(this.dataSource) && !this.repository.manager.queryRunner?.isTransactionActive) {
+            try {
+                return await write(false);
+            } catch (e) {
+                if (!isEntityConflictError(e)) {
+                    throw e;
+                }
+            }
+        }
+
+        return write(true);
     }
 
     /**
@@ -282,7 +387,7 @@ export abstract class TypeormEntityRepository<
 
         if (options.load !== false) {
             return this.persist(() => this.runBound(async (instance) => {
-                const entity = await instance.findOneForWrite(idCondition, false);
+                const entity = await instance.findOneForWrite(idCondition, 'write-non-key');
 
                 if (!entity) {
                     return false;
@@ -345,7 +450,7 @@ export abstract class TypeormEntityRepository<
         }
 
         const remove = () => this.persist(() => this.runBound(async (instance) => {
-            const entity = await instance.findOneForWrite(where, true);
+            const entity = await instance.findOneForWrite(where, 'write', { withDeleted: true, loadEagerRelations: true });
 
             if (!entity) {
                 return false;
@@ -422,6 +527,49 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
+     * One DELETE. A soft-deleted row is not matched, as it is not found by
+     * `findManyBy`, and a condition on a relation throws a `TypeError`: a
+     * DELETE has no join. A subscriber of typeorm gets the event without an entity.
+     *
+     * With an override of `beforeRemove` the matching rows are read with a
+     * write lock where the driver has row locks, handed to the hook and
+     * removed as by `removeMany`, in one transaction on the instance of
+     * `withManager`. `load: false` keeps the one DELETE without the hook.
+     */
+    async removeManyBy(
+        where: FiltersBuildInput<T> | ICondition,
+        options: EntityRepositoryRemoveManyByOptions = {},
+    ): Promise<number> {
+        const filters = dropUnmatchableIds(defineEntityRemovalFilters<T>(where), this.primaryProperty, this.isId);
+
+        if (!filters) {
+            return 0;
+        }
+
+        const isHooked = this.beforeRemove !== TypeormEntityRepository.prototype.beforeRemove;
+
+        if (options.load === false || !isHooked) {
+            const { affected } = await this.persist(() => this.createRemovalQueryBuilder(filters).delete().execute());
+
+            return affected ?? 0;
+        }
+
+        return this.persist(() => this.runBound(async (instance) => {
+            const qb = instance.createRemovalQueryBuilder(filters);
+
+            if (isRowLockSupported(instance.dataSource)) {
+                qb.setLock('pessimistic_write');
+            }
+
+            const rows = await qb.getMany();
+
+            await instance.removeRows(rows, resolveChunkSize());
+
+            return rows.length;
+        }));
+    }
+
+    /**
      * Reads on the connection of the repository. In a transaction on postgres a
      * malformed reference id fails the statement, which aborts the
      * transaction: validate the shape of an id before.
@@ -439,6 +587,7 @@ export abstract class TypeormEntityRepository<
 
             throw new EntityRelationError({
                 message: `The ${e.relation} of the ${this.options.entity} does not exist.`,
+                relation: e.relation,
                 cause: e,
             });
         }
@@ -663,20 +812,16 @@ export abstract class TypeormEntityRepository<
      * Run a write. A unique index refusing the row is answered with a
      * conflict: the losing side of a race `checkUniqueness` can not close.
      * A foreign key refusing it (a reference to nothing, a removal of a row
-     * that is still referred to) is answered with an `EntityRelationError`.
+     * that is still referred to) is answered with an `EntityRelationError`,
+     * a column refusing its value (null, too long, malformed, a check) with an
+     * `EntityValidationError`, and a deadlock with an `EntityDeadlockError`.
      * Every write a subclass adds has to go through here.
      */
     protected async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            if (isDatabaseUniqueViolationError(e)) {
-                throw this.createConflictError(e);
-            }
-
-            throw isDatabaseForeignKeyViolationError(e) ?
-                new EntityRelationError({ entity: this.options.entity, cause: e }) :
-                e;
+            throw this.translateError(e);
         }
     }
 
@@ -930,15 +1075,20 @@ export abstract class TypeormEntityRepository<
     }
 
     /**
-     * The row of a write by id, read with a write lock where the driver has
-     * row locks, in the transaction of the write. By the condition of
-     * `buildIdCondition`, not through `findOneBy`: a removal matches a
-     * soft-deleted row, as its DELETE does. An update loads no eager
-     * relation: its object would win over a reference value of the patch.
+     * The row of a write by id or by a key, read with the lock where the
+     * driver has row locks, in the transaction of the write. Not through
+     * `findOneBy`: a removal matches a soft-deleted row, as its DELETE does.
+     * An update loads no eager relation: its object would win over a
+     * reference value it writes.
      */
-    private async findOneForWrite(where: FindOptionsWhere<T>, isRemoval: boolean): Promise<T | null> {
+    private async findOneForWrite(
+        where: FindOptionsWhere<T>,
+        lock: EntityRepositoryLockMode,
+        options: { withDeleted?: boolean, loadEagerRelations?: boolean } = {},
+    ): Promise<T | null> {
+        const { withDeleted = false, loadEagerRelations = false } = options;
         const mode = isRowLockSupported(this.dataSource) ?
-            resolveLockMode(isRemoval ? 'write' : 'write-non-key', this.dataSource.options.type) :
+            resolveLockMode(lock, this.dataSource.options.type) :
             undefined;
 
         return this.repository
@@ -946,12 +1096,116 @@ export abstract class TypeormEntityRepository<
             .setFindOptions({
                 where,
                 take: 1,
-                withDeleted: isRemoval,
-                loadEagerRelations: isRemoval,
+                withDeleted,
+                loadEagerRelations,
                 // postgres refuses to lock a join: load eager relations apart
                 ...(mode ? { lock: { mode }, relationLoadStrategy: 'query' } : {}),
             })
             .getOne();
+    }
+
+    /**
+     * The rows of a `removeManyBy`, for its DELETE and for its read. The
+     * conditions name the table, not the alias of the options: a DELETE has none.
+     */
+    private createRemovalQueryBuilder(filters: IFilters): SelectQueryBuilder<T> {
+        const { deleteDateColumn, tableName } = this.repository.metadata;
+        const qb = this.repository.createQueryBuilder(tableName);
+
+        applyFilters(qb, filters, { singleTable: true });
+
+        // a read adds it by itself, a DELETE does not
+        if (deleteDateColumn) {
+            qb.andWhere(`${qb.escape(tableName)}.${qb.escape(deleteDateColumn.databaseName)} IS NULL`);
+        }
+
+        return qb;
+    }
+
+    /** Whether an upsert may be the statement of the postgres family, which runs nothing else a write runs. */
+    private get isUpsertPlain(): boolean {
+        const { prototype } = TypeormEntityRepository;
+
+        return isPostgresFamily(this.dataSource.options.type) &&
+            !this.options.attributes &&
+            // the statement can not count it up
+            !this.repository.metadata.versionColumn &&
+            this.saveRow === prototype.saveRow &&
+            this.insertRow === prototype.insertRow;
+    }
+
+    /**
+     * The upsert of one entity by a read and a write, in the transaction of
+     * the instance. With `isInsertGuarded` an insert that is refused since
+     * another writer took the key meanwhile is followed by the replacement of
+     * that row, else its conflict is thrown.
+     */
+    private async upsertRow(input: T, key: string[], isInsertGuarded: boolean): Promise<T> {
+        const { metadata } = this.repository;
+        const where = buildKeyCondition(metadata, input, key) as FindOptionsWhere<T> | undefined;
+        const read = (lock: EntityRepositoryLockMode) => (where ? this.findOneForWrite(where, lock, { withDeleted: true }) : null);
+
+        // without a lock at first: the one of a missing row is a gap lock on mysql, on which inserts deadlock
+        let stored = await read('none') && await read('write-non-key');
+
+        if (!stored) {
+            const entity = copyEntity(metadata, input);
+
+            try {
+                return await this.readUpserted(await this.insertGuarded(entity, isInsertGuarded));
+            } catch (e) {
+                stored = isInsertGuarded && isEntityConflictError(e) ? await read('write-non-key') : null;
+
+                if (!stored) {
+                    throw e;
+                }
+            }
+        }
+
+        const entity = copyEntity(metadata, input);
+
+        replaceStoredEntity(metadata, entity, stored, key);
+
+        const values = pickReplacedValues(metadata, entity, key) as Parameters<R['update']>[1];
+        const id = buildKeyCondition(metadata, stored, [...this.primaryProperties]) as FindOptionsWhere<T>;
+        const isStored = await writeStoredEntity(this.dataSource, entity, () => this.saveRow(entity));
+
+        // the read of `Repository.save` missed the row in its snapshot (mysql), or the row is gone (better-sqlite3)
+        if (!isStored && !await this.updateRow(id, values)) {
+            return this.readUpserted(await this.insertRow(copyEntity(metadata, input)));
+        }
+
+        return this.readUpserted(entity);
+    }
+
+    /**
+     * The insert of an upsert, whose refusal is a conflict. Guarded, it runs
+     * in a savepoint, since postgres aborts the transaction of a failed
+     * statement. Not on better-sqlite3, where the savepoints of parallel
+     * flows would overlap on the one connection.
+     */
+    private async insertGuarded(entity: T, isGuarded: boolean): Promise<T> {
+        if (!isGuarded || !isRowLockSupported(this.dataSource)) {
+            return this.persist(() => this.insertRow(entity));
+        }
+
+        return this.persist(() => this.transaction((nested) => nested.insertRow(entity), { join: false }));
+    }
+
+    /** The row an upsert wrote, as a read by id answers it before it is extended. */
+    private async readUpserted(entity: T): Promise<T> {
+        const where = buildKeyCondition(this.repository.metadata, entity, [...this.primaryProperties]) as FindOptionsWhere<T>;
+        // locked by the write already. A plain read may answer from a snapshot (mysql)
+        const stored = await this.findOneForWrite(where, 'write-non-key');
+
+        // written in this transaction: missing only when a hook or a trigger took it
+        if (!stored) {
+            throw new Error(`The ${this.options.entity} is not stored after its upsert.`);
+        }
+
+        await this.hydrateKeys(stored);
+
+        return stored;
     }
 
     /** Whether a row can be the one of the entity. Typeorm refuses an entity without its key. */
@@ -1038,7 +1292,12 @@ export abstract class TypeormEntityRepository<
             write(this.repository);
     }
 
-    private createConflictError(cause?: unknown): EntityConflictError {
-        return new EntityConflictError({ entity: this.options.entity, cause });
+    private createConflictError(): EntityConflictError {
+        return new EntityConflictError({ entity: this.options.entity });
+    }
+
+    /** The error of the contract for one of the driver, any other as it is. */
+    private translateError(error: unknown): unknown {
+        return translateDatabaseError(this.repository, this.options.entity, error) ?? error;
     }
 }

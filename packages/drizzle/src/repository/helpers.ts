@@ -16,7 +16,16 @@ import {
 } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
-import type { DriverError, TableDescription, TableReference } from './types';
+import type { TableDescription, TableReference } from './types';
+
+/** What a write that postgres refused broke, as far as its error says. */
+type DriverError = {
+    /** The SQLSTATE. */
+    code: string,
+    table?: string,
+    column?: string,
+    constraint?: string,
+};
 
 export function isUnset(value: unknown): value is null | undefined {
     return value === null || typeof value === 'undefined';

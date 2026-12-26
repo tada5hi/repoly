@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { EntityRepositoryLockMode } from 'repoly';
-import { EntityConflictError, EntityValidationError } from 'repoly';
+import { EntityConflictError, EntityDeadlockError, EntityValidationError } from 'repoly';
 import type { DataSource } from 'typeorm';
 import { isRowLockSupported } from 'typeorm-extension';
 import {
@@ -152,7 +152,7 @@ describe('repository/module: transaction', () => {
 
     describe.skipIf(!isRowLockSupported(databaseType))('with row locks', () => {
         describe('lock', () => {
-            it.each<EntityRepositoryLockMode>(['write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
+            it.each<EntityRepositoryLockMode>(['read', 'write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
                 const { id } = await store();
                 const other = await store('bar');
 
@@ -245,6 +245,22 @@ describe('repository/module: transaction', () => {
             const insertToken = (userId: string) => dataSource
                 .getRepository(TokenEntity)
                 .insert({ name: 'token', userId });
+
+            it('should share the lock of a read, and answer a deadlock on it with an error of its own', async () => {
+                const { id } = await store();
+                const read = Array.from({ length: 2 }, () => Promise.withResolvers<void>());
+
+                // both hold the lock, then both write
+                const results = await Promise.allSettled(read.map((own, index) => records.transaction(async (tx) => {
+                    await tx.findOneById(id);
+                    own.resolve();
+                    await read[1 - index]!.promise;
+                    await tx.updateById(id, { value: `${index}` }, { load: false });
+                }, { lock: 'read' })));
+
+                expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+                expect(results.find((result) => result.status === 'rejected')?.reason).toBeInstanceOf(EntityDeadlockError);
+            });
 
             it.skipIf(databaseType !== 'postgres')('should not wait under write-non-key', async () => {
                 const { id } = await users.insert(users.create({ name: 'foo' }));
