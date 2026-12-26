@@ -338,6 +338,42 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
 }
 
 /**
+ * The entities of an `upsertMany`, in their order, as the statements that
+ * write them: each holds at most `size` entities and none twice of one key,
+ * which a database refuses in one statement (postgres). So the last entity
+ * of a key is written last. Text is folded: an equal key of another case may be one
+ * to the database (a uuid, a collation), and one statement more does no harm.
+ *
+ * `readKey` answers the values of the key. One with an unset value equals none.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ */
+export function splitUpsertEntities<T>(entities: T[], size: number, readKey: (entity: T) => unknown[]): T[][] {
+    const output: T[][] = [];
+    let keys = new Set<string>();
+
+    for (const entity of entities) {
+        const values = readKey(entity);
+        const isUnset = values.some((value) => value === null || typeof value === 'undefined');
+        const key = JSON.stringify(values, (_, value) => (typeof value === 'bigint' ? `${value}` : value)).toLowerCase();
+        const current = output.at(-1);
+
+        if (!current || current.length >= size || (!isUnset && keys.has(key))) {
+            output.push([entity]);
+            keys = new Set();
+        } else {
+            current.push(entity);
+        }
+
+        if (!isUnset) {
+            keys.add(key);
+        }
+    }
+
+    return output;
+}
+
+/**
  * Whether a key names one property of an entity. A path does not, and
  * `__proto__` is refused whatever the implementation stores: assigned to an
  * object, it replaces the prototype.

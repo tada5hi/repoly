@@ -32,6 +32,7 @@ import {
     isUUID,
     resolveEntityPatch,
     resolveUpsertKey,
+    splitUpsertEntities,
 } from '../../src';
 
 type Group = {
@@ -316,6 +317,24 @@ describe('src/repository', () => {
         it('should refuse an entity without a primary key', () => {
             expect(() => resolveUpsertKey(undefined, [], unique)).toThrow(TypeError);
             expect(() => resolveUpsertKey([], [], unique)).toThrow(TypeError);
+        });
+    });
+
+    describe('splitUpsertEntities', () => {
+        const split = (values: unknown[], size = 10) => splitUpsertEntities(values, size, (value) => [value]);
+
+        it('should fill each statement up to the size, in order', () => {
+            expect(split(['a', 'b', 'c'], 2)).toEqual([['a', 'b'], ['c']]);
+            expect(split([])).toEqual([]);
+        });
+
+        it('should start another statement for a key it holds already, also in another case', () => {
+            expect(split(['a', 'b', 'A', 'c', 'a'])).toEqual([['a', 'b'], ['A', 'c'], ['a']]);
+            expect(split([1n, 1n])).toEqual([[1n], [1n]]);
+        });
+
+        it('should let an unset key equal none', () => {
+            expect(split([null, null, undefined])).toEqual([[null, null, undefined]]);
         });
     });
 });

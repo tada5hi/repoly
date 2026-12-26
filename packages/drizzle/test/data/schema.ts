@@ -83,6 +83,6 @@ export const DDL = `
     create table members (
         id uuid primary key default gen_random_uuid(), name text not null,
         upper_name text generated always as (upper(name)) stored, owner_id uuid,
-        group_id uuid references groups (id), updated_at timestamp not null default now()
+        group_id uuid constraint members_group_id_groups_id_fk references groups (id), updated_at timestamp not null default now()
     );
 `;

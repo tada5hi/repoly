@@ -8,7 +8,12 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from '@rapiq/core';
 import type { EntityRepositoryLockMode } from 'repoly';
-import { EntityConflictError, EntityRelationError, EntityValidationError } from 'repoly';
+import {
+    EntityConflictError,
+    EntityDeadlockError,
+    EntityRelationError,
+    EntityValidationError,
+} from 'repoly';
 import { sql } from 'drizzle-orm';
 import {
     afterEach,
@@ -255,7 +260,120 @@ describe('repository/module', () => {
         });
     });
 
+    describe('names of what a write breaks', () => {
+        it('should name the relation of a reference to nothing, and of a refused removal', async () => {
+            const error = await members.insert(members.create({ name: 'foo', groupId: randomUUID() })).catch((e: unknown) => e);
+
+            expect((error as EntityRelationError).relation).toBe('group');
+
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: group.id }));
+
+            const refusals = await Promise.allSettled([
+                groups.remove(group),
+                groups.removeById(group.id),
+                groups.removeManyBy({ name: 'staff' }),
+            ]);
+
+            expect(refusals.map((el) => el.status === 'rejected' && el.reason.relation)).toEqual(['group', 'group', 'group']);
+            await expect(members.validateRelations({ groupId: randomUUID() })).rejects.toMatchObject({ relation: 'group' });
+        });
+
+        it('should answer a value a column refuses with a validation error', async () => {
+            const missing = await members.insert(members.create({})).catch((e: unknown) => e);
+
+            expect(missing).toBeInstanceOf(EntityValidationError);
+            expect(missing).not.toBeInstanceOf(EntityRelationError);
+            expect((missing as EntityValidationError).property).toBe('name');
+
+            const malformed = await members.insert(members.create({ name: 'foo', groupId: 'secret' })).catch((e: unknown) => e);
+
+            expect(malformed).toBeInstanceOf(EntityValidationError);
+            expect(JSON.stringify(malformed)).not.toContain('secret');
+        });
+    });
+
+    describe('upsert', () => {
+        it('should renew an update date, whatever the entity carries', async () => {
+            const stored = await members.insert(members.create({ name: 'foo', updatedAt: new Date(0) }));
+            const replaced = await members.upsert(stored);
+
+            expect(replaced.updatedAt.getTime()).toBeGreaterThan(stored.updatedAt.getTime());
+            expect(replaced.upperName).toBe('FOO');
+        });
+
+        it('should write ids that differ in case one after another', async () => {
+            const id = randomUUID();
+            const stored = await records.upsertMany([
+                records.create({ id, name: 'a' }),
+                records.create({ id: id.toUpperCase(), name: 'b' }),
+            ]);
+
+            expect(await records.findManyBy({})).toEqual([stored[1]]);
+        });
+    });
+
+    describe('removeManyBy', () => {
+        it('should match by a relation', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'a', groupId: group.id }));
+
+            const kept = await members.insert(members.create({ name: 'b' }));
+
+            expect(await members.removeManyBy({ group: { name: 'staff' } })).toBe(1);
+            expect(await members.findManyBy({})).toEqual([kept]);
+        });
+
+        it('should run an overridden hook per row, unless it must not read', async () => {
+            const hooked = new GroupRepository(context.db, { table: 'groups', entity: 'group' });
+
+            GroupRepository.removed = [];
+
+            for (const name of ['a', 'b', 'c']) {
+                const group = await groups.insert(groups.create({ name }));
+
+                await members.insert(members.create({ name, groupId: name === 'c' ? null : group.id }));
+            }
+
+            expect(await hooked.removeManyBy({ name: ['a', 'b'] })).toBe(2);
+            expect(GroupRepository.removed.map((group) => group.name).sort()).toEqual(['a', 'b']);
+            expect(await hooked.removeManyBy({ name: 'c' }, { load: false })).toBe(1);
+            expect(GroupRepository.removed).toHaveLength(2);
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+    });
+
     describe.runIf(isServer)('lock', () => {
+        it('should let another transaction read a row it only reads itself', async () => {
+            const { id } = await records.insert(records.create({ name: 'foo' }));
+
+            await records.transaction(async (tx) => {
+                await tx.findOneById(id);
+
+                const other = await records.transaction((inner) => inner.findOneById(id), { lock: 'read' });
+
+                expect(other?.id).toBe(id);
+            }, { lock: 'read' });
+        });
+
+        it('should answer a deadlock with an error of its own', async () => {
+            const { id } = await records.insert(records.create({ name: 'foo' }));
+            const read = Array.from({ length: 2 }, () => Promise.withResolvers<void>());
+
+            // both hold the shared lock, then both write
+            const results = await Promise.allSettled(read.map((own, index) => records.transaction(async (tx) => {
+                await tx.findOneById(id);
+                own.resolve();
+                await read[1 - index]!.promise;
+                await tx.updateById(id, { value: `${index}` });
+            }, { lock: 'read' })));
+
+            expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+            expect(results.find((result) => result.status === 'rejected')?.reason).toBeInstanceOf(EntityDeadlockError);
+        });
+
         const isLocked = async (id: string) => {
             try {
                 await context.db.execute(sql`select 1 from records where id = ${id} for update nowait`);
@@ -276,7 +394,7 @@ describe('repository/module', () => {
             await tx.save(tx.merge(entity!, { value: `${Number(entity!.value) + 1}` }));
         };
 
-        it.each<EntityRepositoryLockMode>(['write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
+        it.each<EntityRepositoryLockMode>(['read', 'write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
             const { id } = await records.insert(records.create({ name: 'foo' }));
             const other = await records.insert(records.create({ name: 'bar' }));
 
