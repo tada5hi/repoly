@@ -71,15 +71,6 @@ export class ProductEntity {
     })
     origin!: string;
 
-    /** Not written by an insert. */
-    @Column({
-        type: 'varchar',
-        length: 64,
-        nullable: true,
-        insert: false,
-    })
-    review!: string | null;
-
     @DeleteDateColumn()
     deletedAt!: Date | null;
 }

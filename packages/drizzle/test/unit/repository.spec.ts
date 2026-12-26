@@ -27,6 +27,7 @@ import { DrizzleEntityRepository } from '../../src';
 import { readErrorCode } from '../../src/repository/helpers';
 import type { TestDatabase } from '../database';
 import type { Group } from '../data/group-repository';
+import { RenamingRepository } from '../data/renaming-repository';
 import { GroupRepository } from '../data/group-repository';
 import * as schema from '../data/schema';
 import { createTestDatabase, isServer } from '../database';
@@ -323,6 +324,22 @@ describe('repository/module', () => {
             expect(await labels.findManyBy({})).toEqual([stored[3]]);
         });
 
+        it('should store nothing when a trigger leaves a row out', async () => {
+            await context.db.execute(sql.raw(`
+                create or replace function skip_group() returns trigger language plpgsql as
+                'begin if new.name = ''skip'' then return null; end if; return new; end'
+            `));
+            await context.db.execute(sql.raw(`
+                create trigger skip_group before insert on groups for each row execute function skip_group();
+            `));
+
+            await expect(groups.upsertMany([
+                groups.create({ name: 'a' }),
+                groups.create({ name: 'skip' }),
+            ])).rejects.toThrow('not stored');
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+
         it('should replace the row of an identity, and one with nothing but a renewed column', async () => {
             const visits = new DrizzleEntityRepository<{ id: number, seenAt: Date }>(context.db, { table: 'visits', entity: 'visit' });
             const stored = await visits.upsert(visits.create({ seenAt: new Date(0) }));
@@ -345,6 +362,18 @@ describe('repository/module', () => {
     });
 
     describe('removeManyBy', () => {
+        it('should remove the row the hook ran for, also when the hook changes its key', async () => {
+            const [a, b] = await groups.saveMany(['a', 'b'].map((name) => groups.create({ name })));
+
+            const renaming = new RenamingRepository<Group>(context.db, { table: 'groups', entity: 'group' });
+
+            RenamingRepository.id = b!.id;
+
+            expect(await renaming.removeManyBy({ name: 'a' })).toBe(1);
+            expect(await groups.findManyBy({})).toEqual([b]);
+            expect(a!.id).not.toBe(b!.id);
+        });
+
         it('should match by a relation', async () => {
             const group = await groups.insert(groups.create({ name: 'staff' }));
 

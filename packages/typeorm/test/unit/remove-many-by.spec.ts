@@ -24,6 +24,7 @@ import { GroupEntity } from '../data/group';
 import { HookedMemberRepository } from '../data/hooked-member-repository';
 import { MemberEntity } from '../data/member';
 import { MemberRepository } from '../data/member-repository';
+import { RenamingDraftRepository } from '../data/renaming-draft-repository';
 import { createTestDataSource, databaseType } from '../data-source';
 
 /** Renames another draft per removed one, and refuses the one named `locked`. */
@@ -93,6 +94,18 @@ describe('repository/module: removeManyBy', () => {
 
         await expect(members.removeManyBy({ group: { name: 'staff' } })).rejects.toThrow(TypeError);
         expect(await members.removeManyBy({ name: 'foo' })).toBe(1);
+    });
+
+    it('should remove the row the hook ran for, also when the hook changes its key', async () => {
+        const [a, b] = await drafts.findManyBy({ name: ['a', 'b'] });
+
+        const renaming = new RenamingDraftRepository(dataSource.getRepository(DraftEntity));
+
+        RenamingDraftRepository.id = b!.id;
+
+        expect(await renaming.removeManyBy({ name: a!.name })).toBe(1);
+        expect(await drafts.findOneById(a!.id)).toBeNull();
+        expect(await drafts.findOneById(b!.id)).not.toBeNull();
     });
 
     it('should hand the hook a row with its eager relations', async () => {

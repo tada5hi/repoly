@@ -161,8 +161,10 @@ describe('repository/module: upsert', () => {
 
         await documents.upsertMany(['a', 'b'].map((name) => documents.create({ name })), { by: ['name'] });
 
-        expect(statements).toHaveLength(1);
-        expect(statements[0]).toMatch(/ON CONFLICT .* DO UPDATE .* RETURNING/);
+        // in a transaction, since a trigger may leave a row out
+        expect(statements.filter((statement) => /^(?:INSERT|UPDATE|SELECT .* FROM)/.test(statement))).toEqual([
+            expect.stringMatching(/ON CONFLICT .* DO UPDATE .* RETURNING/),
+        ]);
     });
 
     it('should count the version up, keep the create date and bring a soft-deleted row back', async () => {

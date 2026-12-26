@@ -22,8 +22,9 @@ import { DocumentEntity } from '../data/document';
 import { FolderEntity } from '../data/folder';
 import { ItemRepository } from '../data/item-repository';
 import { ProductEntity } from '../data/product';
+import { ReviewEntity } from '../data/review';
 import { VehicleEntity } from '../data/vehicle';
-import { createTestDataSource, databaseType } from '../data-source';
+import { createTestDataSource, databaseType, recordStatements } from '../data-source';
 import { waitForBlockedStatement } from '../lock';
 
 /** An override keeps the one statement of postgres away: the row is read and written. */
@@ -49,6 +50,7 @@ describe.each([
     beforeEach(async () => {
         dataSource = await createTestDataSource([
             ProductEntity,
+            ReviewEntity,
             VehicleEntity,
             CarEntity,
             BusEntity,
@@ -140,20 +142,37 @@ describe.each([
         expect(await products.findManyBy({})).toHaveLength(1);
     });
 
-    it('should keep a required column no update writes, and replace one no insert writes', async () => {
-        const { id } = await products.upsert(products.create({ origin, name: 'a' }), { by });
-        const replaced = await products.upsert(products.create({ name: 'a', review: 'good' }), { by });
+    it('should run one statement only without an override, on postgres', async () => {
+        const statements: string[] = [];
+        const recorded = await createTestDataSource([ProductEntity], recordStatements(statements));
 
-        expect(replaced).toMatchObject({
-            id, 
-            origin, 
-            review: 'good', 
-        });
-        expect(await products.upsert(products.create({ name: 'a' }), { by })).toMatchObject({
-            id, 
-            origin, 
-            review: null, 
-        });
+        try {
+            const repository = new Repository(recorded.getRepository(ProductEntity));
+
+            statements.length = 0;
+            await repository.upsert(repository.create({ origin, name: 'a' }), { by });
+
+            const isPlain = databaseType === 'postgres' && Repository === ItemRepository;
+
+            expect(statements.some((statement) => statement.includes('ON CONFLICT'))).toBe(isPlain);
+            expect(statements.length === 1).toBe(isPlain);
+        } finally {
+            await recorded.destroy();
+        }
+    });
+
+    it('should keep a required column no update writes', async () => {
+        const { id } = await products.upsert(products.create({ origin, name: 'a' }), { by });
+
+        expect(await products.upsert(products.create({ name: 'a' }), { by })).toMatchObject({ id, origin });
+    });
+
+    it('should replace a column no insert writes', async () => {
+        const reviews = createRepository(ReviewEntity);
+        const { id } = await reviews.upsert(reviews.create({ name: 'a' }), { by: ['name'] });
+
+        expect(await reviews.upsert(reviews.create({ name: 'a', note: 'good' }), { by: ['name'] })).toMatchObject({ id, note: 'good' });
+        expect(await reviews.upsert(reviews.create({ name: 'a' }), { by: ['name'] })).toMatchObject({ id, note: null });
     });
 
     it('should tell keys apart by what is stored', async () => {

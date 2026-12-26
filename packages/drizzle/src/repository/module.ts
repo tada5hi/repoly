@@ -231,8 +231,8 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     /**
-     * One statement as of `upsert` per chunk, in a transaction when there
-     * are several. An entity whose key an earlier one of the chunk has starts
+     * One statement as of `upsert` per chunk, in a transaction for
+     * several entities. An entity whose key an earlier one of the chunk has starts
      * another statement.
      */
     async upsertMany(entities: T[], options: EntityRepositoryUpsertManyOptions<T> = {}): Promise<T[]> {
@@ -246,7 +246,8 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         );
         const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readKey(columns, entity, key));
 
-        if (chunks.length <= 1) {
+        // of several rows a statement may leave one out (a trigger), which is an error after it
+        if (entities.length <= 1) {
             return this.persist(() => this.upsertRows(entities, key));
         }
 

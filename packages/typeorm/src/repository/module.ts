@@ -255,7 +255,7 @@ export abstract class TypeormEntityRepository<
 
     /**
      * On the postgres family one `INSERT ... ON CONFLICT ... DO UPDATE ...
-     * RETURNING` per chunk, in a transaction when there are several. A
+     * RETURNING` per chunk, in a transaction for several entities. A
      * subscriber of typeorm gets an insert event for each entity, also for a
      * replaced one, as from `Repository.upsert`. An entity whose key an earlier one
      * of the chunk has starts another statement.
@@ -290,8 +290,8 @@ export abstract class TypeormEntityRepository<
             const columns = getKeyColumns(metadata, key);
             const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readStoredKey(this.dataSource, columns, entity));
 
-            // one statement needs no transaction
-            if (chunks.length === 1) {
+            // of several rows a statement may leave one out (a trigger), which is an error after it
+            if (entities.length === 1) {
                 return this.persist(() => upsertEntities(this.repository, entities, key));
             }
 
