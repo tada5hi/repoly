@@ -25,7 +25,7 @@ import {
     isFilters,
     isQuery,
 } from '@rapiq/core';
-import type { EntityRepositoryChunkOptions, EntityRepositoryMergeOptions, ObjectLiteral } from './types';
+import type { EntityRepositoryChunkOptions, ObjectLiteral } from './types';
 
 function assertOperand(field: string, value: unknown): void {
     if (typeof value === 'undefined' || (Array.isArray(value) && value.includes(undefined))) {
@@ -444,20 +444,4 @@ export function resolveEntityPatch<T extends ObjectLiteral = ObjectLiteral>(
     }
 
     return Object.fromEntries(entries);
-}
-
-/** The data `merge` applies: with `{ undefined: 'clear' }` each `undefined` becomes `null`, but for a primary property. */
-export function resolveMergeData<T extends ObjectLiteral>(
-    data: Partial<T>,
-    options: EntityRepositoryMergeOptions = {},
-    primaryProperties: string[] = [],
-): Partial<T> {
-    if (options.undefined !== 'clear') {
-        return data;
-    }
-
-    return Object.fromEntries(Object.entries(data).map(([property, value]) => [
-        property,
-        typeof value === 'undefined' && !primaryProperties.includes(property) ? null : value,
-    ])) as Partial<T>;
 }
