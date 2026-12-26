@@ -337,6 +337,19 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
     return Math.min(chunkSize, CHUNK_SIZE_MAX);
 }
 
+/** The values of a key as text. The same for a number and its text, and for an object whatever the order of its keys. */
+function encodeKey(values: unknown[]): string {
+    return JSON.stringify(values, (_, value) => {
+        if (typeof value === 'bigint' || typeof value === 'number') {
+            return `${value}`;
+        }
+
+        return isObject(value) && !Array.isArray(value) ?
+            Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) :
+            value;
+    }).toLowerCase();
+}
+
 /**
  * The entities of an `upsertMany`, in their order, as the statements that
  * write them: each holds at most `size` entities and none twice of one key,
@@ -344,18 +357,30 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
  * of a key is written last. Text is folded: an equal key of another case may be one
  * to the database (a uuid, a collation), as the number and the text of a bigint are, and one statement more does no harm.
  *
- * `readKey` answers the values of the key. One with an unset value equals none.
+ * `readKey` answers the values of the key. One with an unset value equals
+ * none. Undefined for a key that is not known before the write (a default the
+ * database computes): it may equal any other one, so its entity is written alone.
  *
  * Meant for implementers of `IEntityRepository`.
  */
-export function splitUpsertEntities<T>(entities: T[], size: number, readKey: (entity: T) => unknown[]): T[][] {
+export function splitUpsertEntities<T>(entities: T[], size: number, readKey: (entity: T) => unknown[] | undefined): T[][] {
     const output: T[][] = [];
     let keys = new Set<string>();
+    let isAlone = false;
 
     for (const entity of entities) {
         const values = readKey(entity);
+
+        if (!values || isAlone) {
+            isAlone = !values;
+            output.push([entity]);
+            keys = new Set(values ? [encodeKey(values)] : []);
+
+            continue;
+        }
+
         const isUnset = values.some((value) => value === null || typeof value === 'undefined');
-        const key = JSON.stringify(values, (_, value) => (typeof value === 'bigint' || typeof value === 'number' ? `${value}` : value)).toLowerCase();
+        const key = encodeKey(values);
         const current = output.at(-1);
 
         if (!current || current.length >= size || (!isUnset && keys.has(key))) {

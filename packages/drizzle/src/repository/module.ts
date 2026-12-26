@@ -71,7 +71,7 @@ import {
     pickDefined,
     readDriverError,
     readErrorCode,
-    readKeyValue,
+    readKey,
 } from './helpers';
 import { runInTransaction } from './transaction';
 import type { DrizzleDatabase, DrizzleEntityRepositoryOptions, TableDescription } from './types';
@@ -241,11 +241,10 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         const columns = getTableColumns(this.table);
         const chunkSize = Math.min(
             resolveChunkSize(options),
-            Math.floor(STATEMENT_PARAMETERS_MAX / Object.keys(columns).length),
+            // one row less: the update of a conflict binds what `$onUpdate` answers
+            Math.floor(STATEMENT_PARAMETERS_MAX / Object.keys(columns).length) - 1,
         );
-        const chunks = splitUpsertEntities(entities, chunkSize, (entity) => (
-            key.map((property) => readKeyValue(columns[property]!, entity[property]))
-        ));
+        const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readKey(columns, entity, key));
 
         if (chunks.length <= 1) {
             return this.persist(() => this.upsertRows(entities, key));
@@ -440,12 +439,14 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
 
         return this.persist(() => this.transaction(async (repository) => {
             const rows = await repository.db.select().from(repository.table).where(condition).for('update');
+            // before the hook, which may change the entity
+            const conditions = rows.map((row) => repository.buildPrimaryCondition(row)!);
 
             for (const row of rows) {
                 await repository.beforeRemove(row as T, repository.db);
             }
 
-            return repository.deleteRows(rows.map((row) => repository.buildPrimaryCondition(row)!));
+            return repository.deleteRows(conditions);
         }));
     }
 
@@ -670,23 +671,38 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             !this.description.primaryProperties.includes(property) &&
             !key.includes(property) &&
             !columns[property]!.generated &&
-            !columns[property]!.generatedIdentity
+            !columns[property]!.generatedIdentity &&
+            // drizzle renews one that is left out
+            !columns[property]!.onUpdateFn
         ));
-        // without a column to replace it would answer no row: set the key to what it is
-        const names = replaced.length > 0 ? replaced : key;
-        const isRenewed = (property: string) => !!columns[property]!.onUpdateFn;
+        const renewed = Object.keys(columns).find((property) => columns[property]!.onUpdateFn);
+        const values = Object.fromEntries((replaced.length > 0 ? replaced : key)
+            .map((property) => [property, sql`excluded.${sql.identifier(columns[property]!.name)}`]));
+        // without a column to replace it would answer no row: renew one, or set the key to what it is
+        const set = replaced.length === 0 && renewed ? { [renewed]: columns[renewed]!.onUpdateFn!() } : values;
+        const insert = this.db.insert(this.table);
 
-        return this.db
-            .insert(this.table)
+        // drizzle leaves out an identity that is always generated, and the entity would be a new row
+        const isIdentity = key.some((property) => columns[property]!.generatedIdentity?.type === 'always');
+
+        if (isIdentity) {
+            insert.overridingSystemValue();
+        }
+
+        const rows = await insert
             .values(entities.map((entity) => this.pickInsertColumns(entity)))
             .onConflictDoUpdate({
                 target: key.map((property) => columns[property]!),
-                // drizzle renews an `$onUpdate` column that is left out
-                set: Object.fromEntries(names
-                    .filter((property) => !isRenewed(property))
-                    .map((property) => [property, sql`excluded.${sql.identifier(columns[property]!.name)}`])),
+                set,
             })
-            .returning() as unknown as Promise<T[]>;
+            .returning();
+
+        // one a trigger skipped is not answered, and the others can not be told apart by their position
+        if (rows.length !== entities.length) {
+            throw new Error(`A row of the ${this.options.entity} is not stored after its upsert.`);
+        }
+
+        return rows as unknown as T[];
     }
 
     /** Answers whether a row was updated, and sets on the entity what the store generated. */

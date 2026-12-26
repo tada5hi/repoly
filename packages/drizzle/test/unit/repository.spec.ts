@@ -316,10 +316,21 @@ describe('repository/module', () => {
                 labels.create({ name: 'a' }),
                 labels.create({ name: 'a' }),
                 labels.create({ name: 'a', market: 'main' }),
+                labels.create({ name: 'a', zone: 'a' }),
             ], { by: ['name', 'market', 'zone'] });
 
             expect(new Set(stored.map(({ id }) => id)).size).toBe(1);
-            expect(await labels.findManyBy({})).toEqual([stored[2]]);
+            expect(await labels.findManyBy({})).toEqual([stored[3]]);
+        });
+
+        it('should replace the row of an identity, and one with nothing but a renewed column', async () => {
+            const visits = new DrizzleEntityRepository<{ id: number, seenAt: Date }>(context.db, { table: 'visits', entity: 'visit' });
+            const stored = await visits.upsert(visits.create({ seenAt: new Date(0) }));
+            const replaced = await visits.upsert(visits.create({ id: stored.id }));
+
+            expect(replaced.id).toBe(stored.id);
+            expect(replaced.seenAt.getTime()).toBeGreaterThan(stored.seenAt.getTime());
+            expect(await visits.findManyBy({})).toEqual([replaced]);
         });
 
         it('should write ids that differ in case one after another', async () => {

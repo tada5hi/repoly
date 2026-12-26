@@ -24,6 +24,7 @@ import { ItemRepository } from '../data/item-repository';
 import { ProductEntity } from '../data/product';
 import { VehicleEntity } from '../data/vehicle';
 import { createTestDataSource, databaseType } from '../data-source';
+import { waitForBlockedStatement } from '../lock';
 
 /** An override keeps the one statement of postgres away: the row is read and written. */
 class ReadingRepository<T extends ObjectLiteral> extends ItemRepository<T> {
@@ -32,6 +33,7 @@ class ReadingRepository<T extends ObjectLiteral> extends ItemRepository<T> {
     }
 }
 
+const origin = 'import';
 const isServer = databaseType !== 'better-sqlite3';
 
 describe.each([
@@ -64,6 +66,7 @@ describe.each([
 
     it('should answer the values as a read does', async () => {
         const data = {
+            origin,
             name: 'a',
             market: 'eu',
             code: 's',
@@ -84,6 +87,7 @@ describe.each([
 
     it('should give a replaced row the defaults of a new one', async () => {
         await products.upsert(products.create({
+            origin,
             name: 'a',
             code: 's',
             details: { x: 1 },
@@ -91,8 +95,8 @@ describe.each([
             stock: 7,
         }), { by });
 
-        const replaced = await products.upsert(products.create({ name: 'a' }), { by });
-        const fresh = await products.upsert(products.create({ name: 'b' }), { by });
+        const replaced = await products.upsert(products.create({ origin, name: 'a' }), { by });
+        const fresh = await products.upsert(products.create({ origin, name: 'b' }), { by });
 
         expect(replaced).toEqual({
             ...fresh, 
@@ -108,10 +112,22 @@ describe.each([
     });
 
     it('should read a property the key leaves out as its default', async () => {
-        const first = await products.upsert(products.create({ name: 'a', stock: 1 }), { by });
-        const second = await products.upsert(products.create({ name: 'a', stock: 2 }), { by });
+        const first = await products.upsert(products.create({
+            origin, 
+            name: 'a', 
+            stock: 1, 
+        }), { by });
+        const second = await products.upsert(products.create({
+            origin, 
+            name: 'a', 
+            stock: 2, 
+        }), { by });
         const [, last] = await products.upsertMany([
-            products.create({ name: 'a', stock: 4 }),
+            products.create({
+                origin, 
+                name: 'a', 
+                stock: 4, 
+            }),
             products.create({
                 name: 'a', 
                 market: 'main', 
@@ -124,13 +140,55 @@ describe.each([
         expect(await products.findManyBy({})).toHaveLength(1);
     });
 
+    it('should keep a required column no update writes, and replace one no insert writes', async () => {
+        const { id } = await products.upsert(products.create({ origin, name: 'a' }), { by });
+        const replaced = await products.upsert(products.create({ name: 'a', review: 'good' }), { by });
+
+        expect(replaced).toMatchObject({
+            id, 
+            origin, 
+            review: 'good', 
+        });
+        expect(await products.upsert(products.create({ name: 'a' }), { by })).toMatchObject({
+            id, 
+            origin, 
+            review: null, 
+        });
+    });
+
+    it('should tell keys apart by what is stored', async () => {
+        const [, last] = await products.upsertMany([
+            products.create({
+                origin, 
+                name: 'a', 
+                stock: 1, 
+            }),
+            products.create({
+                origin, 
+                name: ' a ', 
+                stock: 2, 
+            }),
+        ], { by });
+
+        expect(await products.findManyBy({})).toEqual([last]);
+        expect(last).toMatchObject({ name: 'a', stock: 2 });
+    });
+
     it('should store an entity that carries a delete date', async () => {
         const deletedAt = new Date('2020-01-01T00:00:00.000Z');
 
-        await products.upsert(products.create({ name: 'a' }), { by });
+        await products.upsert(products.create({ origin, name: 'a' }), { by });
 
-        const replaced = await products.upsert(products.create({ name: 'a', deletedAt }), { by });
-        const inserted = await products.upsert(products.create({ name: 'b', deletedAt }), { by });
+        const replaced = await products.upsert(products.create({
+            origin, 
+            name: 'a', 
+            deletedAt, 
+        }), { by });
+        const inserted = await products.upsert(products.create({
+            origin, 
+            name: 'b', 
+            deletedAt, 
+        }), { by });
 
         expect(replaced.deletedAt).toEqual(deletedAt);
         expect(inserted.deletedAt).toEqual(deletedAt);
@@ -148,6 +206,7 @@ describe.each([
 
     it.runIf(isServer)('should store its values over the ones of a writer it waited for', async () => {
         await products.insert(products.create({
+            origin,
             name: 'a', 
             code: '1', 
             stock: 0, 
@@ -159,17 +218,18 @@ describe.each([
         await queryRunner.manager.update(ProductEntity, { name: 'a' }, { code: '2' });
 
         const upserted = products.upsert(products.create({
+            origin,
             name: 'a', 
             code: '1', 
             stock: 1, 
         }), { by });
 
-        // long enough to reach the lock
-        await new Promise((resolve) => {
-            setTimeout(resolve, 300); 
-        });
-        await queryRunner.commitTransaction();
-        await queryRunner.release();
+        try {
+            await waitForBlockedStatement(dataSource);
+            await queryRunner.commitTransaction();
+        } finally {
+            await queryRunner.release();
+        }
 
         expect(await upserted).toMatchObject({ code: '1', stock: 1 });
         expect(await products.findOneBy({ name: 'a' })).toMatchObject({ code: '1', stock: 1 });
@@ -178,9 +238,17 @@ describe.each([
     it.runIf(isServer)('should replace a row its snapshot does not hold', async () => {
         await products.transaction(async (tx) => {
             await tx.findManyBy({});
-            await products.insert(products.create({ name: 'a', stock: 1 }));
+            await products.insert(products.create({
+                origin, 
+                name: 'a', 
+                stock: 1, 
+            }));
 
-            expect(await tx.upsert(tx.create({ name: 'a', stock: 2 }), { by })).toMatchObject({ stock: 2 });
+            expect(await tx.upsert(tx.create({
+                origin, 
+                name: 'a', 
+                stock: 2, 
+            }), { by })).toMatchObject({ stock: 2 });
         });
     });
 });

@@ -39,7 +39,7 @@ export class EntityRelationError extends EntityValidationError {
         this.relation = relation;
     }
 
-    override toJSON(): ReturnType<EntityValidationError['toJSON']> {
+    override toJSON(): ReturnType<EntityValidationError['toJSON']> & { relation?: string } {
         return { ...super.toJSON(), ...(this.relation ? { relation: this.relation } : {}) };
     }
 }

@@ -167,7 +167,7 @@ With a composite key (`primaryProperties: ['accountId', 'roleId']`), `findOneByI
 
 An unset (`null` or `undefined`) property of a unique key is read in two ways, as with `@repoly/typeorm`:
 
-- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset property never conflicts. `upsert` takes one of the keys in `by`, and inserts an entity that leaves a property of it unset.
+- `save`, `insert` and `seed` act like a SQL unique index: a key with an unset property never conflicts. `upsert` takes one of the keys in `by`, and inserts an entity that leaves a property of it unset, unless `defaults` has a value for it.
 - `checkUniqueness` compares unset properties as equal, and skips a key only when all of its properties are unset.
 
 ## Transactions
@@ -206,7 +206,7 @@ class ArticleRepository extends MemoryEntityRepository<Article> {
 ## Limits
 
 - **Nothing is persisted, and nothing is evicted.** The rows are held until you remove them or the process ends.
-- **`load` matters for `removeById` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update and no subscriber, and `save` does nothing for an entity that a write by id leaves out. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
+- **`load` matters for `removeById` and `removeManyBy` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update and no subscriber, and `save` does nothing for an entity that a write by id leaves out. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
 - **Every read scans the rows**, there is no index. A write scans them too, to check the keys.
 - **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. A query with groups or aggregates throws an `AdapterError`, as with `@repoly/typeorm`. Null sorts and text collates as rapiq orders it in memory, which differs per database.
 - **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid in a column other than the primary one misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.

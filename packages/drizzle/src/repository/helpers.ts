@@ -29,20 +29,26 @@ type DriverError = {
 };
 
 /**
- * The value of a key column that tells the entities of one statement apart:
- * its default when the entity leaves the property out. Two that leave it to an
- * SQL expression or a function may get the same value, so a constant stands for that one.
+ * The values of the key of an entity, where a property it leaves out counts as
+ * its default. Undefined when that is an SQL expression or a function, whose
+ * value is not known: not for the primary key, where it is a new one.
  */
-export function readKeyValue(column: PgColumn, value: unknown): unknown {
-    if (typeof value !== 'undefined' || column.primary) {
-        return value;
-    }
+export function readKey(columns: Record<string, PgColumn>, entity: ObjectLiteral, key: string[]): unknown[] | undefined {
+    const isUnknown = key.some((property) => {
+        const {
+            primary, 
+            defaultFn, 
+            default: value, 
+        } = columns[property]!;
 
-    if (column.defaultFn || is(column.default, SQL)) {
-        return 'default';
-    }
+        return typeof entity[property] === 'undefined' && !primary && (!!defaultFn || is(value, SQL));
+    });
 
-    return column.default;
+    return isUnknown ? undefined : key.map((property) => {
+        const { primary, default: value } = columns[property]!;
+
+        return typeof entity[property] === 'undefined' && !primary ? value : entity[property];
+    });
 }
 
 export function isUnset(value: unknown): value is null | undefined {

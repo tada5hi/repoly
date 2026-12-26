@@ -48,7 +48,7 @@ export type MemoryEntityRepositoryOptions<T extends ObjectLiteral = ObjectLitera
      * - `save`, `insert` and `seed` act as a SQL unique index: a key with an
      *   unset property never conflicts.
      * - `upsert` takes one of the keys in `by`, and inserts an entity that
-     *   leaves a property of it unset.
+     *   leaves a property of it unset, unless `defaults` has a value for it.
      * - `checkUniqueness` compares unset properties as equal and skips a key only
      *   when all of its properties are unset. It refuses a second row of one name
      *   without a scope, which the index lets through.

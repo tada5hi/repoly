@@ -94,8 +94,9 @@ import {
     buildKeyCondition,
     getKeyColumns,
     getUniqueProperties,
+    isInsertable,
     pickReplacedValues,
-    readKeyValues,
+    readStoredKey,
     replaceStoredEntity,
     upsertEntities,
 } from './upsert';
@@ -283,9 +284,11 @@ export abstract class TypeormEntityRepository<
             return [];
         }
 
-        if (this.isUpsertPlain) {
+        const isPlain = this.isUpsertPlain && entities.every((entity) => isInsertable(metadata, entity));
+
+        if (isPlain) {
             const columns = getKeyColumns(metadata, key);
-            const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readKeyValues(this.dataSource, columns, entity));
+            const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readStoredKey(this.dataSource, columns, entity));
 
             // one statement needs no transaction
             if (chunks.length === 1) {
@@ -1133,6 +1136,8 @@ export abstract class TypeormEntityRepository<
             !this.options.attributes &&
             // the statement can not count it up
             !this.repository.metadata.versionColumn &&
+            // `excluded` does not hold what an insert leaves out
+            this.repository.metadata.columns.every((column) => column.isInsert || !column.isUpdate) &&
             // it would match the row of another type of a single table inheritance
             !this.repository.metadata.discriminatorColumn &&
             this.saveRow === prototype.saveRow &&
@@ -1257,6 +1262,9 @@ export abstract class TypeormEntityRepository<
                 for (const entity of removable) {
                     await instance.beforeRemove(entity, instance.repository.manager);
                 }
+
+                // the hook may have changed the key: the row to remove stays the one it ran for
+                restores.forEach((restore) => restore());
 
                 await instance.repository.remove(removable, { chunk });
             }));

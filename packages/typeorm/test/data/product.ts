@@ -20,7 +20,14 @@ export class ProductEntity {
     @PrimaryGeneratedColumn('uuid')
     id!: string;
 
-    @Column({ type: 'varchar', length: 64 })
+    @Column({
+        type: 'varchar',
+        length: 64,
+        transformer: {
+            to: (value: unknown) => (typeof value === 'string' ? value.trim() : value),
+            from: (value: unknown) => value,
+        },
+    })
     name!: string;
 
     @Column({
@@ -55,6 +62,23 @@ export class ProductEntity {
 
     @Column({ type: 'int', default: 3 })
     stock!: number;
+
+    /** Set once, and required without a default. */
+    @Column({
+        type: 'varchar', 
+        length: 64, 
+        update: false, 
+    })
+    origin!: string;
+
+    /** Not written by an insert. */
+    @Column({
+        type: 'varchar',
+        length: 64,
+        nullable: true,
+        insert: false,
+    })
+    review!: string | null;
 
     @DeleteDateColumn()
     deletedAt!: Date | null;

@@ -332,6 +332,13 @@ describe('src/repository', () => {
             expect(split(['a', 'b', 'A', 'c', 'a'])).toEqual([['a', 'b'], ['A', 'c'], ['a']]);
             expect(split([1n, 1n])).toEqual([[1n], [1n]]);
             expect(split([1, '1'])).toEqual([[1], ['1']]);
+            expect(split([{ a: 1, b: { c: 1, d: 2 } }, { b: { d: 2, c: 1 }, a: 1 }])).toHaveLength(2);
+        });
+
+        it('should write an entity whose key is not known alone', () => {
+            const readKey = (value: string) => (value === '?' ? undefined : [value]);
+
+            expect(splitUpsertEntities(['a', '?', 'b', 'c', 'b', '?', '?'], 10, readKey)).toEqual([['a'], ['?'], ['b', 'c'], ['b'], ['?'], ['?']]);
         });
 
         it('should let an unset key equal none', () => {

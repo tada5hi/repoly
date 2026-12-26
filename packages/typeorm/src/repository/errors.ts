@@ -97,7 +97,8 @@ function findProperty(metadata: EntityMetadata, cause: unknown): string | undefi
 /**
  * The property of the relation whose foreign key was violated, by the name of
  * the constraint in the entity metadata. On a removal it is one of the entity that
- * refers. Undefined where the driver names none (sqlite), or one the metadata does not have.
+ * refers. Undefined where the driver names none (sqlite), or one the metadata
+ * does not have, or has for several relations: a name is unique per table only.
  */
 function findRelation(metadatas: EntityMetadata[], error: DriverError): string | undefined {
     const name = error.constraint ?? /CONSTRAINT `([^`]+)` FOREIGN KEY/.exec(error.message ?? '')?.[1];
@@ -106,10 +107,12 @@ function findRelation(metadatas: EntityMetadata[], error: DriverError): string |
         return undefined;
     }
 
-    return metadatas
+    const paths = new Set(metadatas
         .flatMap((metadata) => metadata.relations)
-        .find((relation) => relation.foreignKeys.some((foreignKey) => foreignKey.name === name))
-        ?.propertyPath;
+        .filter((relation) => relation.foreignKeys.some((foreignKey) => foreignKey.name === name))
+        .map((relation) => relation.propertyPath));
+
+    return paths.size === 1 ? [...paths][0] : undefined;
 }
 
 export function isDeadlockError(error: unknown): boolean {

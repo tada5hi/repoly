@@ -35,7 +35,7 @@ export class EntityValidationError extends EntityError {
         this.property = property;
     }
 
-    override toJSON(): ReturnType<EntityError['toJSON']> {
+    override toJSON(): ReturnType<EntityError['toJSON']> & { property?: string } {
         return { ...super.toJSON(), ...(this.property ? { property: this.property } : {}) };
     }
 }

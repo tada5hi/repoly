@@ -50,14 +50,35 @@ function readKeyValue(dataSource: DataSource, column: ColumnMetadata, entity: Ob
 }
 
 /**
- * The values that tell the entities of one statement apart. Two that leave a
- * property to the same SQL expression may get the same value, so it stands for one.
+ * The key of an entity as it is stored, to tell the entities of one statement
+ * apart. Undefined when the entity leaves a property of it to an SQL
+ * expression, whose value is not known.
  */
-export function readKeyValues(dataSource: DataSource, columns: ColumnMetadata[], entity: ObjectLiteral): unknown[] {
-    return columns.map((column) => readKeyValue(dataSource, column, entity) ?? (
-        typeof column.default === 'function' && !column.isPrimary && typeof column.getEntityValue(entity) === 'undefined' ?
-            column.default() :
-            undefined
+export function readStoredKey(dataSource: DataSource, columns: ColumnMetadata[], entity: ObjectLiteral): unknown[] | undefined {
+    const isUnknown = columns.some((column) => (
+        typeof column.default === 'function' && !column.isPrimary && typeof column.getEntityValue(entity) === 'undefined'
+    ));
+
+    return isUnknown ? undefined : columns.map((column) => {
+        const value = readKeyValue(dataSource, column, entity);
+
+        return isUnset(value) ? value : dataSource.driver.preparePersistentValue(value, column);
+    });
+}
+
+/**
+ * Whether an INSERT may take the entity: it is refused without a column no
+ * update writes, before the conflict is seen that would keep the stored value.
+ */
+export function isInsertable(metadata: EntityMetadata, entity: ObjectLiteral): boolean {
+    return metadata.columns.every((column) => (
+        column.isUpdate ||
+        column.isNullable ||
+        column.isGenerated ||
+        column.isCreateDate ||
+        column.isVirtualProperty ||
+        !isUnset(column.default) ||
+        !isUnset(column.getEntityValue(entity))
     ));
 }
 
@@ -94,7 +115,6 @@ function isReplaced(column: ColumnMetadata, key: string[]): boolean {
         !isManaged &&
         !isComputed &&
         !isUnnamed &&
-        column.isInsert &&
         column.isUpdate;
 }
 
@@ -123,6 +143,11 @@ export async function upsertEntities<T extends ObjectLiteral>(
         .orUpdate(replaced.length > 0 ? replaced : keyNames, keyNames)
         .returning(read.map((column) => column.propertyPath))
         .execute();
+
+    // one a trigger skipped is not answered, and the others can not be told apart by their position
+    if (raw.length !== entities.length) {
+        throw new Error(`A row of ${metadata.name} is not stored after its upsert.`);
+    }
 
     // not `generatedMaps`: typeorm leaves the values there as the driver reads them
     return raw.map((row: ObjectLiteral) => {

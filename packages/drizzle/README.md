@@ -148,7 +148,7 @@ class ArticleRepository extends DrizzleEntityRepository<Article> {
 
 - **Postgres only.** Constraints, row locks and error codes are read the postgres way.
 - **No attribute store, no key resolvers, and one hook** (`beforeRemove`, see [Hooks](#hooks)). The others are features of `@repoly/typeorm`, not of the contract.
-- **`load` matters for `removeById` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update, Drizzle has no subscriber, and `save` does nothing for an entity that a write by id leaves out, so both values run the same single `UPDATE`. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
+- **`load` matters for `removeById` and `removeManyBy` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update, Drizzle has no subscriber, and `save` does nothing for an entity that a write by id leaves out, so both values run the same single `UPDATE`. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
 - **A relation object is not written.** `create({ group: { id } })` stores no reference: set `groupId`.
 - **Entities are plain objects**, not instances of a class.
 
