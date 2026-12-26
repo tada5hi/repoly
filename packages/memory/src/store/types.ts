@@ -35,8 +35,18 @@ export type MemoryEntityDefinition = {
     references: MemoryEntityReference[],
 };
 
+/** The last write of a transaction to a row. */
+export type RowWrite = {
+    /** Null for a removed row. */
+    row: ObjectLiteral | null,
+    /** Whether it was removed and inserted again: it is the last row then. */
+    isMoved: boolean,
+};
+
 export type LockWaiter = {
     transaction: MemoryTransaction,
+    /** What the statement that waits runs in. */
+    scope: TransactionScope,
     lock: Lock,
     mode: LockMode,
     resolve: () => void,

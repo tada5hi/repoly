@@ -10,7 +10,7 @@ import { isEqual } from 'smob';
 import { isSameKey } from './helpers';
 import { LockTable } from './lock-table';
 import { MemoryTransaction } from './transaction';
-import type { MemoryEntityDefinition, MemoryEntityReference } from './types';
+import type { MemoryEntityDefinition, MemoryEntityReference, RowWrite } from './types';
 
 /** What the repositories of a store share: the committed rows, the definitions and the locks. */
 export class StoreState {
@@ -109,9 +109,13 @@ export class StoreState {
 
     private applyWrites(
         table: Map<string, ObjectLiteral>,
-        writes: Map<string, ObjectLiteral | null>,
+        writes: Map<string, RowWrite>,
     ): Map<string, ObjectLiteral> {
-        for (const [key, row] of writes) {
+        for (const [key, { row, isMoved }] of writes) {
+            if (isMoved) {
+                table.delete(key);
+            }
+
             if (row) {
                 table.set(key, row);
             } else {

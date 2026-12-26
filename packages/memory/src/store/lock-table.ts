@@ -9,7 +9,7 @@ import { EntityDeadlockError } from 'repoly';
 import type { LockMode } from './constants';
 import { LOCK_CONFLICTS } from './constants';
 import type { MemoryTransaction } from './transaction';
-import type { Lock, LockWaiter } from './types';
+import type { Lock, LockWaiter, TransactionScope } from './types';
 
 /**
  * The locks of a store, each held until its transaction ends.
@@ -51,7 +51,8 @@ export class LockTable {
      * @throws EntityDeadlockError when a holder waits for the transaction,
      * which is aborted by it.
      */
-    async wait(transaction: MemoryTransaction, name: string, mode: LockMode): Promise<void> {
+    async wait(scope: TransactionScope, name: string, mode: LockMode): Promise<void> {
+        const { transaction } = scope;
         const lock = this.locks.get(name)!;
         const {
             promise, 
@@ -60,6 +61,7 @@ export class LockTable {
         } = Promise.withResolvers<void>();
         const waiter: LockWaiter = {
             transaction,
+            scope,
             lock,
             mode,
             resolve,
@@ -87,6 +89,19 @@ export class LockTable {
         }
 
         transaction.locks.clear();
+    }
+
+    /**
+     * Give up what the calls of an ended savepoint still wait for: the
+     * transaction goes on without them, and would seem to wait. It keeps the
+     * locks it holds.
+     */
+    abandon(scope: TransactionScope, reason: unknown): void {
+        const isWithin = (current: TransactionScope | undefined): boolean => (
+            !!current && (current === scope || isWithin(current.parent))
+        );
+
+        this.rejectWaiters(scope.transaction, reason, (waiter) => isWithin(waiter.scope));
     }
 
     private grantWaiters(lock: Lock): void {
@@ -153,8 +168,12 @@ export class LockTable {
             .map(([holder]) => holder);
     }
 
-    private rejectWaiters(transaction: MemoryTransaction, reason: unknown): void {
-        for (const waiter of [...transaction.waiters]) {
+    private rejectWaiters(
+        transaction: MemoryTransaction,
+        reason: unknown,
+        filter: (waiter: LockWaiter) => boolean = () => true,
+    ): void {
+        for (const waiter of [...transaction.waiters].filter(filter)) {
             this.dequeue(waiter);
             waiter.reject(reason);
         }

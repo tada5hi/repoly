@@ -9,6 +9,11 @@ import type { ObjectLiteral } from 'repoly';
 
 /** A value as JSON can tell it from any other: the order of the keys of an object does not matter. */
 function encodeValue(value: unknown): unknown {
+    // JSON has none in a list, and writes null
+    if (typeof value === 'undefined') {
+        return { undefined: null };
+    }
+
     if (value instanceof Date) {
         return { date: value.getTime() };
     }

@@ -562,6 +562,54 @@ describe('src/store (transactions)', () => {
         });
     });
 
+    it('should put a row that is removed and inserted again behind the others, also after a rollback', async () => {
+        const order = () => runs.getAll().map(({ id }) => id);
+
+        await runs.transaction(async (tx) => {
+            await tx.removeById('r1');
+            await tx.insert({ id: 'r3', name: 'r3' });
+            await tx.insert({ id: 'r1', name: 'r1' });
+            await tx.insert({ id: 'r4', name: 'r4' });
+
+            await expect(tx.transaction(async (nested) => {
+                await nested.removeById('r1');
+                await nested.insert({ id: 'r1', name: 'r1' });
+
+                throw new Error('undo');
+            }, { join: false })).rejects.toThrow('undo');
+
+            await tx.updateById('r3', { name: 'updated' });
+            expect(tx.getAll().map(({ id }) => id)).toEqual(['r2', 'r3', 'r1', 'r4']);
+        });
+
+        expect(order()).toEqual(['r2', 'r3', 'r1', 'r4']);
+    });
+
+    it('should not count a call an ended savepoint left behind as a wait of the transaction', async () => {
+        const other = await open((tx) => tx.updateById('r2', { name: 'other' }));
+        let isOtherBlocked: Promise<unknown> | undefined;
+
+        await runs.transaction(async (tx) => {
+            await tx.updateById('r1', { name: 'mine' });
+
+            await expect(tx.transaction(async (nested) => {
+                nested.updateById('r2', { name: 'left behind' }).catch(() => undefined);
+                await isPending(Promise.resolve());
+
+                throw new Error('undo');
+            }, { join: false })).rejects.toThrow('undo');
+
+            // no cycle: the transaction waits for nothing any more
+            isOtherBlocked = other.tx.updateById('r1', { name: 'other too' });
+            isOtherBlocked.catch(() => undefined);
+            expect(await isPending(isOtherBlocked)).toBe(true);
+        });
+
+        expect(await isOtherBlocked).toBe(true);
+        await other.commit();
+        expect(runs.getAll().map(({ name }) => name)).toEqual(['other too', 'other']);
+    });
+
     describe('keys', () => {
         it('should refuse an entity without a primary property', () => {
             expect(() => new MemoryEntityRepository({
@@ -569,6 +617,15 @@ describe('src/store (transactions)', () => {
                 entity: 'log',
                 primaryProperties: [],
             })).toThrow(TypeError);
+        });
+
+        it('should tell undefined and null inside of a structured key apart', async () => {
+            const repository = new MemoryEntityRepository<{ id: unknown[] }>({ store: new MemoryStore(), entity: 'list' });
+
+            await repository.insert({ id: [null] });
+            await repository.insert({ id: [undefined] });
+
+            expect(repository.getAll()).toEqual([{ id: [null] }, { id: [undefined] }]);
         });
 
         it('should refuse a row without its key at once, also while another transaction caught the same', async () => {

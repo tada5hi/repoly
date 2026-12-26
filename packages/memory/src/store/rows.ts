@@ -124,7 +124,7 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
                     throw e;
                 }
 
-                await this.state.locks.wait(this.getTransaction(), e.lock, e.mode);
+                await this.state.locks.wait(this.binding.scope, e.lock, e.mode);
             }
         }
     }
@@ -195,6 +195,7 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
             throw e;
         } finally {
             scope.isEnded = true;
+            this.state.locks.abandon(scope, new TypeError('The transaction ended before the call got its lock.'));
         }
     }
 

@@ -252,11 +252,11 @@ For one of your own, implement `IEntityRepository` and pass what a caller hands 
 - `resolveUpsertKey(by, primaryProperties, uniqueProperties)` answers the key of an `upsert`, and refuses one that is not declared. `splitUpsertEntities(entities, size, readKey)` splits an `upsertMany` into statements that name no key twice.
 - `defineEntityQuery(query)` does the same for the input of `findMany`.
 - `dropUnmatchableIds(filters, primaryProperty, isId)` drops the ids no row can have, and answers `undefined` when nothing can match.
-- `resolveMergeData(data, options, primaryProperties)` answers what `merge` applies.
+- `resolveMergeData(data, options, primaryProperties)` answers what `merge` applies. Leave out what is still `undefined` in it: every such property by default, a primary one with `clear`.
 - `resolveChunkSize(options)` answers the chunk size of a `saveMany` or `removeMany`, and refuses one that is no positive integer.
 - `resolveEntityPatch(patch, isProperty)` answers the properties an `updateById` sets, without the ones that are `undefined`. It refuses a path, `__proto__`, a function as a value, and every property your `isProperty` does not know as a stored one an update may set (not the primary one).
 
-Throw `EntityConflictError` for a taken key and `EntityRelationError` for a missing relation and for a removal the store refuses because the entity is still referred to. The contract suite of this repository (`packages/core/test/contract`) runs against every implementation in it. It is not published.
+Throw `EntityConflictError` for a taken key and `EntityRelationError` for a missing relation and for a removal the store refuses because the entity is still referred to. Run the contract suite of [@repoly/test-kit](https://github.com/tada5hi/repoly/tree/master/packages/test-kit) against it, as the implementations of this repository do.
 
 ## Errors
 

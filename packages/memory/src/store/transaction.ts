@@ -6,19 +6,18 @@
  */
 
 import type { ObjectLiteral } from 'repoly';
-import type { Lock, LockWaiter } from './types';
+import type { Lock, LockWaiter, RowWrite } from './types';
 
 type LogEntry = {
     entity: string,
     key: string,
-    /** What the transaction had written before, undefined when nothing. */
-    previous: ObjectLiteral | null | undefined,
+    row: ObjectLiteral | null,
 };
 
 /** The writes and the locks of one transaction of a store. */
 export class MemoryTransaction {
-    /** By entity and row key, null for a removed row. */
-    readonly writes = new Map<string, Map<string, ObjectLiteral | null>>();
+    /** By entity and row key. */
+    readonly writes = new Map<string, Map<string, RowWrite>>();
 
     /** The locks it holds. */
     readonly locks = new Set<Lock>();
@@ -41,19 +40,12 @@ export class MemoryTransaction {
     }
 
     write(entity: string, key: string, row: ObjectLiteral | null): void {
-        let writes = this.writes.get(entity);
-
-        if (!writes) {
-            writes = new Map();
-            this.writes.set(entity, writes);
-        }
-
         this.log.push({
             entity, 
             key, 
-            previous: writes.get(key), 
+            row, 
         });
-        writes.set(key, row);
+        this.apply(entity, key, row);
     }
 
     /** The point `undo` goes back to. */
@@ -62,18 +54,34 @@ export class MemoryTransaction {
     }
 
     undo(mark: number): void {
-        for (const {
+        if (this.log.splice(mark).length === 0) {
+            return;
+        }
+
+        this.writes.clear();
+        this.log.forEach(({
             entity, 
             key, 
-            previous, 
-        } of this.log.splice(mark).reverse()) {
-            const writes = this.writes.get(entity)!;
+            row, 
+        }) => this.apply(entity, key, row));
+    }
 
-            if (typeof previous === 'undefined') {
-                writes.delete(key);
-            } else {
-                writes.set(key, previous);
-            }
+    private apply(entity: string, key: string, row: ObjectLiteral | null): void {
+        let writes = this.writes.get(entity);
+
+        if (!writes) {
+            writes = new Map();
+            this.writes.set(entity, writes);
         }
+
+        const previous = writes.get(key);
+        const isReinserted = !!row && previous?.row === null;
+
+        if (isReinserted) {
+            // behind the rows inserted since
+            writes.delete(key);
+        }
+
+        writes.set(key, { row, isMoved: isReinserted || !!previous?.isMoved });
     }
 }
