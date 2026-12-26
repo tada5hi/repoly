@@ -9,6 +9,7 @@ export const ENTITY_ERROR_INSTANCE = Symbol.for('repoly/EntityError');
 
 export enum EntityErrorCode {
     CONFLICT = 'ENTITY_CONFLICT',
+    DEADLOCK = 'ENTITY_DEADLOCK',
     NOT_FOUND = 'ENTITY_NOT_FOUND',
     RELATION = 'ENTITY_RELATION',
     VALIDATION = 'ENTITY_VALIDATION',

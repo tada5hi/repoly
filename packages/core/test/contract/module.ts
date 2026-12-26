@@ -1015,6 +1015,249 @@ export function defineEntityRepositoryContractSuite(options: EntityRepositoryCon
             });
         });
 
+        describe('upsert', () => {
+            it('should insert an entity that is not stored and answer it as it is stored', async () => {
+                const data = buildData();
+                const { id, name } = data;
+
+                expect(await repository.upsert(repository.create({ id, name }))).toEqual(data);
+                expect(await repository.findOneById(id)).toEqual(data);
+            });
+
+            it('should generate a missing id and leave the entity it is handed as it was', async () => {
+                const entity = Object.freeze(repository.create({ name: 'foo' }));
+
+                const stored = await repository.upsert(entity);
+
+                expect(isUUID(stored.id)).toBe(true);
+                expect(entity.id).toBeUndefined();
+                expect(await repository.findManyBy({})).toEqual([stored]);
+            });
+
+            it('should replace the row of the primary key, also what the entity leaves out', async () => {
+                const { id } = await store({ scopeId: 'a', value: 'old' });
+                const other = await store({ name: 'other' });
+
+                const stored = await repository.upsert(repository.create({
+                    id, 
+                    name: 'bar', 
+                    value: undefined, 
+                }));
+
+                expect(stored).toEqual({
+                    id,
+                    name: 'bar',
+                    scopeId: null,
+                    value: null,
+                });
+                expect(await repository.findOneById(id)).toEqual(stored);
+                expect(await repository.findOneById(other.id)).toEqual(other);
+            });
+
+            it('should replace the row of a unique key, which keeps its id', async () => {
+                const { id } = await store({ scopeId: 'a', value: 'old' });
+
+                const stored = await repository.upsert(
+                    repository.create(buildData({ scopeId: 'a', value: 'new' })),
+                    { by: ['scopeId', 'name'] },
+                );
+
+                expect(stored).toEqual({
+                    id,
+                    name: 'foo',
+                    scopeId: 'a',
+                    value: 'new',
+                });
+                expect(await repository.findManyBy({})).toEqual([stored]);
+            });
+
+            it('should insert an entity that leaves a property of the unique key unset', async () => {
+                await store();
+
+                await repository.upsert(repository.create(buildData()), { by: ['name', 'scopeId'] });
+
+                expect(await repository.findManyBy({})).toHaveLength(2);
+            });
+
+            it('should throw when another key is taken, by an insert and by a replacement', async () => {
+                const taken = await store({ scopeId: 'a' });
+                const other = await store({ name: 'bar', scopeId: 'a' });
+
+                for (const id of [randomUUID(), other.id]) {
+                    await expect(repository.upsert(repository.create(buildData({ id, scopeId: 'a' }))))
+                        .rejects.toBeInstanceOf(EntityConflictError);
+                }
+
+                // the row of the id has another name
+                await expect(repository.upsert(
+                    repository.create(buildData({
+                        id: taken.id, 
+                        name: 'new', 
+                        scopeId: 'a', 
+                    })),
+                    { by: ['name', 'scopeId'] },
+                )).rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await repository.findOneById(taken.id)).toEqual(taken);
+                expect(await repository.findOneById(other.id)).toEqual(other);
+            });
+
+            it.each([[['name']], [['name', 'scopeId', 'value']], [['name', 'name']], [['unknown']], [[]]])('should refuse to match by %s', async (by) => {
+                const entity = repository.create(buildData());
+
+                await expect(repository.upsert(entity, { by: by as 'name'[] })).rejects.toThrow(TypeError);
+                await expect(repository.upsertMany([], { by: by as 'name'[] })).rejects.toThrow(TypeError);
+                expect(await repository.findManyBy({})).toEqual([]);
+            });
+
+            it('should store one row for parallel calls with one key', async () => {
+                const stored = await Promise.all(['1', '2', '3', '4'].map((value) => repository.upsert(
+                    repository.create(buildData({ scopeId: 'a', value })),
+                    { by: ['name', 'scopeId'] },
+                )));
+
+                expect(new Set(stored.map((entity) => entity.id)).size).toBe(1);
+                expect(await repository.findManyBy({})).toHaveLength(1);
+            });
+
+            it('should write in a transaction, and undo it with that', async () => {
+                const data = await store({ scopeId: 'a', value: 'old' });
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    await tx.upsert(tx.create({ ...data, value: 'new' }));
+                    await tx.upsert(tx.create(buildData({ name: 'bar' })));
+
+                    expect((await tx.findOneById(data.id))?.value).toBe('new');
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+        });
+
+        describe('upsertMany', () => {
+            it('should insert and replace entities, and answer them in their order', async () => {
+                const { id } = await store({ scopeId: 'a', value: 'old' });
+
+                const stored = await repository.upsertMany([
+                    repository.create(buildData({ name: 'x', scopeId: 'a' })),
+                    repository.create(buildData({ scopeId: 'a', value: 'new' })),
+                    repository.create({ name: 'y' }),
+                ], { by: ['name', 'scopeId'] });
+
+                expect(stored.map((entity) => entity.name)).toEqual(['x', 'foo', 'y']);
+                expect(stored[1]).toEqual({
+                    id,
+                    name: 'foo',
+                    scopeId: 'a',
+                    value: 'new',
+                });
+                expect(ids(await repository.findManyBy({}))).toEqual(ids(stored));
+            });
+
+            it('should let the last entity of a key win', async () => {
+                const stored = await repository.upsertMany(['1', '2', '3'].map((value) => (
+                    repository.create(buildData({ scopeId: 'a', value }))
+                )), { by: ['name', 'scopeId'] });
+
+                expect(new Set(ids(stored)).size).toBe(1);
+                expect(await repository.findManyBy({})).toEqual([stored[2]]);
+            });
+
+            it('should store none when one is refused', async () => {
+                const taken = await store({ scopeId: 'a' });
+
+                await expect(repository.upsertMany([
+                    repository.create(buildData({ name: 'bar' })),
+                    repository.create(buildData({ scopeId: 'a' })),
+                ], { chunkSize: 1 })).rejects.toBeInstanceOf(EntityConflictError);
+
+                expect(await repository.findManyBy({})).toEqual([taken]);
+            });
+
+            it('should write more entities than a chunk holds', async () => {
+                const entities = Array.from({ length: 5 }, (_, index) => repository.create(buildData({ name: `${index}` })));
+
+                expect(await repository.upsertMany(entities, { chunkSize: 2 })).toEqual(entities);
+                expect(await repository.findManyBy({})).toHaveLength(5);
+            });
+
+            it('should do nothing without an entity', async () => {
+                expect(await repository.upsertMany([])).toEqual([]);
+            });
+
+            it.each([0, -1, 1.5, NaN])('should refuse the chunk size %s', async (chunkSize) => {
+                await expect(repository.upsertMany([], { chunkSize })).rejects.toThrow(TypeError);
+            });
+        });
+
+        describe('removeManyBy', () => {
+            it('should remove the rows that match, and answer how many', async () => {
+                await store({ name: 'a', scopeId: 'x' });
+                await store({ name: 'b', scopeId: 'x' });
+
+                const kept = await store({ name: 'c', scopeId: 'y' });
+
+                expect(await repository.removeManyBy({ scopeId: 'x' })).toBe(2);
+                expect(await repository.removeManyBy({ scopeId: 'x' })).toBe(0);
+                expect(await repository.findManyBy({})).toEqual([kept]);
+            });
+
+            it('should match by a built condition, with and without a read', async () => {
+                await store({ name: 'a', scopeId: 'x' });
+                await store({ name: 'b', scopeId: 'x' });
+
+                const kept = await store({ name: 'c', scopeId: 'x' });
+
+                expect(await repository.removeManyBy(or(eq('name', 'a'), eq('name', 'z')), { load: false })).toBe(1);
+                expect(await repository.removeManyBy(and(eq('scopeId', 'x'), lt('name', 'c')))).toBe(1);
+                expect(await repository.findManyBy({})).toEqual([kept]);
+            });
+
+            it('should match an unset property', async () => {
+                await store({ name: 'a' });
+
+                const kept = await store({ name: 'b', scopeId: 'x' });
+
+                expect(await repository.removeManyBy({ scopeId: null })).toBe(1);
+                expect(await repository.findManyBy({})).toEqual([kept]);
+            });
+
+            it('should refuse a condition that names nothing', async () => {
+                const data = await store();
+
+                for (const where of [{}, and(), and(and(), and()), defineFilters({}), { name: undefined }, or()]) {
+                    await expect(repository.removeManyBy(where)).rejects.toThrow(TypeError);
+                    await expect(repository.removeManyBy(where, { load: false })).rejects.toThrow(TypeError);
+                }
+
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+
+            it('should remove nothing by an id no row can have', async () => {
+                await store();
+
+                expect(await repository.removeManyBy({ id: 'foo' })).toBe(0);
+                expect(await repository.findManyBy({})).toHaveLength(1);
+            });
+
+            it('should undo the removal when the transaction fails', async () => {
+                const data = await store();
+                const error = new Error('foo');
+
+                await expect(repository.transaction(async (tx) => {
+                    expect(await tx.removeManyBy({ name: 'foo' })).toBe(1);
+                    expect(await tx.findManyBy({})).toEqual([]);
+
+                    throw error;
+                })).rejects.toBe(error);
+
+                expect(await repository.findManyBy({})).toEqual([data]);
+            });
+        });
+
         describe('updateById', () => {
             it('should set the properties of the patch and leave the others', async () => {
                 const data = await store({ scopeId: 'a', value: 'old' });

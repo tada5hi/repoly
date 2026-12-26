@@ -155,6 +155,59 @@ export function defineEntityFilters<T extends ObjectLiteral = ObjectLiteral>(
     return filters;
 }
 
+/** Whether a condition is true for every row: an AND that holds nothing but such ANDs. */
+function isUnconditional(condition: ICondition): boolean {
+    return isFilters(condition, FilterCompoundOperator.AND) && condition.value.every((child) => isUnconditional(child));
+}
+
+/**
+ * The filters of a `removeManyBy` of the contract, for an implementation of
+ * it: the ones of `defineEntityFilters`, refused when they name no condition.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError as `defineEntityFilters`, and when the input matches
+ * every row for lack of a condition.
+ */
+export function defineEntityRemovalFilters<T extends ObjectLiteral = ObjectLiteral>(
+    where: FiltersBuildInput<T> | ICondition,
+): IFilters {
+    const filters = defineEntityFilters<T>(where);
+
+    if (isUnconditional(filters)) {
+        throw new TypeError('The condition of a removal is empty.');
+    }
+
+    return filters;
+}
+
+/**
+ * The key an `upsert` matches a stored entity by, the primary key without a
+ * `by`. The order of the properties does not matter.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ *
+ * @throws TypeError when `by` is neither the primary key nor a unique key.
+ */
+export function resolveUpsertKey(
+    by: string[] | undefined,
+    primaryProperties: readonly string[],
+    uniqueProperties: readonly (readonly string[])[],
+): string[] {
+    const keys = [primaryProperties, ...uniqueProperties].filter((key) => key.length > 0);
+    const key = typeof by === 'undefined' ?
+        keys.find((el) => el === primaryProperties) :
+        keys.find((el) => el.length === by.length && el.every((property) => by.includes(property)));
+
+    if (!key) {
+        throw new TypeError(by ?
+            `The properties ${by.join(', ') || '(none)'} are no declared key of the entity.` :
+            'The entity has no primary key.');
+    }
+
+    return [...key];
+}
+
 /**
  * The query of a `findMany` of the contract, for an implementation of it. The
  * filters of a build input are checked by `defineEntityFilters`, a ready query
@@ -269,7 +322,7 @@ export function dropUnmatchableIds(
 const CHUNK_SIZE_MAX = 900;
 
 /**
- * The most rows `saveMany` and `removeMany` write per statement, 900 for a
+ * The most rows `saveMany`, `removeMany` and `upsertMany` write per statement, 900 for a
  * larger option.
  *
  * Meant for implementers of `IEntityRepository`.
@@ -282,6 +335,67 @@ export function resolveChunkSize({ chunkSize = 500 }: EntityRepositoryChunkOptio
     }
 
     return Math.min(chunkSize, CHUNK_SIZE_MAX);
+}
+
+/** The values of a key as text. The same for a number and its text, and for an object whatever the order of its keys. */
+function encodeKey(values: unknown[]): string {
+    return JSON.stringify(values, (_, value) => {
+        if (typeof value === 'bigint' || typeof value === 'number') {
+            return `${value}`;
+        }
+
+        return isObject(value) && !Array.isArray(value) ?
+            Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) :
+            value;
+    }).toLowerCase();
+}
+
+/**
+ * The entities of an `upsertMany`, in their order, as the statements that
+ * write them: each holds at most `size` entities and none twice of one key,
+ * which a database refuses in one statement (postgres). So the last entity
+ * of a key is written last. Text is folded: an equal key of another case may be one
+ * to the database (a uuid, a collation), as the number and the text of a bigint are, and one statement more does no harm.
+ *
+ * `readKey` answers the values of the key. One with an unset value equals
+ * none. Undefined for a key that is not known before the write (a default the
+ * database computes): it may equal any other one, so its entity is written alone.
+ *
+ * Meant for implementers of `IEntityRepository`.
+ */
+export function splitUpsertEntities<T>(entities: T[], size: number, readKey: (entity: T) => unknown[] | undefined): T[][] {
+    const output: T[][] = [];
+    let keys = new Set<string>();
+    let isAlone = false;
+
+    for (const entity of entities) {
+        const values = readKey(entity);
+
+        if (!values || isAlone) {
+            isAlone = !values;
+            output.push([entity]);
+            keys = new Set(values ? [encodeKey(values)] : []);
+
+            continue;
+        }
+
+        const isUnset = values.some((value) => value === null || typeof value === 'undefined');
+        const key = encodeKey(values);
+        const current = output.at(-1);
+
+        if (!current || current.length >= size || (!isUnset && keys.has(key))) {
+            output.push([entity]);
+            keys = new Set();
+        } else {
+            current.push(entity);
+        }
+
+        if (!isUnset) {
+            keys.add(key);
+        }
+    }
+
+    return output;
 }
 
 /**

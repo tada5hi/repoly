@@ -9,6 +9,7 @@ import type { Datamodel } from '@rapiq/adapter-drizzle';
 import type { ObjectLiteral } from 'repoly';
 import type { AnyRelations } from 'drizzle-orm';
 import {
+    SQL,
     entityKind,
     getColumns,
     is,
@@ -18,9 +19,37 @@ import type { PgColumn } from 'drizzle-orm/pg-core';
 import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
 import type { TableDescription, TableReference } from './types';
 
-const UNIQUE_VIOLATION_CODE = '23505';
+/** What a write that postgres refused broke, as far as its error says. */
+type DriverError = {
+    /** The SQLSTATE. */
+    code: string,
+    table?: string,
+    column?: string,
+    constraint?: string,
+};
 
-const FOREIGN_KEY_VIOLATION_CODE = '23503';
+/**
+ * The values of the key of an entity, where a property it leaves out counts as
+ * its default. Undefined when that is an SQL expression or a function, whose
+ * value is not known: not for the primary key, where it is a new one.
+ */
+export function readKey(columns: Record<string, PgColumn>, entity: ObjectLiteral, key: string[]): unknown[] | undefined {
+    const isUnknown = key.some((property) => {
+        const {
+            primary, 
+            defaultFn, 
+            default: value, 
+        } = columns[property]!;
+
+        return typeof entity[property] === 'undefined' && !primary && (!!defaultFn || is(value, SQL));
+    });
+
+    return isUnknown ? undefined : key.map((property) => {
+        const { primary, default: value } = columns[property]!;
+
+        return typeof entity[property] === 'undefined' && !primary ? value : entity[property];
+    });
+}
 
 export function isUnset(value: unknown): value is null | undefined {
     return value === null || typeof value === 'undefined';
@@ -163,13 +192,13 @@ export function pickDefined(data: ObjectLiteral): ObjectLiteral {
     return Object.fromEntries(Object.entries(data).filter(([, value]) => typeof value !== 'undefined'));
 }
 
-/** The SQLSTATE of a driver error, which drizzle wraps. */
-export function readErrorCode(error: unknown): string | undefined {
+/** The error of the driver, which drizzle wraps. */
+export function readDriverError(error: unknown): DriverError | undefined {
     let current = error;
 
     while (Error.isError(current)) {
         if ('code' in current && typeof current.code === 'string') {
-            return current.code;
+            return current as unknown as DriverError;
         }
 
         current = current.cause;
@@ -178,11 +207,44 @@ export function readErrorCode(error: unknown): string | undefined {
     return undefined;
 }
 
-export function isUniqueViolationError(error: unknown): boolean {
-    return readErrorCode(error) === UNIQUE_VIOLATION_CODE;
+export function readErrorCode(error: unknown): string | undefined {
+    return readDriverError(error)?.code;
 }
 
-/** A reference to a row that does not exist, or the removal of a row that is still referred to. */
-export function isForeignKeyViolationError(error: unknown): boolean {
-    return readErrorCode(error) === FOREIGN_KEY_VIOLATION_CODE;
+/** The property of a column the error names, undefined for one of another table (a hook wrote there). */
+export function findErrorProperty(table: PgTable, { table: tableName, column }: DriverError): string | undefined {
+    if (!column || tableName !== getTableConfig(table).name) {
+        return undefined;
+    }
+
+    return Object.entries(getTableColumns(table)).find(([, { name }]) => name === column)?.[0];
+}
+
+/** The longest identifier of postgres, which cuts off the rest of a constraint name. */
+const IDENTIFIER_LENGTH_MAX = 63;
+
+/**
+ * The relation of the foreign key the error names, by the name drizzle gives
+ * the constraint. The error names the table that refers, for a refused
+ * removal too. Undefined for a constraint the definition does not know, or one
+ * without a relation.
+ */
+export function findErrorRelation(relations: AnyRelations, { table: tableName, constraint }: DriverError): string | undefined {
+    for (const name of Object.keys(relations)) {
+        const table = getTable(relations, name);
+        const { name: ownName, foreignKeys } = getTableConfig(table);
+        const foreignKey = ownName === tableName ?
+            foreignKeys.find((key) => key.getName().slice(0, IDENTIFIER_LENGTH_MAX) === constraint) :
+            undefined;
+
+        if (foreignKey) {
+            const properties = toProperties(table, foreignKey.reference().columns);
+
+            return getReferences(relations, name)
+                .find((reference) => isSameKey(reference.properties.map(([source]) => source), properties))
+                ?.relation;
+        }
+    }
+
+    return undefined;
 }

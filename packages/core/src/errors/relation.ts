@@ -6,7 +6,7 @@
  */
 
 import { EntityErrorCode } from './constants';
-import type { EntityErrorOptions } from './types';
+import type { EntityRelationErrorOptions } from './types';
 import { EntityValidationError } from './validation';
 
 /**
@@ -17,12 +17,29 @@ import { EntityValidationError } from './validation';
 export class EntityRelationError extends EntityValidationError {
     protected static override readonly code: EntityErrorCode = EntityErrorCode.RELATION;
 
-    constructor(input: string | EntityErrorOptions = {}) {
-        const { entity = 'entity', ...options } = typeof input === 'string' ? { message: input } : input;
+    /**
+     * The property of the relation that does not hold, undefined when it is
+     * not known. On a refused removal it is the one of the entity that still
+     * refers to the removed one.
+     */
+    readonly relation: string | undefined;
+
+    constructor(input: string | EntityRelationErrorOptions = {}) {
+        const {
+            entity = 'entity', 
+            relation, 
+            ...options 
+        } = typeof input === 'string' ? { message: input } : input;
 
         super({
             ...options,
             message: options.message ?? `A relation of the ${entity} does not hold.`,
         });
+
+        this.relation = relation;
+    }
+
+    override toJSON(): ReturnType<EntityValidationError['toJSON']> & { relation?: string } {
+        return { ...super.toJSON(), ...(this.relation ? { relation: this.relation } : {}) };
     }
 }

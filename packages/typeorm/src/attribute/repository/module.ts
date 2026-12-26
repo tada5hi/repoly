@@ -7,7 +7,7 @@
 
 import type { FiltersBuildInput, ICondition } from '@rapiq/core';
 import { and, eq } from '@rapiq/core';
-import type { EntityRepositoryByIdOptions, EntityRepositoryChunkOptions } from 'repoly';
+import type { EntityRepositoryByIdOptions, EntityRepositoryChunkOptions, EntityRepositoryRemoveManyByOptions } from 'repoly';
 import {
     AttributeKind,
     EntityNotFoundError,
@@ -15,6 +15,7 @@ import {
     decodeAttributeRow,
     decodeAttributeValue,
     defineEntityFilters,
+    defineEntityRemovalFilters,
     resolveEntityPatch,
 } from 'repoly';
 import type {
@@ -183,6 +184,26 @@ export abstract class TypeormAttributeRepository<
         }
 
         await super.removeMany(custom, options);
+    }
+
+    /** Internal rows are not matched, as by `findManyBy`. */
+    override async removeManyBy(
+        where: FiltersBuildInput<T> | ICondition,
+        options?: EntityRepositoryRemoveManyByOptions,
+    ): Promise<number> {
+        // before the conjunct, which would make an empty condition one
+        return super.removeManyBy(this.restrictToCustomRows(defineEntityRemovalFilters<T>(where)), options);
+    }
+
+    /**
+     * Not served: a key can name an internal row, and replacing a row would
+     * lock it before its parent. Write the attribute through the repository of the parent,
+     * whose store replaces it by its name.
+     *
+     * @throws TypeError always.
+     */
+    override async upsertMany(): Promise<T[]> {
+        throw new TypeError(`The ${this.options.entity} can not be upserted: write it through the store of its parent.`);
     }
 
     /** The name, the value and the parent: every other column is set by the write itself. */

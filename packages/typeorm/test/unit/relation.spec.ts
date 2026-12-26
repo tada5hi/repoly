@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import {
     EntityRelationError,
     EntityValidationError,
+    isEntityError,
     isEntityRelationError,
     isEntityValidationError,
 } from 'repoly';
@@ -25,7 +26,9 @@ import { DocumentEntity } from '../data/document';
 import { DocumentRepository } from '../data/document-repository';
 import { FolderEntity } from '../data/folder';
 import { FolderRepository } from '../data/folder-repository';
-import { createTestDataSource } from '../data-source';
+import { createTestDataSource, databaseType } from '../data-source';
+
+const isNamed = databaseType !== 'better-sqlite3';
 
 describe('relation errors', () => {
     let dataSource: DataSource;
@@ -56,6 +59,8 @@ describe('relation errors', () => {
             .catch((e: unknown) => e);
 
         expectRelationError(error);
+        // sqlite names no constraint
+        expect((error as EntityRelationError).relation).toBe(isNamed ? 'folder' : undefined);
         expect(await documents.findManyBy({})).toEqual([]);
     });
 
@@ -87,6 +92,7 @@ describe('relation errors', () => {
 
         expect(error).toBeInstanceOf(EntityRelationError);
         expect((error as EntityRelationError).message).toEqual(expect.stringContaining('folder'));
+        expect((error as EntityRelationError).relation).toBe(isNamed ? 'folder' : undefined);
         expect(isDatabaseForeignKeyViolationError((error as EntityRelationError).cause)).toBe(true);
         expect(await folders.findOneById(folder.id)).not.toBeNull();
 
@@ -94,11 +100,58 @@ describe('relation errors', () => {
         expect(await folders.findOneById(folder.id)).not.toBeNull();
     });
 
-    it('should leave any other error of a write as it is', async () => {
+    it('should name the relation a lookup did not find', async () => {
+        await expect(documents.validateRelations({ folderId: randomUUID() })).rejects.toMatchObject({ relation: 'folder' });
+    });
+
+    it('should answer null for a column that takes none with a validation error that names it', async () => {
         const error = await documents.insert(documents.create({ folderId: null }))
             .catch((e: unknown) => e);
 
+        expect(error).toBeInstanceOf(EntityValidationError);
+        expect(isEntityRelationError(error)).toBe(false);
+        expect((error as EntityValidationError).property).toBe('name');
+    });
+
+    it.skipIf(databaseType === 'better-sqlite3')('should answer a value of a wrong size or type without quoting it', async () => {
+        const text = 'secret'.repeat(100);
+        const long = await documents.insert(documents.create({ name: text })).catch((e: unknown) => e);
+        const wrong = await documents.insert(documents.create({ name: 'foo', position: text as never })).catch((e: unknown) => e);
+
+        for (const error of [long, wrong]) {
+            expect(error).toBeInstanceOf(EntityValidationError);
+            expect(isEntityRelationError(error)).toBe(false);
+            expect(JSON.stringify(error)).not.toContain('secret');
+        }
+
+        // postgres names no column for either
+        const isMySQL = databaseType === 'mysql';
+
+        expect((long as EntityValidationError).property).toBe(isMySQL ? 'name' : undefined);
+        expect((wrong as EntityValidationError).property).toBe(isMySQL ? 'position' : undefined);
+    });
+
+    it('should not name a column of another table the write reached', async () => {
+        class LinkedRepository extends DocumentRepository {
+            async link(): Promise<unknown> {
+                return this.persist(() => this.repository.manager.insert(FolderEntity, { name: null as never }));
+            }
+        }
+
+        const error = await new LinkedRepository(dataSource.getRepository(DocumentEntity)).link().catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(EntityValidationError);
+        expect((error as EntityValidationError).property).toBeUndefined();
+    });
+
+    it('should leave any other error of a write as it is', async () => {
+        const error = await documents.updateById(randomUUID(), { name: 'foo' }).then(() => dataSource.destroy())
+            .then(() => documents.insert(documents.create({ name: 'foo' })))
+            .catch((e: unknown) => e);
+
+        await dataSource.initialize();
+
         expect(error).toBeInstanceOf(Error);
-        expect(isEntityValidationError(error)).toBe(false);
+        expect(isEntityError(error)).toBe(false);
     });
 });

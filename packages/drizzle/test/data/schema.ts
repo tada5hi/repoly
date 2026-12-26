@@ -7,6 +7,7 @@
 
 import { defineRelations, sql } from 'drizzle-orm';
 import {
+    integer,
     pgTable,
     primaryKey,
     text,
@@ -54,12 +55,28 @@ export const members = pgTable('members', {
     updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => sql`clock_timestamp()`),
 });
 
+/** A unique key of columns with a default: a value, and an SQL expression. */
+export const labels = pgTable('labels', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    market: text('market').notNull().default('main'),
+    zone: text('zone').notNull().default(sql`'a'`),
+}, (table) => [unique().on(table.name, table.market, table.zone)]);
+
+/** An identity the database always generates, and no other column but a renewed one. */
+export const visits = pgTable('visits', {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    seenAt: timestamp('seen_at').notNull().defaultNow().$onUpdate(() => sql`clock_timestamp()`),
+});
+
 export const relations = defineRelations({
     records,
     codes,
     assignments,
     groups,
     members,
+    labels,
+    visits,
 }, (r) => ({
     groups: { members: r.many.members({ from: r.groups.id, to: r.members.groupId }) },
     members: {
@@ -69,7 +86,7 @@ export const relations = defineRelations({
 }));
 
 export const DDL = `
-    drop table if exists members, groups, assignments, codes, records;
+    drop table if exists visits, labels, members, groups, assignments, codes, records;
     create table records (
         id uuid primary key default gen_random_uuid(), name text not null, scope_id text, value text,
         unique (name, scope_id)
@@ -80,9 +97,16 @@ export const DDL = `
         primary key (account_id, role_id)
     );
     create table groups (id uuid primary key default gen_random_uuid(), name text not null);
+    create table visits (
+        id integer primary key generated always as identity, seen_at timestamp not null default now()
+    );
+    create table labels (
+        id uuid primary key default gen_random_uuid(), name text not null, market text not null default 'main',
+        zone text not null default 'a', unique (name, market, zone)
+    );
     create table members (
         id uuid primary key default gen_random_uuid(), name text not null,
         upper_name text generated always as (upper(name)) stored, owner_id uuid,
-        group_id uuid references groups (id), updated_at timestamp not null default now()
+        group_id uuid constraint members_group_id_groups_id_fk references groups (id), updated_at timestamp not null default now()
     );
 `;

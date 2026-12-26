@@ -8,7 +8,12 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from '@rapiq/core';
 import type { EntityRepositoryLockMode } from 'repoly';
-import { EntityConflictError, EntityRelationError, EntityValidationError } from 'repoly';
+import {
+    EntityConflictError,
+    EntityDeadlockError,
+    EntityRelationError,
+    EntityValidationError,
+} from 'repoly';
 import { sql } from 'drizzle-orm';
 import {
     afterEach,
@@ -22,6 +27,7 @@ import { DrizzleEntityRepository } from '../../src';
 import { readErrorCode } from '../../src/repository/helpers';
 import type { TestDatabase } from '../database';
 import type { Group } from '../data/group-repository';
+import { RenamingRepository } from '../data/renaming-repository';
 import { GroupRepository } from '../data/group-repository';
 import * as schema from '../data/schema';
 import { createTestDatabase, isServer } from '../database';
@@ -35,6 +41,13 @@ type Member = {
     updatedAt: Date,
     group?: Group | null,
 };
+type Label = {
+    id: string,
+    name: string,
+    market: string,
+    zone: string,
+};
+
 type Entry = {
     id: string,
     name: string,
@@ -255,7 +268,171 @@ describe('repository/module', () => {
         });
     });
 
+    describe('names of what a write breaks', () => {
+        it('should name the relation of a reference to nothing, and of a refused removal', async () => {
+            const error = await members.insert(members.create({ name: 'foo', groupId: randomUUID() })).catch((e: unknown) => e);
+
+            expect((error as EntityRelationError).relation).toBe('group');
+
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'foo', groupId: group.id }));
+
+            const refusals = await Promise.allSettled([
+                groups.remove(group),
+                groups.removeById(group.id),
+                groups.removeManyBy({ name: 'staff' }),
+            ]);
+
+            expect(refusals.map((el) => el.status === 'rejected' && el.reason.relation)).toEqual(['group', 'group', 'group']);
+            await expect(members.validateRelations({ groupId: randomUUID() })).rejects.toMatchObject({ relation: 'group' });
+        });
+
+        it('should answer a value a column refuses with a validation error', async () => {
+            const missing = await members.insert(members.create({})).catch((e: unknown) => e);
+
+            expect(missing).toBeInstanceOf(EntityValidationError);
+            expect(missing).not.toBeInstanceOf(EntityRelationError);
+            expect((missing as EntityValidationError).property).toBe('name');
+
+            const malformed = await members.insert(members.create({ name: 'foo', groupId: 'secret' })).catch((e: unknown) => e);
+
+            expect(malformed).toBeInstanceOf(EntityValidationError);
+            expect(JSON.stringify(malformed)).not.toContain('secret');
+        });
+    });
+
+    describe('upsert', () => {
+        it('should renew an update date, whatever the entity carries', async () => {
+            const stored = await members.insert(members.create({ name: 'foo', updatedAt: new Date(0) }));
+            const replaced = await members.upsert(stored);
+
+            expect(replaced.updatedAt.getTime()).toBeGreaterThan(stored.updatedAt.getTime());
+            expect(replaced.upperName).toBe('FOO');
+        });
+
+        it('should read a property the key leaves out as its default', async () => {
+            const labels = new DrizzleEntityRepository<Label>(context.db, { table: 'labels', entity: 'label' });
+            const stored = await labels.upsertMany([
+                labels.create({ name: 'a' }),
+                labels.create({ name: 'a' }),
+                labels.create({ name: 'a', market: 'main' }),
+                labels.create({ name: 'a', zone: 'a' }),
+            ], { by: ['name', 'market', 'zone'] });
+
+            expect(new Set(stored.map(({ id }) => id)).size).toBe(1);
+            expect(await labels.findManyBy({})).toEqual([stored[3]]);
+        });
+
+        it('should store nothing when a trigger leaves a row out', async () => {
+            await context.db.execute(sql.raw(`
+                create or replace function skip_group() returns trigger language plpgsql as
+                'begin if new.name = ''skip'' then return null; end if; return new; end'
+            `));
+            await context.db.execute(sql.raw(`
+                create trigger skip_group before insert on groups for each row execute function skip_group();
+            `));
+
+            await expect(groups.upsertMany([
+                groups.create({ name: 'a' }),
+                groups.create({ name: 'skip' }),
+            ])).rejects.toThrow('not stored');
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+
+        it('should replace the row of an identity, and one with nothing but a renewed column', async () => {
+            const visits = new DrizzleEntityRepository<{ id: number, seenAt: Date }>(context.db, { table: 'visits', entity: 'visit' });
+            const stored = await visits.upsert(visits.create({ seenAt: new Date(0) }));
+            const replaced = await visits.upsert(visits.create({ id: stored.id }));
+
+            expect(replaced.id).toBe(stored.id);
+            expect(replaced.seenAt.getTime()).toBeGreaterThan(stored.seenAt.getTime());
+            expect(await visits.findManyBy({})).toEqual([replaced]);
+        });
+
+        it('should write ids that differ in case one after another', async () => {
+            const id = randomUUID();
+            const stored = await records.upsertMany([
+                records.create({ id, name: 'a' }),
+                records.create({ id: id.toUpperCase(), name: 'b' }),
+            ]);
+
+            expect(await records.findManyBy({})).toEqual([stored[1]]);
+        });
+    });
+
+    describe('removeManyBy', () => {
+        it('should remove the row the hook ran for, also when the hook changes its key', async () => {
+            const [a, b] = await groups.saveMany(['a', 'b'].map((name) => groups.create({ name })));
+
+            const renaming = new RenamingRepository<Group>(context.db, { table: 'groups', entity: 'group' });
+
+            RenamingRepository.id = b!.id;
+
+            expect(await renaming.removeManyBy({ name: 'a' })).toBe(1);
+            expect(await groups.findManyBy({})).toEqual([b]);
+            expect(a!.id).not.toBe(b!.id);
+        });
+
+        it('should match by a relation', async () => {
+            const group = await groups.insert(groups.create({ name: 'staff' }));
+
+            await members.insert(members.create({ name: 'a', groupId: group.id }));
+
+            const kept = await members.insert(members.create({ name: 'b' }));
+
+            expect(await members.removeManyBy({ group: { name: 'staff' } })).toBe(1);
+            expect(await members.findManyBy({})).toEqual([kept]);
+        });
+
+        it('should run an overridden hook per row, unless it must not read', async () => {
+            const hooked = new GroupRepository(context.db, { table: 'groups', entity: 'group' });
+
+            GroupRepository.removed = [];
+
+            for (const name of ['a', 'b', 'c']) {
+                const group = await groups.insert(groups.create({ name }));
+
+                await members.insert(members.create({ name, groupId: name === 'c' ? null : group.id }));
+            }
+
+            expect(await hooked.removeManyBy({ name: ['a', 'b'] })).toBe(2);
+            expect(GroupRepository.removed.map((group) => group.name).sort()).toEqual(['a', 'b']);
+            expect(await hooked.removeManyBy({ name: 'c' }, { load: false })).toBe(1);
+            expect(GroupRepository.removed).toHaveLength(2);
+            expect(await groups.findManyBy({})).toEqual([]);
+        });
+    });
+
     describe.runIf(isServer)('lock', () => {
+        it('should let another transaction read a row it only reads itself', async () => {
+            const { id } = await records.insert(records.create({ name: 'foo' }));
+
+            await records.transaction(async (tx) => {
+                await tx.findOneById(id);
+
+                const other = await records.transaction((inner) => inner.findOneById(id), { lock: 'read' });
+
+                expect(other?.id).toBe(id);
+            }, { lock: 'read' });
+        });
+
+        it('should answer a deadlock with an error of its own', async () => {
+            const { id } = await records.insert(records.create({ name: 'foo' }));
+            const read = Array.from({ length: 2 }, () => Promise.withResolvers<void>());
+
+            // both hold the shared lock, then both write
+            const results = await Promise.allSettled(read.map((own, index) => records.transaction(async (tx) => {
+                await tx.findOneById(id);
+                own.resolve();
+                await read[1 - index]!.promise;
+                await tx.updateById(id, { value: `${index}` });
+            }, { lock: 'read' })));
+
+            expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+            expect(results.find((result) => result.status === 'rejected')?.reason).toBeInstanceOf(EntityDeadlockError);
+        });
+
         const isLocked = async (id: string) => {
             try {
                 await context.db.execute(sql`select 1 from records where id = ${id} for update nowait`);
@@ -276,7 +453,7 @@ describe('repository/module', () => {
             await tx.save(tx.merge(entity!, { value: `${Number(entity!.value) + 1}` }));
         };
 
-        it.each<EntityRepositoryLockMode>(['write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
+        it.each<EntityRepositoryLockMode>(['read', 'write', 'write-non-key'])('should lock the row a single-row read loads (%s)', async (lock) => {
             const { id } = await records.insert(records.create({ name: 'foo' }));
             const other = await records.insert(records.create({ name: 'bar' }));
 

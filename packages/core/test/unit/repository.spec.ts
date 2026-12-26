@@ -27,9 +27,12 @@ import type { IEntityRepository } from '../../src';
 import {
     defineEntityFilters,
     defineEntityQuery,
+    defineEntityRemovalFilters,
     dropUnmatchableIds,
     isUUID,
     resolveEntityPatch,
+    resolveUpsertKey,
+    splitUpsertEntities,
 } from '../../src';
 
 type Group = {
@@ -277,6 +280,69 @@ describe('src/repository', () => {
             const patch = JSON.parse('{"name":"a","__proto__":{"role":"admin"}}');
 
             expect(() => resolveEntityPatch(patch, () => true)).toThrow(TypeError);
+        });
+    });
+
+    describe('defineEntityRemovalFilters', () => {
+        it('should answer the filters of a condition', () => {
+            expect(defineEntityRemovalFilters<User>({ name: 'a' })).toEqual(defineEntityFilters<User>({ name: 'a' }));
+        });
+
+        it.each([
+            ['an empty record', {}],
+            ['an empty group', and()],
+            ['groups that hold nothing', and(and(), and())],
+            ['an undefined value', { name: undefined }],
+        ])('should refuse %s', (_name, where) => {
+            expect(() => defineEntityRemovalFilters(where)).toThrow(TypeError);
+        });
+    });
+
+    describe('resolveUpsertKey', () => {
+        const unique = [['name', 'scopeId'], ['code']];
+
+        it('should answer the primary key by default', () => {
+            expect(resolveUpsertKey(undefined, ['id'], unique)).toEqual(['id']);
+        });
+
+        it('should answer a declared key in its own order', () => {
+            expect(resolveUpsertKey(['scopeId', 'name'], ['id'], unique)).toEqual(['name', 'scopeId']);
+            expect(resolveUpsertKey(['id'], ['id'], unique)).toEqual(['id']);
+        });
+
+        it.each([[['name']], [['name', 'name']], [['name', 'code']], [[]]])('should refuse %s', (by) => {
+            expect(() => resolveUpsertKey(by, ['id'], unique)).toThrow(TypeError);
+        });
+
+        it('should refuse an entity without a primary key', () => {
+            expect(() => resolveUpsertKey(undefined, [], unique)).toThrow(TypeError);
+            expect(() => resolveUpsertKey([], [], unique)).toThrow(TypeError);
+        });
+    });
+
+    describe('splitUpsertEntities', () => {
+        const split = (values: unknown[], size = 10) => splitUpsertEntities(values, size, (value) => [value]);
+
+        it('should fill each statement up to the size, in order', () => {
+            expect(split(['a', 'b', 'c'], 2)).toEqual([['a', 'b'], ['c']]);
+            expect(split([])).toEqual([]);
+        });
+
+        it('should start another statement for a key it holds already, also in another case', () => {
+            expect(split(['a', 'b', 'A', 'c', 'a'])).toEqual([['a', 'b'], ['A', 'c'], ['a']]);
+            expect(split([1n, 1n])).toEqual([[1n], [1n]]);
+            expect(split([1, '1'])).toEqual([[1], ['1']]);
+            expect(split([{ a: 1, b: { c: 1, d: 2 } }, { b: { d: 2, c: 1 }, a: 1 }])).toHaveLength(2);
+        });
+
+        it('should write an entity whose key is not known alone', () => {
+            const readKey = (value: string) => (value === '?' ? undefined : [value]);
+
+            expect(splitUpsertEntities(['a', '?', 'b', 'c', 'b', '?', '?'], 10, readKey)).toEqual([['a'], ['?'], ['b', 'c'], ['b'], ['?'], ['?']]);
+        });
+
+        it('should let an unset key equal none', () => {
+            expect(split([null, null, undefined])).toEqual([[null, null, undefined]]);
         });
     });
 });

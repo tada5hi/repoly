@@ -11,6 +11,7 @@ import { applyQuery, compileFilters } from '@rapiq/adapter-memory';
 import type {
     FiltersBuildInput,
     ICondition,
+    IFilters,
     IQuery,
     QueryBuildInput,
 } from '@rapiq/core';
@@ -30,18 +31,24 @@ import type {
     EntityRepositoryChunkOptions,
     EntityRepositoryFindManyResult,
     EntityRepositoryLookupOptions,
+    EntityRepositoryRemoveManyByOptions,
     EntityRepositoryTransactionOptions,
+    EntityRepositoryUpsertManyOptions,
+    EntityRepositoryUpsertOptions,
     IEntityRepository,
     ObjectLiteral,
 } from 'repoly';
 import {
     EntityConflictError,
+    EntityValidationError,
     defineEntityFilters,
     defineEntityQuery,
+    defineEntityRemovalFilters,
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
     resolveEntityPatch,
+    resolveUpsertKey,
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
@@ -200,6 +207,52 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return this.append(cloneRow(entity));
     }
 
+    async upsert(entity: T, options: EntityRepositoryUpsertOptions<T> = {}): Promise<T> {
+        const key = this.resolveKey(options.by);
+        // a property the entity leaves out gets its default, also in the key
+        const values = { ...this.options.defaults, ...pickDefined(entity) };
+        const isKeyed = key.every((property) => !isUnset(values[property]));
+        const index = isKeyed ?
+            this.store.findIndex((row) => key.every((property) => isEqual(row[property], values[property]))) :
+            -1;
+        const stored = this.store[index];
+
+        if (!stored) {
+            return this.append(cloneRow(entity));
+        }
+
+        const row: T = Object.assign(
+            // of the class of the entity, without what it leaves out
+            Object.create(Object.getPrototypeOf(entity)),
+            clone({
+                ...values,
+                ...Object.fromEntries(this.primaryProperties.map((property) => [property, stored[property]])),
+            }),
+        );
+
+        this.assertIndexed(row, row);
+        this.store[index] = row;
+
+        return cloneRow(row);
+    }
+
+    /** Runs `upsert` per entity in a transaction. The chunk size is checked, but has no effect. */
+    async upsertMany(entities: T[], options: EntityRepositoryUpsertManyOptions<T> = {}): Promise<T[]> {
+        resolveChunkSize(options);
+        // also without an entity
+        this.resolveKey(options.by);
+
+        return this.transaction(async (repository) => {
+            const output: T[] = [];
+
+            for (const entity of entities) {
+                output.push(await repository.upsert(entity, options));
+            }
+
+            return output;
+        });
+    }
+
     /**
      * A key of the patch the rows do not store is refused only when
      * `options.properties` is set; without it every key but the primary
@@ -288,6 +341,37 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             for (const entity of entities) {
                 await repository.remove(entity);
             }
+        });
+    }
+
+    /**
+     * `load` matters with an override of `beforeRemove` only, which by
+     * default runs for each matching row before that row is removed, in one
+     * transaction.
+     */
+    async removeManyBy(
+        where: FiltersBuildInput<T> | ICondition,
+        options: EntityRepositoryRemoveManyByOptions = {},
+    ): Promise<number> {
+        const matches = this.compileFilters(defineEntityRemovalFilters<T>(where));
+
+        if (options.load === false || !this.isRemovalHooked) {
+            const kept = this.store.filter((row) => !matches(row));
+            const count = this.store.length - kept.length;
+
+            this.store = kept;
+
+            return count;
+        }
+
+        return this.transaction(async (repository) => {
+            let count = 0;
+
+            for (const row of repository.store.filter(matches)) {
+                count += await repository.removeRow(() => repository.findIndex(row)) ? 1 : 0;
+            }
+
+            return count;
         });
     }
 
@@ -394,7 +478,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      */
     private async removeRow(find: () => number, hook: boolean = true): Promise<boolean> {
         // no transaction without a hook: nothing happens between the read and the removal
-        if (!hook || this.beforeRemove === MemoryEntityRepository.prototype.beforeRemove) {
+        if (!hook || !this.isRemovalHooked) {
             return this.dropRow(find());
         }
 
@@ -410,6 +494,15 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             // the hook may have moved the row, and a removal that joined the same transaction may have taken it
             return repository.dropRow(find());
         });
+    }
+
+    private get isRemovalHooked(): boolean {
+        return this.beforeRemove !== MemoryEntityRepository.prototype.beforeRemove;
+    }
+
+    /** @throws TypeError when `by` is no declared key. */
+    private resolveKey(by: string[] | undefined): string[] {
+        return resolveUpsertKey(by, this.primaryProperties, this.uniqueProperties);
     }
 
     private dropRow(index: number): boolean {
@@ -491,7 +584,10 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
         // no conflict: a database refuses null in its primary key
         if (missing.length > 0) {
-            throw new Error(`The primary key of the ${this.options.entity ?? 'entity'} misses ${missing.join(', ')}.`);
+            throw new EntityValidationError({
+                message: `The primary key of the ${this.options.entity ?? 'entity'} misses ${missing.join(', ')}.`,
+                property: missing[0],
+            });
         }
 
         const index = this.findIndex(entity);
@@ -548,7 +644,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** Text is compared exactly, as a column without a case-insensitive collation is. */
     private compileWhere(where: FiltersBuildInput<T> | ICondition): (row: T) => boolean {
-        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
+        return this.compileFilters(defineEntityFilters<T>(where));
+    }
+
+    private compileFilters(input: IFilters): (row: T) => boolean {
+        const filters = dropUnmatchableIds(input, this.primaryProperty, this.isId);
 
         if (!filters) {
             return () => false;

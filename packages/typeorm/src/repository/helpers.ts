@@ -155,9 +155,13 @@ export function rememberPrimaryKey(metadata: EntityMetadata, entity: ObjectLiter
 export function resolveLockMode(
     lock: EntityRepositoryLockMode,
     type: DataSourceOptions['type'],
-): 'pessimistic_write' | 'for_no_key_update' | undefined {
+): 'pessimistic_read' | 'pessimistic_write' | 'for_no_key_update' | undefined {
     if (lock === 'none') {
         return undefined;
+    }
+
+    if (lock === 'read') {
+        return 'pessimistic_read';
     }
 
     return lock === 'write-non-key' && isPostgresFamily(type) ? 'for_no_key_update' : 'pessimistic_write';
@@ -268,10 +272,12 @@ export async function saveEntity<T extends ObjectLiteral>(repository: Repository
 /** The parameters better-sqlite3 binds in one statement, the lowest bound of the databases. */
 const STATEMENT_PARAMETERS_MAX = 32_766;
 
-/**
- * `saveEntity` for many entities, in one transaction of typeorm. A chunk holds
- * fewer rows than `chunkSize` when their columns would not fit into one statement.
- */
+/** `chunkSize`, or fewer rows when their columns would not fit into one statement. */
+export function boundChunkSize(metadata: EntityMetadata, chunkSize: number): number {
+    return Math.min(chunkSize, Math.max(1, Math.floor(STATEMENT_PARAMETERS_MAX / metadata.columns.length)));
+}
+
+/** `saveEntity` for many entities, in one transaction of typeorm. */
 export async function saveEntities<T extends ObjectLiteral>(
     repository: Repository<T>,
     entities: T[],
@@ -279,7 +285,7 @@ export async function saveEntities<T extends ObjectLiteral>(
 ): Promise<T[]> {
     const { metadata } = repository;
     const cleans = entities.map((entity) => rememberMissingColumns(metadata, entity));
-    const chunk = Math.min(chunkSize, Math.max(1, Math.floor(STATEMENT_PARAMETERS_MAX / metadata.columns.length)));
+    const chunk = boundChunkSize(metadata, chunkSize);
 
     try {
         return await repository.save(entities, { chunk });

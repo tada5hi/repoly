@@ -185,6 +185,27 @@ const quick = await articles.removeById(id, { load: false });
 - An id that is no string throws a `TypeError` before the statement.
 - A [`TypeormAttributeRepository`](#attribute-repository) removes custom rows only: the id of an internal row answers `false`.
 
+### Upsert
+
+`upsert(entity, { by })` and `upsertMany(entities, { by, chunkSize })` replace the row of a key, or insert:
+
+```typescript
+await articles.upsert(articles.create({ name: 'intro', tenantId: 'a' }), { by: ['name', 'tenantId'] });
+```
+
+- **A key is the primary key, a unique constraint or a unique index of the entity metadata**, without the partial ones (`where`).
+- **On postgres and cockroachdb it is one `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING`** per chunk. A subscriber of TypeORM gets an insert event for each entity, also for a replaced one.
+- **Otherwise the row is read by its key and written by `saveRow` or `insertRow`**, one entity after another in a transaction: on every other database (the statement of mysql matches any unique key, and would replace the row of another one), and on postgres with an attribute store, a version column a column an insert leaves out (`insert: false`), a required column with `update: false` the entity leaves out, or an override of one of the two methods. A row a concurrent writer inserts meanwhile is replaced as well. Inside a transaction of your own on mysql, two that both insert one key often end in an `EntityDeadlockError`: run them again.
+- **A property of the key the entity leaves out counts as its default.** Pass it yourself when that default is an SQL expression (`default: () => '...'`): only the one statement of postgres knows its value.
+- `by` takes properties that hold a value. For a key over a relation, declare its reference property (`groupId`).
+- `@AfterLoad` does not run for the answer of the one statement.
+- A replaced row keeps its create date and every column declared with `update: false`. A soft-deleted row is back, unless the entity carries a delete date. An [attribute store](#attribute-store) is written as by `save`: an attribute the entity leaves out stays.
+- A [`TypeormAttributeRepository`](#attribute-repository) refuses it with a `TypeError`: write the attribute through the repository of the parent.
+
+### Remove by condition
+
+`removeManyBy(where, { load })` runs one `DELETE` and answers how many rows it deleted. With an override of [`beforeRemove`](#hooks) the matching rows are read with a write lock, handed to the hook and removed in one transaction; `{ load: false }` keeps the one `DELETE` without the hook. A soft-deleted row is not matched, as by `findManyBy`. A condition on a relation throws a `TypeError`: a `DELETE` has no join. A subscriber of TypeORM gets the event of the one `DELETE` without an entity.
+
 ## Options
 
 | Option | Type | Default | Description |
@@ -218,7 +239,7 @@ Protected methods to override or call in a subclass:
 | `beforeRemove(entity, manager)` | override | Runs before `remove`, `removeMany` and `removeById` remove a row (not for a `removeById` with `load: false`, which reads none), e.g. to remove the rows that depend on it, in one transaction with the removal. It runs on the instance of `withManager`: write through `this.repository` or `manager`, and keep no state on the instance. |
 | `resolveLookupOptions(options?)` | override | Resolve the options of a lookup by name before its query is built, e.g. a key of your own into a `scope`. Async. Leave a scope value you could not resolve `undefined`: the lookup then answers `null`. |
 | `withManager(manager, lock?)` | call, override | The repository on another manager, public: `transaction` hands it to its callback, and you call it to bind the repository to [a transaction opened elsewhere](#a-transaction-opened-elsewhere). Override it for [repositories with dependencies](#repositories-with-dependencies). |
-| `persist(write)` | call | Run a write and answer a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`. |
+| `persist(write)` | call | Run a write and answer what the database refuses with an error of the contract, see below. |
 | `findOneWithQuery(idOrName, query?, { scope }?)` | call | A read by id or name that applies a decoded query (fields, relations, filters). Expose it under a name of your own. |
 | `saveRow(entity)`, `insertRow(entity)` | override | The writes of `save` and `insert`, run by `persist`. `insertRow` gets a copy of what `insert` was handed, which it completes and answers. `saveMany` runs an overridden `saveRow` per entity. An override of `save` or `remove` itself is not run by `saveMany` or `removeMany`: override these as well. |
 | `carryKeys(entity, data)`, `hydrateKeys(entity)` | override | Carry keys that are no columns through `create` and `merge`, and load them on a read by id or name. By default those of the attribute store. |
@@ -261,7 +282,7 @@ class PublicArticleRepository extends ArticleRepository {
 
 - **Extension never runs on `findOneBy` and `findManyBy`.** Load an entity you want to write through them: a row of `findOneById` carries what the extension added, and a save would store it.
 - **`restrictQuery` is no tenancy guard by itself.** It narrows the reads by a query or a name: `findMany`, `findOneWithQuery`, `findOneByName` and the name part of `findOneByIdOrName`. `findOneById`, `findOneBy` and `findManyBy` ignore it.
-- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver, for a unique and for a foreign key violation. The conflict and the relation error hold that error as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
+- **Every write you add goes through `persist`.** One that skips it surfaces the error of the driver. `persist` answers a unique violation with `EntityConflictError`, a foreign key violation with `EntityRelationError`, a value a column refuses (`null`, too long, a wrong type, a check) with `EntityValidationError`, and a deadlock with `EntityDeadlockError`. `relation` and `property` name what broke where the driver does: better-sqlite3 names no foreign key, postgres no column for a value that is too long or malformed. Each of these errors holds the one of the driver as `cause`, for your logs: `toJSON` and `JSON.stringify` leave it out, since its message can hold stored values.
 
 ## Checks before a write
 
@@ -313,6 +334,7 @@ A third argument of `false` nests a savepoint in an open transaction instead of 
 | `lock` | postgres, cockroachdb | Other databases with row locks |
 |---|---|---|
 | `'none'` (default, in a nested call the lock of the outer one) | no lock | no lock |
+| `'read'` | `FOR SHARE` | shared lock |
 | `'write'` | `FOR UPDATE` | write lock |
 | `'write-non-key'` | `FOR NO KEY UPDATE`: writers wait for each other, the insert of a row referencing the locked one does not | write lock, as `'write'` |
 
@@ -362,7 +384,7 @@ await dataSource.transaction(async (manager) => {
 });
 ```
 
-A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read. The check for a [caught failure on postgres](#failures) covers transactions repoly opened, not this one.
+A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'read'`, `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read. The check for a [caught failure on postgres](#failures) covers transactions repoly opened, not this one.
 
 ### Repositories with dependencies
 

@@ -136,7 +136,7 @@ describe('filters', () => {
             elemMatch('group', eq('name', 'admins')),
         ]) {
             await expect(locked.findOneBy(where)).rejects.toThrow(TypeError);
-            await expect(locked.findOneBy(where)).rejects.toThrow(/needs a join, which a locking read can not take/);
+            await expect(locked.findOneBy(where)).rejects.toThrow(/needs a join, which a locking read and a removal can not take/);
         }
     });
 

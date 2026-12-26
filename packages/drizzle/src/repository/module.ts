@@ -10,6 +10,7 @@ import { DrizzleAdapter, defineMetadata } from '@rapiq/adapter-drizzle';
 import type {
     FiltersBuildInput,
     ICondition,
+    IFilters,
     IQuery,
     QueryBuildInput,
 } from '@rapiq/core';
@@ -27,19 +28,27 @@ import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
+    EntityRepositoryRemoveManyByOptions,
     EntityRepositoryTransactionOptions,
+    EntityRepositoryUpsertManyOptions,
+    EntityRepositoryUpsertOptions,
     IEntityRepository,
     ObjectLiteral,
 } from 'repoly';
 import {
     EntityConflictError,
+    EntityDeadlockError,
     EntityRelationError,
+    EntityValidationError,
     defineEntityFilters,
     defineEntityQuery,
+    defineEntityRemovalFilters,
     dropUnmatchableIds,
     isUUID,
     resolveChunkSize,
     resolveEntityPatch,
+    resolveUpsertKey,
+    splitUpsertEntities,
 } from 'repoly';
 import type { SQL } from 'drizzle-orm';
 import {
@@ -53,16 +62,30 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import {
     buildDatamodel,
     describeTable,
+    findErrorProperty,
+    findErrorRelation,
     getTable,
     getTableColumns,
     isDrizzleObject,
-    isForeignKeyViolationError,
-    isUniqueViolationError,
     isUnset,
     pickDefined,
+    readDriverError,
+    readErrorCode,
+    readKey,
 } from './helpers';
 import { runInTransaction } from './transaction';
 import type { DrizzleDatabase, DrizzleEntityRepositoryOptions, TableDescription } from './types';
+
+/** The parameters postgres binds in one statement. */
+const STATEMENT_PARAMETERS_MAX = 65_535;
+
+const DEADLOCK_CODE = '40P01';
+
+const LOCK_STRENGTHS = {
+    read: 'share',
+    write: 'update',
+    'write-non-key': 'no key update',
+} as const;
 
 /**
  * The repository contract on a drizzle postgres database. What typeorm reads
@@ -157,9 +180,14 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
-        const [entity] = await this.read(where, 1, this.options.lock);
+        try {
+            const [entity] = await this.read(where, 1, this.options.lock);
 
-        return entity ?? null;
+            return entity ?? null;
+        } catch (e) {
+            // the lock may be what a deadlock is resolved by
+            throw readErrorCode(e) === DEADLOCK_CODE ? this.translateError(e) : e;
+        }
     }
 
     create(data: Partial<T>): T {
@@ -187,6 +215,51 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         const copy: T = Object.assign(Object.create(Object.getPrototypeOf(entity)), entity);
 
         return this.persist(() => this.insertRow(copy));
+    }
+
+    /**
+     * One `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING`. A replaced row
+     * gets what a new one would for a column the entity leaves out: the
+     * default of the column or of `$defaultFn`, else null. An `$onUpdate` column
+     * is renewed, whatever the entity carries. An override of `save` in
+     * a subclass is not run.
+     */
+    async upsert(entity: T, options: EntityRepositoryUpsertOptions<T> = {}): Promise<T> {
+        const [row] = await this.upsertMany([entity], { by: options.by });
+
+        return row!;
+    }
+
+    /**
+     * One statement as of `upsert` per chunk, in a transaction for
+     * several entities. An entity whose key an earlier one of the chunk has starts
+     * another statement.
+     */
+    async upsertMany(entities: T[], options: EntityRepositoryUpsertManyOptions<T> = {}): Promise<T[]> {
+        const { primaryProperties, uniqueProperties } = this.description;
+        const key = resolveUpsertKey(options.by, primaryProperties, uniqueProperties);
+        const columns = getTableColumns(this.table);
+        const chunkSize = Math.min(
+            resolveChunkSize(options),
+            // one row less: the update of a conflict binds what `$onUpdate` answers
+            Math.floor(STATEMENT_PARAMETERS_MAX / Object.keys(columns).length) - 1,
+        );
+        const chunks = splitUpsertEntities(entities, chunkSize, (entity) => readKey(columns, entity, key));
+
+        // of several rows a statement may leave one out (a trigger), which is an error after it
+        if (entities.length <= 1) {
+            return this.persist(() => this.upsertRows(entities, key));
+        }
+
+        return this.persist(() => this.transaction(async (repository) => {
+            const output: T[] = [];
+
+            for (const chunk of chunks) {
+                output.push(...await repository.upsertRows(chunk, key));
+            }
+
+            return output;
+        }));
     }
 
     /**
@@ -338,9 +411,43 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
                 }
             }
 
-            for (let i = 0; i < conditions.length; i += chunkSize) {
-                await repository.db.delete(this.table).where(orSQL(...conditions.slice(i, i + chunkSize)));
+            await repository.deleteRows(conditions, chunkSize);
+        }));
+    }
+
+    /**
+     * One DELETE. With an override of `beforeRemove` the matching rows are
+     * read with `FOR UPDATE`, each is handed to the hook, and they are
+     * deleted by their primary key, in one transaction on the instance of
+     * `withDatabase`. `load: false` keeps the one DELETE without the hook.
+     */
+    async removeManyBy(
+        where: FiltersBuildInput<T> | ICondition,
+        options: EntityRepositoryRemoveManyByOptions = {},
+    ): Promise<number> {
+        const filters = this.dropUnmatchableIds(defineEntityRemovalFilters<T>(where));
+        const condition = filters && this.buildCondition(filters);
+
+        if (!condition) {
+            return 0;
+        }
+
+        if (options.load === false || !this.isRemovalHooked) {
+            const rows = await this.persist(() => this.db.delete(this.table).where(condition).returning({ removed: sql`1` }));
+
+            return rows.length;
+        }
+
+        return this.persist(() => this.transaction(async (repository) => {
+            const rows = await repository.db.select().from(repository.table).where(condition).for('update');
+            // before the hook, which may change the entity
+            const conditions = rows.map((row) => repository.buildPrimaryCondition(row)!);
+
+            for (const row of rows) {
+                await repository.beforeRemove(row as T, repository.db);
             }
+
+            return repository.deleteRows(conditions);
         }));
     }
 
@@ -369,7 +476,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
             );
 
             if (!entity) {
-                throw new EntityRelationError({ message: `The ${relation} of the ${this.options.entity} does not exist.` });
+                throw new EntityRelationError({ message: `The ${relation} of the ${this.options.entity} does not exist.`, relation });
             }
 
             Object.assign(data, { [relation]: entity });
@@ -461,7 +568,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         limit?: number,
         lock: EntityRepositoryLockMode = 'none',
     ): Promise<T[]> {
-        const filters = dropUnmatchableIds(defineEntityFilters<T>(where), this.primaryProperty, this.isId);
+        const filters = this.dropUnmatchableIds(defineEntityFilters<T>(where));
 
         if (!filters) {
             return [];
@@ -477,12 +584,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         lock: EntityRepositoryLockMode = 'none',
     ): Promise<ObjectLiteral[]> {
         const { relations } = this.db._;
-        const adapter = new DrizzleAdapter({
-            provider: 'pg',
-            metadata: name === this.options.table ? this.metadata : defineMetadata(buildDatamodel(relations), name),
-            caseSensitive: true,
-        });
-        const { config } = adapter.execute(new Query({ filters: defineFilters(where) }));
+        const { config } = this.createAdapter(name).execute(new Query({ filters: defineFilters(where) }));
 
         // rapiq answers a condition nothing can match with a limit of 0
         if (config.limit === 0) {
@@ -494,12 +596,114 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         }
 
         // a relational query takes no lock
-        const table = getTable(relations, name);
-        const chunks = config.where &&
-            relationsFilterToSQL(table, config.where, relations[name]!.relations, relations, undefined).sql;
-        const select = this.db.select().from(table).where(chunks && sql.join(chunks));
+        const select = this.db.select().from(getTable(relations, name)).where(this.toSQL(name, config.where));
 
-        return (limit ? select.limit(limit) : select).for(lock === 'write' ? 'update' : 'no key update');
+        return (limit ? select.limit(limit) : select).for(LOCK_STRENGTHS[lock]);
+    }
+
+    private dropUnmatchableIds(filters: IFilters): IFilters | undefined {
+        return dropUnmatchableIds(filters, this.primaryProperty, this.isId);
+    }
+
+    /**
+     * The condition of a statement on the table that is no read, undefined
+     * when nothing can match it.
+     *
+     * @throws TypeError when no condition is left of the filters: the
+     * statement would reach every row.
+     */
+    private buildCondition(filters: IFilters): SQL | undefined {
+        const { config } = this.createAdapter(this.options.table).execute(new Query({ filters }));
+
+        if (config.limit === 0) {
+            return undefined;
+        }
+
+        const condition = this.toSQL(this.options.table, config.where);
+
+        if (!condition) {
+            throw new TypeError(`The condition on the ${this.options.entity} is empty.`);
+        }
+
+        return condition;
+    }
+
+    private createAdapter(name: string): DrizzleAdapter {
+        return new DrizzleAdapter({
+            provider: 'pg',
+            metadata: name === this.options.table ? this.metadata : defineMetadata(buildDatamodel(this.db._.relations), name),
+            caseSensitive: true,
+        });
+    }
+
+    /** The filter of a relational query as the condition of any other statement. */
+    private toSQL(name: string, where: Parameters<typeof relationsFilterToSQL>[1] | undefined): SQL | undefined {
+        const { relations } = this.db._;
+        const chunks = where &&
+            relationsFilterToSQL(getTable(relations, name), where, relations[name]!.relations, relations, undefined).sql;
+
+        return chunks && sql.join(chunks);
+    }
+
+    /** Delete rows by the conditions of their primary keys, and answer how many were. */
+    private async deleteRows(conditions: SQL[], chunkSize: number = resolveChunkSize()): Promise<number> {
+        let count = 0;
+
+        for (let i = 0; i < conditions.length; i += chunkSize) {
+            const rows = await this.db
+                .delete(this.table)
+                .where(orSQL(...conditions.slice(i, i + chunkSize)))
+                .returning({ removed: sql`1` });
+
+            count += rows.length;
+        }
+
+        return count;
+    }
+
+    /** The one statement of an upsert, for entities of which no two have the same key. */
+    private async upsertRows(entities: T[], key: string[]): Promise<T[]> {
+        if (entities.length === 0) {
+            return [];
+        }
+
+        const columns = getTableColumns(this.table);
+        const replaced = Object.keys(columns).filter((property) => (
+            !this.description.primaryProperties.includes(property) &&
+            !key.includes(property) &&
+            !columns[property]!.generated &&
+            !columns[property]!.generatedIdentity &&
+            // drizzle renews one that is left out
+            !columns[property]!.onUpdateFn
+        ));
+        const renewed = Object.keys(columns).find((property) => columns[property]!.onUpdateFn);
+        const values = Object.fromEntries((replaced.length > 0 ? replaced : key)
+            .map((property) => [property, sql`excluded.${sql.identifier(columns[property]!.name)}`]));
+        // without a column to replace it would answer no row: renew one, or set the key to what it is
+        const set = replaced.length === 0 && renewed ? { [renewed]: columns[renewed]!.onUpdateFn!() } : values;
+        const insert = this.db.insert(this.table);
+
+        // drizzle leaves out an identity that is always generated, and the entity would be a new row
+        const isIdentity = key.some((property) => columns[property]!.generatedIdentity?.type === 'always');
+
+        if (isIdentity) {
+            insert.overridingSystemValue();
+        }
+
+        const rows = await insert
+            .values(entities.map((entity) => this.pickInsertColumns(entity)))
+            .onConflictDoUpdate({
+                target: key.map((property) => columns[property]!),
+                set,
+            })
+            .returning();
+
+        // one a trigger skipped is not answered, and the others can not be told apart by their position
+        if (rows.length !== entities.length) {
+            throw new Error(`A row of the ${this.options.entity} is not stored after its upsert.`);
+        }
+
+        return rows as unknown as T[];
     }
 
     /** Answers whether a row was updated, and sets on the entity what the store generated. */
@@ -536,8 +740,7 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
      * told from an update there.
      */
     private async insertRow(entity: T, isComplete: boolean = true): Promise<T> {
-        const values = Object.fromEntries(Object.entries(this.pickColumns(entity))
-            .filter(([property, value]) => value !== null || !this.description.primaryProperties.includes(property)));
+        const values = this.pickInsertColumns(entity);
         const [row] = await this.db.insert(this.table).values(values).returning();
 
         return Object.assign(entity, Object.fromEntries(Object.entries(row!)
@@ -551,6 +754,12 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return Object.fromEntries(Object.entries(pickDefined(entity)).filter(([property]) => (
             property in columns && !columns[property]!.generated
         )));
+    }
+
+    /** Without a primary property that is null, which the database generates. */
+    private pickInsertColumns(entity: T): ObjectLiteral {
+        return Object.fromEntries(Object.entries(this.pickColumns(entity))
+            .filter(([property, value]) => value !== null || !this.description.primaryProperties.includes(property)));
     }
 
     /** Undefined when a property of the primary key is unset: the entity is a new row. */
@@ -600,21 +809,47 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
     }
 
     /**
-     * Run a write. A unique violation is answered with a conflict, a foreign
-     * key violation (a reference to nothing, a removal of a row that is still
-     * referred to) with a relation error.
+     * Run a write, and answer what postgres refuses with the error of the
+     * contract: a unique violation with a conflict, a
+     * foreign key violation (a reference to nothing, a removal of a row that
+     * is still referred to) with a relation error, a value a column does not
+     * take with a validation error, and a deadlock.
      */
     private async persist<O>(write: () => Promise<O>): Promise<O> {
         try {
             return await write();
         } catch (e) {
-            if (isUniqueViolationError(e)) {
-                throw this.createConflictError(e);
-            }
+            throw this.translateError(e);
+        }
+    }
 
-            throw isForeignKeyViolationError(e) ?
-                new EntityRelationError({ entity: this.options.entity, cause: e }) :
-                e;
+    private translateError(cause: unknown): unknown {
+        const error = readDriverError(cause);
+        const { entity } = this.options;
+
+        switch (error?.code) {
+            case '23505':
+                return this.createConflictError(cause);
+            // the second is the one of a RESTRICT rule since postgres 18
+            case '23503':
+            case '23001':
+                return new EntityRelationError({
+                    entity,
+                    relation: findErrorRelation(this.db._.relations, error),
+                    cause,
+                });
+            case DEADLOCK_CODE:
+                return new EntityDeadlockError({ entity, cause });
+            case '23502':
+            case '23514':
+                return new EntityValidationError({
+                    entity,
+                    property: findErrorProperty(this.table, error),
+                    cause,
+                });
+            default:
+                // class 22, a data exception: too long, out of range, malformed. It names no column
+                return error?.code.startsWith('22') ? new EntityValidationError({ entity, cause }) : cause;
         }
     }
 

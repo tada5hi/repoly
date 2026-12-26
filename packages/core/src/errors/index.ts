@@ -8,6 +8,7 @@
 export * from './base';
 export * from './conflict';
 export * from './constants';
+export * from './deadlock';
 export * from './helpers';
 export * from './not-found';
 export * from './relation';

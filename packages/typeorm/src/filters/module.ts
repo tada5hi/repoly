@@ -68,7 +68,7 @@ function assertFields(
     }
 
     if (isRelationPath(metadata, field) && options.singleTable) {
-        throw new TypeError(`The condition on ${field} needs a join, which a locking read can not take.`);
+        throw new TypeError(`The condition on ${field} needs a join, which a locking read and a removal can not take.`);
     }
 }
 
