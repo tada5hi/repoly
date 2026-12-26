@@ -1,6 +1,6 @@
 {
     "name": "@repoly/memory",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "type": "module",
     "description": "An in-memory implementation of the repoly repository contract.",
     "author": {
@@ -47,13 +47,13 @@
     "dependencies": {
         "@rapiq/adapter-memory": "^2.12.0",
         "@rapiq/core": "^2.12.0",
-        "repoly": "^0.3.0",
+        "repoly": "^0.4.0",
         "smob": "^1.6.2"
     },
     "publishConfig": {
         "access": "public"
     },
     "devDependencies": {
-        "@repoly/test-kit": "^0.0.0"
+        "@repoly/test-kit": "^0.1.0"
     }
 }

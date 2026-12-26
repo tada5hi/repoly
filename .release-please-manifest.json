@@ -1,6 +1,7 @@
 {
-    "packages/core": "0.3.0",
-    "packages/typeorm": "0.3.0",
-    "packages/memory": "0.3.0",
-    "packages/drizzle": "0.3.0"
+    "packages/core": "0.4.0",
+    "packages/typeorm": "0.4.0",
+    "packages/memory": "0.4.0",
+    "packages/drizzle": "0.4.0",
+    "packages/test-kit": "0.1.0"
 }
