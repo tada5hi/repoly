@@ -28,7 +28,6 @@ import type {
     EntityRepositoryFindManyResult,
     EntityRepositoryLockMode,
     EntityRepositoryLookupOptions,
-    EntityRepositoryMergeOptions,
     EntityRepositoryRemoveManyByOptions,
     EntityRepositoryTransactionOptions,
     EntityRepositoryUpsertManyOptions,
@@ -48,7 +47,6 @@ import {
     isUUID,
     resolveChunkSize,
     resolveEntityPatch,
-    resolveMergeData,
     resolveUpsertKey,
     splitUpsertEntities,
 } from 'repoly';
@@ -196,8 +194,8 @@ export class DrizzleEntityRepository<T extends ObjectLiteral = ObjectLiteral> im
         return pickDefined(data) as T;
     }
 
-    merge(entity: T, data: Partial<T>, options?: EntityRepositoryMergeOptions): T {
-        return Object.assign(entity, pickDefined(resolveMergeData(data, options, this.description.primaryProperties)));
+    merge(entity: T, data: Partial<T>): T {
+        return Object.assign(entity, pickDefined(data));
     }
 
     async save(entity: T): Promise<T> {
