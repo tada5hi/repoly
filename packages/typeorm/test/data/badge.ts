@@ -21,6 +21,14 @@ export class BadgeEntity {
     @Column({ type: 'varchar', length: 128 })
     name!: string;
 
+    /** Named like the property inside of the key. */
+    @Column({
+        type: 'varchar', 
+        length: 64, 
+        nullable: true, 
+    })
+    code!: string | null;
+
     @VirtualColumn({ type: 'int', query: () => 'SELECT 1' })
     count!: number;
 }

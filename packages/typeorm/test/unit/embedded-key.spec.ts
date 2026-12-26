@@ -60,6 +60,17 @@ describe('an embedded primary column and a computed property', () => {
         expect(await readNames()).toEqual([['b', 'bar']]);
     });
 
+    it('should clear a column named like a property of the key', async () => {
+        await badges.updateById('a', { code: 'x' });
+
+        const badge = await dataSource.getRepository(BadgeEntity).findOneByOrFail({ name: 'foo' });
+        const merged = badges.merge(badge, { key: undefined, code: undefined }, { undefined: 'clear' });
+
+        expect(merged).toMatchObject({ key: { code: 'a' }, code: null });
+        await badges.save(merged);
+        expect(await dataSource.getRepository(BadgeEntity).findOneByOrFail({ name: 'foo' })).toMatchObject({ key: { code: 'a' }, code: null });
+    });
+
     it('should refuse a computed property in a patch', async () => {
         await expect(badges.updateById('a', { count: 2 })).rejects.toBeInstanceOf(TypeError);
 

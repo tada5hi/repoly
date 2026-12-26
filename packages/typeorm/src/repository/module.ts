@@ -231,7 +231,8 @@ export abstract class TypeormEntityRepository<
 
     merge(entity: T, data: Partial<T>, options?: EntityRepositoryMergeOptions): T {
         const { metadata } = this.repository;
-        const values = resolveMergeData(data, options, metadata.primaryColumns.map((column) => column.propertyName));
+        // the property at the top holds an embedded key: a column of its own may have the name of the inner one
+        const values = resolveMergeData(data, options, metadata.primaryColumns.map((column) => column.propertyPath.split('.')[0]!));
         const output = this.repository.merge(entity, values as DeepPartial<T>);
 
         dropOutdatedRelations(metadata, output, values);
