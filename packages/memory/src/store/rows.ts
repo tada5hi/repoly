@@ -62,6 +62,10 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
         ) as T[];
     }
 
+    isExact(properties: string[]): boolean {
+        return this.state.isExact(this.definition.entity, properties, this.findTransaction());
+    }
+
     lock(row: T, mode: EntityRepositoryLockMode = this.binding.lock): void {
         if (mode !== 'none') {
             this.lockRow(this.definition, row, READ_LOCKS[mode]);

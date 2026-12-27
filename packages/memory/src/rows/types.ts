@@ -24,6 +24,13 @@ export interface IMemoryRows<T extends ObjectLiteral = ObjectLiteral> {
      */
     find(properties: string[], values: ObjectLiteral): T[];
 
+    /**
+     * Whether `find` by text, finite numbers and booleans answers every row a
+     * condition matches that compares the properties with them. A row with a
+     * list, a date or a bigint in one is found by other values too.
+     */
+    isExact(properties: string[]): boolean;
+
     /** Lock a row until the transaction ends. default: the lock of the transaction */
     lock(row: T, mode?: EntityRepositoryLockMode): void;
 

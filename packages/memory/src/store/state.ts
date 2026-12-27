@@ -122,6 +122,13 @@ export class StoreState {
         ];
     }
 
+    /** Whether `findRows` answers all a condition on the properties can match. */
+    isExact(entity: string, properties: string[], transaction?: MemoryTransaction): boolean {
+        const writes = transaction?.writes.get(entity);
+
+        return this.tables.get(entity)!.isExact(properties) && (!writes || writes.rows.isExact(properties));
+    }
+
     /** `entity` is the word in the error of a deadlock. */
     begin(entity: string): MemoryTransaction {
         const transaction = new MemoryTransaction(entity);
