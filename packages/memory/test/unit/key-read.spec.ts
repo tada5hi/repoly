@@ -77,6 +77,8 @@ describe.each([
         await expect(items.findOneBy({ scope: 's', code: 1 })).resolves.toMatchObject({ id: 'a' });
         await expect(items.findManyBy(and(eq('id', 'a'), eq('state', 'open')))).resolves.toHaveLength(1);
         await expect(items.removeManyBy({ id: 'a' })).resolves.toBe(1);
+        await expect(items.findOneById('a')).resolves.toBeNull();
+        await expect(items.findOneById('b')).resolves.not.toBeNull();
         expect(scan).not.toHaveBeenCalled();
 
         await expect(items.findManyBy({ scope: 's' })).resolves.toHaveLength(2);
@@ -122,6 +124,39 @@ describe.each([
 });
 
 describe('src/repository (reads by a key in a transaction)', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('should find a row by a key without a scan', async () => {
+        const items = createItems(new MemoryStore());
+
+        // found by its element: a condition on the key scans while it is stored
+        items.seed([{
+            id: 'a', 
+            scope: 's', 
+            code: 1, 
+        }, {
+            id: 'b', 
+            scope: 's', 
+            code: ['x'], 
+        }]);
+
+        await items.transaction(async (tx) => {
+            await tx.save({
+                id: 'b', 
+                scope: 's', 
+                code: 2, 
+            });
+
+            // a transaction scans the stored rows by `entries`, and its own by either
+            const scans = [vi.spyOn(Table.prototype, 'entries'), vi.spyOn(Table.prototype, 'toArray')];
+
+            await expect(tx.findOneById('b')).resolves.toMatchObject({ code: 2 });
+            await expect(tx.findOneBy({ scope: 's', code: 1 })).resolves.toMatchObject({ id: 'a' });
+            await expect(tx.findOneBy({ scope: 's', code: 'x' })).resolves.toBeNull();
+            scans.forEach((scan) => expect(scan).not.toHaveBeenCalled());
+        });
+    });
+
     it('should see its own writes, and others the committed ones', async () => {
         const items = createItems(new MemoryStore());
 

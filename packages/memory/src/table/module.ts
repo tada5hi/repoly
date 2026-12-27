@@ -44,9 +44,15 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
         return this.getIndex(properties, isReference).rows.get(values) ?? new Map();
     }
 
-    /** Whether `find` answers all a condition on the properties can match. */
-    isExact(properties: string[]): boolean {
-        return this.getIndex(properties).loose.size === 0;
+    /** Whether `find` answers all a condition on the properties can match, among the rows of other keys than the excluded. */
+    isExact(properties: string[], excluded?: { has(key: K): boolean }): boolean {
+        for (const key of this.getIndex(properties).loose) {
+            if (!excluded?.has(key)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Add a row at the end, or replace the one of the key in its place. */

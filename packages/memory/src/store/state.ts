@@ -126,7 +126,7 @@ export class StoreState {
     isExact(entity: string, properties: string[], transaction?: MemoryTransaction): boolean {
         const writes = transaction?.writes.get(entity);
 
-        return this.tables.get(entity)!.isExact(properties) && (!writes || writes.rows.isExact(properties));
+        return this.tables.get(entity)!.isExact(properties, writes?.byKey) && (!writes || writes.rows.isExact(properties));
     }
 
     /** `entity` is the word in the error of a deadlock. */
