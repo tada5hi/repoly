@@ -6,4 +6,4 @@
  */
 
 export * from './module';
-export type { MemoryEntityDefinition, MemoryEntityReference } from './types';
+export type { MemoryEntityDefinition, MemoryEntityReference, MemoryStoreOptions } from './types';

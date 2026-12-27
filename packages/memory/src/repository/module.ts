@@ -52,6 +52,7 @@ import {
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { IMemoryRows } from '../rows';
+import { readReference } from '../table';
 import { createRows } from './helpers';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 
@@ -90,7 +91,8 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /**
      * @throws TypeError when `references` are declared without a `store`, a
-     * `store` is passed without an `entity` or with an empty primary key, or the store knows the entity
+     * `store` is passed without an `entity` or with an empty primary key, a
+     * reference names none of the `properties`, or the store knows the entity
      * with other keys or references.
      */
     constructor(options: MemoryEntityRepositoryOptions<T> = {}) {
@@ -224,9 +226,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         const isKeyed = key.every((property) => !isUnset(values[property]));
 
         return this.runStatement((repository) => {
-            const stored = isKeyed ?
-                repository.rows.all().find((row) => key.every((property) => isEqual(row[property], values[property]))) :
-                undefined;
+            const stored = isKeyed ? repository.rows.find(key, values)[0] : undefined;
 
             if (!stored) {
                 return repository.append(cloneRow(entity));
@@ -399,7 +399,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      */
     async validateRelations(data: Partial<T>): Promise<void> {
         for (const { relation, properties } of this.options.references ?? []) {
-            const isUnresolved = Object.keys(properties).some((property) => isUnset(data[property]));
+            const isUnresolved = Object.keys(properties).some((property) => isUnset(readReference(data, property)));
 
             if (isUnresolved) {
                 continue;
@@ -656,7 +656,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     private findRow(entity: T): T | undefined {
-        return this.rows.all().find((row) => this.isSameRow(row, entity));
+        return this.hasPrimaryKey(entity) ? this.rows.find(this.primaryProperties, entity)[0] : undefined;
     }
 
     /**
@@ -681,7 +681,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             return undefined;
         }
 
-        return this.rows.all().find((row) => isEqual(row[primaryProperty], id));
+        return this.rows.find([primaryProperty], { [primaryProperty]: id })[0];
     }
 
     private assertKeyed(entity: T): void {
@@ -713,10 +713,9 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
     /** Check keys of a row against every stored one but `own`. Unset properties are equal. */
     private assertKeysFree(keys: string[][], row: ObjectLiteral, own?: ObjectLiteral): void {
-        const others = this.rows.all().filter((other) => !own || !this.isSameRow(other, own));
-        const isTaken = keys.some((properties) => others.some((other) => (
-            properties.every((property) => isEqual(other[property] ?? null, row[property] ?? null))
-        )));
+        const isTaken = keys.some((properties) => (
+            this.rows.find(properties, row).some((other) => !own || !this.isSameRow(other, own))
+        ));
 
         if (isTaken) {
             throw this.createConflictError();

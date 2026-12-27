@@ -5,7 +5,7 @@
  * view the LICENSE file that was distributed with this source code.
  */
 
-import type { MemoryEntityRepositoryOptions } from '../../src';
+import type { MemoryEntityRepositoryOptions, MemoryStoreOptions } from '../../src';
 import { MemoryEntityRepository, MemoryStore } from '../../src';
 
 export type Run = {
@@ -23,8 +23,8 @@ export type Job = {
 };
 
 /** Runs refer to a parent run, jobs to a run. The ids are any string. */
-export function createRunStore() {
-    const store = new MemoryStore();
+export function createRunStore(options: MemoryStoreOptions = {}) {
+    const store = new MemoryStore(options);
     const runOptions: MemoryEntityRepositoryOptions<Run> = {
         store,
         entity: 'run',

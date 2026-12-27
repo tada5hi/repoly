@@ -41,19 +41,21 @@ defineEntityRepositoryPrimaryKeyContractSuite({
     }),
 });
 
-defineEntityRepositoryContractSuite({
-    name: 'memory (store)',
-    setup: async () => ({
-        repository: new MemoryEntityRepository<ContractEntity>({
-            store: new MemoryStore(),
-            entity: 'record',
-            defaults: { scopeId: null, value: null },
-            properties: ['id', 'name', 'scopeId', 'value'],
-            scopeProperties: ['scopeId'],
-            uniqueProperties: [['name', 'scopeId']],
+for (const abortOnFailure of [false, true]) {
+    defineEntityRepositoryContractSuite({
+        name: `memory (store${abortOnFailure ? ', abortOnFailure' : ''})`,
+        setup: async () => ({
+            repository: new MemoryEntityRepository<ContractEntity>({
+                store: new MemoryStore({ abortOnFailure }),
+                entity: 'record',
+                defaults: { scopeId: null, value: null },
+                properties: ['id', 'name', 'scopeId', 'value'],
+                scopeProperties: ['scopeId'],
+                uniqueProperties: [['name', 'scopeId']],
+            }),
         }),
-    }),
-});
+    });
+}
 
 defineEntityRepositoryPrimaryKeyContractSuite({
     name: 'memory (store)',

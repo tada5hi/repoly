@@ -19,6 +19,7 @@ export function createRows<T extends ObjectLiteral>(options: MemoryEntityReposit
         primaryProperties = ['id'],
         uniqueProperties = [],
         references = [],
+        properties,
     } = options;
 
     if (!store) {
@@ -36,6 +37,15 @@ export function createRows<T extends ObjectLiteral>(options: MemoryEntityReposit
     // every row would have the same key
     if (primaryProperties.length === 0) {
         throw new TypeError(`The ${entity} requires a primary property on a store.`);
+    }
+
+    // it would read as unset, and never be checked
+    const unknown = references
+        .flatMap((reference) => Object.keys(reference.properties))
+        .find((property) => properties && !properties.includes(property) && !properties.includes(property.split('.')[0]!));
+
+    if (typeof unknown !== 'undefined') {
+        throw new TypeError(`A reference of the ${entity} names ${unknown}, which is no property of it.`);
     }
 
     return store.connect<T>({

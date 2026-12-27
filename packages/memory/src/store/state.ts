@@ -7,21 +7,33 @@
 
 import type { ObjectLiteral } from 'repoly';
 import { isEqual } from 'smob';
+import { Table } from '../table';
 import { isSameKey } from './helpers';
 import { LockTable } from './lock-table';
 import { MemoryTransaction } from './transaction';
-import type { MemoryEntityDefinition, MemoryEntityReference, RowWrite } from './types';
+import type {
+    EntityWrites,
+    MemoryEntityDefinition,
+    MemoryEntityReference,
+    MemoryStoreOptions,
+} from './types';
 
 /** What the repositories of a store share: the committed rows, the definitions and the locks. */
 export class StoreState {
     readonly locks = new LockTable();
 
+    readonly options: MemoryStoreOptions;
+
     private readonly definitions = new Map<string, MemoryEntityDefinition>();
 
     /** By entity and row key. */
-    private readonly tables = new Map<string, Map<string, ObjectLiteral>>();
+    private readonly tables = new Map<string, Table<string>>();
 
     private readonly transactions = new Set<MemoryTransaction>();
+
+    constructor(options: MemoryStoreOptions = {}) {
+        this.options = options;
+    }
 
     /** @throws TypeError when the entity is defined in another way, or a reference names no key. */
     define(definition: MemoryEntityDefinition): void {
@@ -45,7 +57,7 @@ export class StoreState {
         }
 
         this.definitions.set(entity, definition);
-        this.tables.set(entity, new Map());
+        this.tables.set(entity, new Table());
     }
 
     getDefinition(entity: string): MemoryEntityDefinition {
@@ -67,12 +79,47 @@ export class StoreState {
         ));
     }
 
-    /** The rows of the entity by their key: the committed ones, and over them what the transaction wrote. */
-    getRows(entity: string, transaction?: MemoryTransaction): ReadonlyMap<string, ObjectLiteral> {
+    /** The rows of the entity: the committed ones, and over them what the transaction wrote. */
+    getRows(entity: string, transaction?: MemoryTransaction): ObjectLiteral[] {
         const table = this.tables.get(entity)!;
         const writes = transaction?.writes.get(entity);
 
-        return writes?.size ? this.applyWrites(new Map(table), writes) : table;
+        if (!writes) {
+            return table.toArray();
+        }
+
+        const rows = new Map(table.entries());
+
+        this.applyWrites(rows, writes);
+
+        return rows.values().toArray();
+    }
+
+    getRow(entity: string, key: string, transaction?: MemoryTransaction): ObjectLiteral | undefined {
+        const write = transaction?.writes.get(entity)?.byKey.get(key);
+
+        return write ? write.row ?? undefined : this.tables.get(entity)!.get(key);
+    }
+
+    /** The rows among `getRows` whose properties hold the values `encodeValues` made a string of. */
+    findRows(
+        entity: string,
+        properties: string[],
+        values: string,
+        transaction?: MemoryTransaction,
+        isReference: boolean = false,
+    ): ObjectLiteral[] {
+        const stored = this.tables.get(entity)!.find(properties, values, isReference);
+        const writes = transaction?.writes.get(entity);
+
+        if (!writes) {
+            return stored.values().toArray();
+        }
+
+        return [
+            ...[...stored].filter(([key]) => !writes.byKey.has(key)).map(([, row]) => row),
+            ...writes.rows.find(properties, values, isReference).values(),
+        ];
     }
 
     /** `entity` is the word in the error of a deadlock. */
@@ -107,11 +154,8 @@ export class StoreState {
         this.tables.forEach((table) => table.clear());
     }
 
-    private applyWrites(
-        table: Map<string, ObjectLiteral>,
-        writes: Map<string, RowWrite>,
-    ): Map<string, ObjectLiteral> {
-        for (const [key, { row, isMoved }] of writes) {
+    private applyWrites(table: Table<string> | Map<string, ObjectLiteral>, { byKey }: EntityWrites): void {
+        for (const [key, { row, isMoved }] of byKey) {
             if (isMoved) {
                 table.delete(key);
             }
@@ -122,8 +166,6 @@ export class StoreState {
                 table.delete(key);
             }
         }
-
-        return table;
     }
 
     private assertRelations({
@@ -134,7 +176,10 @@ export class StoreState {
         const relations = references.map(({ relation }) => relation);
         const properties = references.flatMap((reference) => Object.keys(reference.properties));
         const isDistinct = new Set(relations).size === relations.length &&
-            relations.every((relation) => !(properties.includes(relation) || primaryProperties.includes(relation)));
+            relations.every((relation) => !(
+                properties.some((property) => property === relation || property.startsWith(`${relation}.`)) ||
+                primaryProperties.includes(relation)
+            ));
 
         // a write drops the property of a relation
         if (!isDistinct) {

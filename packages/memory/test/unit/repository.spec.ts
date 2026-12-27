@@ -20,7 +20,7 @@ import {
     vi,
 } from 'vitest';
 import type { MemoryEntityRepositoryOptions } from '../../src';
-import { MemoryEntityRepository } from '../../src';
+import { MemoryEntityRepository, MemoryStore } from '../../src';
 import type { TrackedEntity } from '../data/tracked-repository';
 import { TrackedRepository } from '../data/tracked-repository';
 import { User } from '../data/user';
@@ -748,4 +748,44 @@ describe('src/repository', () => {
 
         await expect(repository.insert({ a: 'x' })).rejects.toMatchObject({ code: 'ENTITY_VALIDATION', property: 'b' });
     });
+
+    it('should tell the values of a unique key apart, and read its name as it is', async () => {
+        const patterns = new MemoryEntityRepository<{ id: string, key: RegExp }>({ isId: () => true, uniqueProperties: [['key']] });
+
+        await patterns.insert({ id: 'a', key: /a/ });
+        await patterns.insert({ id: 'b', key: /b/ });
+        await expect(patterns.insert({ id: 'c', key: /a/ })).rejects.toBeInstanceOf(EntityConflictError);
+
+        const dotted = new MemoryEntityRepository<Record<string, any>>({ isId: () => true, uniqueProperties: [['a.b']] });
+
+        await dotted.insert({ id: 'nested', a: { b: 1 } });
+        await dotted.upsert({ id: 'literal', 'a.b': 1 }, { by: ['a.b'] });
+        expect(dotted.getAll()).toHaveLength(2);
+    });
+
+    // takes minutes when a write reads every row
+    it.each([false, true])('should write many rows by their keys (store: %s)', async (isShared) => {
+        type Item = {
+            id: string, 
+            key: string, 
+            value?: number 
+        };
+
+        const repository = new MemoryEntityRepository<Item>({
+            store: isShared ? new MemoryStore() : undefined,
+            entity: 'item',
+            isId: () => true,
+            uniqueProperties: [['key']],
+        });
+        const rows: Item[] = Array.from({ length: 70_000 }, (_, index) => ({ id: `${index}`, key: `k${index}` }));
+
+        await repository.upsertMany(rows, { by: ['key'] });
+        await repository.saveMany(rows.map((row) => ({ ...row, value: 1 })));
+
+        const [first, last] = [repository.getAll()[0], repository.getAll().at(-1)];
+
+        expect(first).toEqual({ ...rows[0], value: 1 });
+        expect(last).toEqual({ ...rows.at(-1), value: 1 });
+        await expect(repository.insert({ id: 'x', key: 'k69999' })).rejects.toBeInstanceOf(EntityConflictError);
+    }, 20_000);
 });

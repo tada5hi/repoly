@@ -8,10 +8,9 @@
 import type { EntityRepositoryLockMode, EntityRepositoryTransactionOptions, ObjectLiteral } from 'repoly';
 import { EntityRelationError } from 'repoly';
 import type { IMemoryRows } from '../rows';
+import { encodeKey, encodeValues } from '../table';
 import { LockMode, READ_LOCKS } from './constants';
-import { encodeKey } from './helpers';
 import { LockBlocked } from './lock-blocked';
-import { StoreSnapshot } from './snapshot';
 import type { StoreState } from './state';
 import type { MemoryTransaction } from './transaction';
 import type {
@@ -51,7 +50,16 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
     }
 
     all(): T[] {
-        return this.state.getRows(this.definition.entity, this.findTransaction()).values().toArray() as T[];
+        return this.state.getRows(this.definition.entity, this.findTransaction()) as T[];
+    }
+
+    find(properties: string[], values: ObjectLiteral): T[] {
+        return this.state.findRows(
+            this.definition.entity,
+            properties,
+            encodeValues(values, properties),
+            this.findTransaction(),
+        ) as T[];
     }
 
     lock(row: T, mode: EntityRepositoryLockMode = this.binding.lock): void {
@@ -106,9 +114,9 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
 
     findReferenced(relation: string, data: ObjectLiteral): ObjectLiteral | undefined {
         const reference = this.definition.references.find((el) => el.relation === relation)!;
-        const key = encodeKey(data, Object.keys(reference.properties));
+        const key = encodeKey(data, Object.keys(reference.properties), true);
 
-        return key ? this.findTarget(new StoreSnapshot(this.state, this.findTransaction()), reference, key) : undefined;
+        return key ? this.findTarget(reference, key) : undefined;
     }
 
     async execute<R>(statement: (rows: IMemoryRows<T>) => R): Promise<R> {
@@ -144,10 +152,14 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
             return output;
         } catch (e) {
             if (e instanceof LockBlocked) {
-                throw new Error(
+                const error = new Error(
                     `The rows of the ${this.definition.entity} are locked by an open transaction, and a synchronous write can not wait for it.`,
                     { cause: e },
                 );
+
+                rows.fail(error);
+
+                throw error;
             }
 
             throw e;
@@ -315,9 +327,21 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
         } catch (e) {
             transaction.undo(mark);
 
+            // that one is no failure yet: the statement may wait and run again
+            if (!(e instanceof LockBlocked)) {
+                this.fail(e);
+            }
+
             throw e;
         } finally {
             this.checks = undefined;
+        }
+    }
+
+    /** With `abortOnFailure` a refused statement ends the transaction, or the savepoint. */
+    private fail(reason: unknown): void {
+        if (this.state.options.abortOnFailure) {
+            this.binding.scope!.failure ??= { reason };
         }
     }
 
@@ -331,12 +355,12 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
 
         for (const reference of references) {
             const properties = Object.keys(reference.properties);
-            const value = encodeKey(row, properties);
+            const value = encodeKey(row, properties, true);
 
             // the object of a relation is no property of the row
             delete (row as ObjectLiteral)[reference.relation];
 
-            if (value && (!stored || value !== encodeKey(stored, properties))) {
+            if (value && (!stored || value !== encodeKey(stored, properties, true))) {
                 this.checks!.push({ key, reference });
             }
         }
@@ -346,27 +370,25 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
 
     /** @throws EntityRelationError when a reference does not hold. */
     private verify(checks: ReferenceCheck[]): void {
-        const snapshot = new StoreSnapshot(this.state, this.getTransaction());
-
         for (const check of checks) {
             if ('removed' in check) {
-                this.verifyRemoved(snapshot, check.removed);
+                this.verifyRemoved(check.removed);
             } else {
-                this.verifyReference(snapshot, check.key, check.reference);
+                this.verifyReference(check.key, check.reference);
             }
         }
     }
 
-    private verifyReference(snapshot: StoreSnapshot, rowKey: string, reference: MemoryEntityReference): void {
+    private verifyReference(rowKey: string, reference: MemoryEntityReference): void {
         const { entity } = this.definition;
-        const row = snapshot.getRow(entity, rowKey);
-        const key = row && encodeKey(row, Object.keys(reference.properties));
+        const row = this.state.getRow(entity, rowKey, this.getTransaction());
+        const key = row && encodeKey(row, Object.keys(reference.properties), true);
 
         if (!key) {
             return;
         }
 
-        const target = this.findTarget(snapshot, reference, key);
+        const target = this.findTarget(reference, key);
 
         if (!target) {
             throw new EntityRelationError({
@@ -380,17 +402,17 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
         this.lockRow(this.state.getDefinition(reference.entity), target, LockMode.KEY_SHARE);
     }
 
-    private verifyRemoved(snapshot: StoreSnapshot, removed: ObjectLiteral): void {
+    private verifyRemoved(removed: ObjectLiteral): void {
         const { entity } = this.definition;
 
         for (const { owner, reference } of this.state.getReferencesTo(entity)) {
             const key = encodeKey(removed, Object.values(reference.properties) as string[]);
 
-            if (!key || this.findTarget(snapshot, reference, key)) {
+            if (!key || this.findTarget(reference, key)) {
                 continue;
             }
 
-            const referring = snapshot.findRow(owner, Object.keys(reference.properties), key);
+            const [referring] = this.state.findRows(owner, Object.keys(reference.properties), key, this.getTransaction(), true);
 
             if (referring) {
                 // one that is being removed as well is waited for
@@ -405,14 +427,10 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
         }
     }
 
-    private findTarget(
-        snapshot: StoreSnapshot,
-        { entity, properties }: MemoryEntityReference,
-        key: string,
-    ): ObjectLiteral | undefined {
+    private findTarget({ entity, properties }: MemoryEntityReference, key: string): ObjectLiteral | undefined {
         this.state.getDefinition(entity);
 
-        return snapshot.findRow(entity, Object.values(properties) as string[], key);
+        return this.state.findRows(entity, Object.values(properties) as string[], key, this.findTransaction())[0];
     }
 
     /** The unique keys whose values differ between the two rows, all of them without a stored one. */
