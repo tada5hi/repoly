@@ -7,12 +7,18 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { EntityRepositoryTransactionOptions, ObjectLiteral } from 'repoly';
+import { Table, encodeValues } from '../table';
 import type { IMemoryRows } from './types';
 
 /** The rows of one repository alone: no locks, no references, one transaction after the other. */
 export class OwnRows<T extends ObjectLiteral = ObjectLiteral> implements IMemoryRows<T> {
-    /** A stored row is replaced, never changed: a transaction restores the list alone. */
-    private rows: T[] = [];
+    /** A stored row is replaced, never changed: a transaction restores the table alone. */
+    private table = new Table<number, T>();
+
+    /** The key of each stored row in the table: the entity may have none. */
+    private keys = new Map<T, number>();
+
+    private nextKey = 0;
 
     /** Set inside the callback of a transaction, which tells a nested call from a concurrent one. */
     private readonly transactionContext = new AsyncLocalStorage<true>();
@@ -20,7 +26,11 @@ export class OwnRows<T extends ObjectLiteral = ObjectLiteral> implements IMemory
     private transactionQueue: Promise<unknown> = Promise.resolve();
 
     all(): T[] {
-        return this.rows;
+        return this.table.toArray();
+    }
+
+    find(properties: string[], values: ObjectLiteral): T[] {
+        return this.table.find(properties, encodeValues(values, properties)).values().toArray();
     }
 
     lock(): void {
@@ -32,17 +42,21 @@ export class OwnRows<T extends ObjectLiteral = ObjectLiteral> implements IMemory
     }
 
     insert(row: T): void {
-        this.rows.push(row);
+        this.set(this.nextKey++, row);
     }
 
     replace(stored: T, row: T): void {
-        this.rows[this.rows.indexOf(stored)] = row;
+        const key = this.keys.get(stored)!;
+
+        this.keys.delete(stored);
+        this.set(key, row);
     }
 
     remove(rows: T[]): void {
-        const removed = new Set(rows);
-
-        this.rows = this.rows.filter((row) => !removed.has(row));
+        for (const row of rows) {
+            this.table.delete(this.keys.get(row)!);
+            this.keys.delete(row);
+        }
     }
 
     complete(fn: () => void): void {
@@ -94,13 +108,20 @@ export class OwnRows<T extends ObjectLiteral = ObjectLiteral> implements IMemory
         throw new TypeError('A repository without a store can not join the transaction of another one.');
     }
 
+    private set(key: number, row: T): void {
+        this.table.set(key, row);
+        this.keys.set(row, key);
+    }
+
     private async runOrRestore<R>(fn: (rows: IMemoryRows<T>) => Promise<R>): Promise<R> {
-        const snapshot = [...this.rows];
+        const snapshot = this.all();
 
         try {
             return await fn(this);
         } catch (e) {
-            this.rows = snapshot;
+            this.table = new Table();
+            this.keys = new Map();
+            snapshot.forEach((row) => this.insert(row));
 
             throw e;
         }

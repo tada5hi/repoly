@@ -477,6 +477,83 @@ describe('src/store (transactions)', () => {
         });
     });
 
+    describe('abortOnFailure', () => {
+        type Context = ReturnType<typeof createRunStore>;
+        type Repository = Context['jobs'];
+
+        const failures: [string, (jobs: Repository) => Promise<unknown>][] = [
+            ['a conflict', (jobs) => jobs.insert({ id: 'x', name: 'taken' })],
+            ['a missing reference', (jobs) => jobs.insert({
+                id: 'x', 
+                name: 'x', 
+                runId: 'missing', 
+            })],
+            ['a refused update', (jobs) => jobs.updateById('b', { name: 'taken' })],
+            ['a refused seed', async (jobs) => jobs.seed({ id: 'x', name: 'taken' })],
+        ];
+        let aborting: Context;
+
+        beforeEach(() => {
+            aborting = createRunStore({ abortOnFailure: true });
+            aborting.jobs.seed([{ id: 'a', name: 'taken' }, { id: 'b', name: 'b' }]);
+        });
+
+        it.each(failures)('should refuse later calls and the commit after %s the callback caught', async (_name, fail) => {
+            const { jobs, runs } = aborting;
+            let error: unknown;
+
+            const transaction = jobs.transaction(async (tx) => {
+                await tx.insert({ id: 'c', name: 'c' });
+
+                error = await fail(tx).then(() => undefined, (e) => e);
+
+                await expect(tx.insert({ id: 'd', name: 'd' })).rejects.toBe(error);
+                await expect(tx.findOneById('a')).rejects.toBe(error);
+                await expect(runs.withTransaction(tx).insert({ id: 'r', name: 'r' })).rejects.toBe(error);
+            });
+
+            await expect(transaction).rejects.toSatisfy((e) => !!e && e === error);
+            expect(jobs.getAll().map(({ id }) => id)).toEqual(['a', 'b']);
+            expect(runs.getAll()).toEqual([]);
+        });
+
+        it('should confine the failure to a nested transaction', async () => {
+            const { jobs } = aborting;
+
+            await jobs.transaction(async (tx) => {
+                await tx.insert({ id: 'c', name: 'c' });
+
+                await expect(tx.transaction(async (nested) => {
+                    await nested.insert({ id: 'd', name: 'd' });
+                    await nested.insert({ id: 'x', name: 'taken' }).catch(() => undefined);
+                }, { join: false })).rejects.toBeInstanceOf(EntityConflictError);
+
+                await tx.insert({ id: 'e', name: 'e' });
+            });
+
+            expect(jobs.getAll().map(({ id }) => id)).toEqual(['a', 'b', 'c', 'e']);
+        });
+
+        it('should go on after waiting for a lock, and after a check that writes nothing', async () => {
+            const { jobs } = aborting;
+            const { promise, resolve } = Promise.withResolvers<void>();
+            const first = jobs.transaction(async (tx) => {
+                await tx.updateById('b', { name: 'first' });
+                await promise;
+            });
+            const second = jobs.transaction(async (tx) => {
+                await expect(tx.checkUniqueness({ name: 'taken' })).rejects.toBeInstanceOf(EntityConflictError);
+                await tx.updateById('b', { name: 'second' });
+            });
+
+            expect(await isPending(second)).toBe(true);
+            resolve();
+            await Promise.all([first, second]);
+
+            expect((await jobs.findOneById('b'))?.name).toBe('second');
+        });
+    });
+
     describe('bound repositories', () => {
         it('should be refused once the transaction or the savepoint has ended', async () => {
             let bound: Repository | undefined;

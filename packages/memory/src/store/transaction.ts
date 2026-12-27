@@ -6,7 +6,8 @@
  */
 
 import type { ObjectLiteral } from 'repoly';
-import type { Lock, LockWaiter, RowWrite } from './types';
+import { Table } from '../table';
+import type { EntityWrites, Lock, LockWaiter } from './types';
 
 type LogEntry = {
     entity: string,
@@ -16,8 +17,8 @@ type LogEntry = {
 
 /** The writes and the locks of one transaction of a store. */
 export class MemoryTransaction {
-    /** By entity and row key. */
-    readonly writes = new Map<string, Map<string, RowWrite>>();
+    /** By entity. */
+    readonly writes = new Map<string, EntityWrites>();
 
     /** The locks it holds. */
     readonly locks = new Set<Lock>();
@@ -70,18 +71,24 @@ export class MemoryTransaction {
         let writes = this.writes.get(entity);
 
         if (!writes) {
-            writes = new Map();
+            writes = { byKey: new Map(), rows: new Table() };
             this.writes.set(entity, writes);
         }
 
-        const previous = writes.get(key);
+        const previous = writes.byKey.get(key);
         const isReinserted = !!row && previous?.row === null;
 
         if (isReinserted) {
             // behind the rows inserted since
-            writes.delete(key);
+            writes.byKey.delete(key);
         }
 
-        writes.set(key, { row, isMoved: isReinserted || !!previous?.isMoved });
+        writes.byKey.set(key, { row, isMoved: isReinserted || !!previous?.isMoved });
+
+        if (row) {
+            writes.rows.set(key, row);
+        } else {
+            writes.rows.delete(key);
+        }
     }
 }

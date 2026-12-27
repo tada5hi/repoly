@@ -18,6 +18,12 @@ export interface IMemoryRows<T extends ObjectLiteral = ObjectLiteral> {
     /** Every row, as the transaction the rows are bound to sees them. */
     all(): T[];
 
+    /**
+     * The rows whose properties equal the ones of `values`, by an index. An
+     * unset one equals an unset one.
+     */
+    find(properties: string[], values: ObjectLiteral): T[];
+
     /** Lock a row until the transaction ends. default: the lock of the transaction */
     lock(row: T, mode?: EntityRepositoryLockMode): void;
 

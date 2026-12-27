@@ -241,6 +241,75 @@ describe('src/store (references)', () => {
         });
     });
 
+    describe('in a nested property', () => {
+        type Step = {
+            id: string, 
+            source: { runId?: string | null } | null, 
+            run?: Run 
+        };
+
+        const createSteps = (properties?: (keyof Step)[]) => new MemoryEntityRepository<Step>({
+            store: context.store,
+            entity: 'step',
+            isId: () => true,
+            properties,
+            references: [{
+                relation: 'run',
+                properties: { 'source.runId': 'id' },
+                entity: 'run',
+            }],
+        });
+
+        it('should enforce it on a write and on the removal of what it names', async () => {
+            const steps = createSteps();
+
+            await expectRelation(steps.insert({ id: 's0', source: { runId: 'missing' } }), 'run', 'step');
+            await steps.insert({ id: 's1', source: { runId: 'r1' } });
+            await expectRelation(steps.updateById('s1', { source: { runId: 'missing' } }), 'run', 'step');
+            await expectRelation(context.runs.removeById('r1'), 'run', 'step');
+
+            await steps.updateById('s1', { source: { runId: 'r2' } });
+            expect(await context.runs.removeById('r1')).toBe(true);
+            await expectRelation(context.runs.removeById('r2'), 'run', 'step');
+        });
+
+        it('should not check it when it or what holds it is unset', async () => {
+            const steps = createSteps();
+            const rows: Step[] = [
+                { id: 's1', source: null },
+                { id: 's2', source: {} },
+                { id: 's3', source: { runId: null } },
+            ];
+
+            await steps.saveMany(rows);
+            expect(steps.getAll()).toEqual(rows);
+        });
+
+        it('should attach the entity in validateRelations', async () => {
+            const steps = createSteps();
+            const data: Partial<Step> = { source: { runId: 'r1' } };
+
+            await steps.validateRelations(data);
+            expect(data.run).toEqual({ id: 'r1', name: 'r1' });
+            await expectRelation(steps.validateRelations({ source: { runId: 'missing' } }), 'run', 'step');
+            await steps.validateRelations({ source: null });
+        });
+
+        it('should refuse a name that is none of the properties, and a relation that holds the path', () => {
+            expect(() => createSteps(['id'])).toThrow(TypeError);
+            expect(() => createSteps(['id', 'source'])).not.toThrow();
+            expect(() => new MemoryEntityRepository<ObjectLiteral>({
+                store: new MemoryStore(),
+                entity: 'step',
+                references: [{
+                    relation: 'source',
+                    properties: { 'source.runId': 'id' },
+                    entity: 'run',
+                }],
+            })).toThrow(TypeError);
+        });
+    });
+
     describe('removal', () => {
         beforeEach(() => {
             context.jobs.seed({

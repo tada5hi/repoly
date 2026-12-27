@@ -159,7 +159,7 @@ members.onValidateRelations((data) => {
 | `defaults` | `Partial<T>` | none | Property values a new row (`save`, `insert`, `seed`) is stored with unless it names them, like the defaults of a table. Set a nullable property to `null` here, as a row of a database carries it. `create` does not apply them. |
 | `primaryProperties` | `(keyof T)[]` | `['id']` | The properties of the primary key, which together identify a row. **Set it to the ones of your entity**, `@repoly/typeorm` reads them from its metadata. |
 | `uniqueProperties` | `(keyof T)[][]` | none | The properties of each unique key. Without it only the primary key is unique. |
-| `properties` | `(keyof T)[]` | unknown | The properties a row stores. With it, the patch of `updateById` throws a `TypeError` for any other property, as a database repository does from its schema. Without it every property is taken, and `updateById` stores a key the rows did not have. |
+| `properties` | `(keyof T)[]` | unknown | The properties a row stores. With it, the patch of `updateById` throws a `TypeError` for any other property, as a database repository does from its schema, and so does a reference that names one. Without it every property is taken, and `updateById` stores a key the rows did not have. |
 | `nameProperty` | `keyof T` | `'name'` | The property a lookup by name matches. |
 | `scopeProperties` | `(keyof T)[]` | `[]` | The properties the `scope` of a lookup by name may hold. Any other one throws a `TypeError`, as with `@repoly/typeorm`. |
 | `isId` | `(value: string) => boolean` | `isUUID` | Whether a value can be one of the single primary property. A read that requires any other string finds nothing (below an `or` or a `not`, and negated, such a value is refused with an error, see [Limits](#limits)), `remove` does nothing, and `updateById` and `removeById` answer `false`. A composite key is not checked. **Set it when your rows have ids like `'1'`.** |
@@ -207,12 +207,18 @@ await runs.remove(run!); // EntityRelationError: a job still refers to it
 
 `entity` is the name of the rows in the store. Two repositories with the same name share the rows. They must declare the same `primaryProperties`, `uniqueProperties` and `references`, otherwise the second one throws a `TypeError`.
 
+`MemoryStore` takes one option:
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `abortOnFailure` | `boolean` | `false` | Whether a write that is refused ends its transaction, also when the callback catches the error. **Set it when your database is postgres**, see [Transactions of a store](#transactions-of-a-store). |
+
 ### References
 
 | Property | Description |
 |---|---|
 | `relation` | The property of the relation. `validateRelations` attaches the referenced entity to it, and the `EntityRelationError` names it. A write does not store it, and `updateById` refuses it. |
-| `properties` | Each property that holds a reference value, with the property of the referenced entity it names. Name several for a composite key. They must be the primary key or a unique key of that entity. |
+| `properties` | Each property that holds a reference value, with the property of the referenced entity it names. The former may be a path into a nested value: `{ 'source.runId': 'id' }`. Name several for a composite key. The properties of the referenced entity must be the primary key or a unique key of that entity. |
 | `entity` | The name of the referenced entity in the store. |
 
 - **Every write and every removal is checked, as with a foreign key**, `seed` and `clear` included. A reference with a property that is `null` or `undefined` is not checked.
@@ -239,6 +245,7 @@ await runs.remove(run!); // EntityRelationError: a job still refers to it
 - **A deadlock rejects with an `EntityDeadlockError`.** The request that closes the circle gets it. Its transaction is lost: every later call in it rejects, and `transaction` rejects also when the callback caught the error. Run the whole transaction again. Two transactions that read a row with `read` and then both write it are a deadlock too: read it with `write`.
 - **A nested call with `join: false` is a savepoint.** It undoes its own writes when it throws. Its locks are kept until the outer transaction ends.
 - **When `saveMany`, `upsertMany`, `removeMany` or `removeManyBy` with a hook fails, the transaction can not go on**, also when the callback caught the error. Run the call in a nested transaction with `join: false` to survive it. After another failed write you can go on, unlike on postgres.
+- **With `new MemoryStore({ abortOnFailure: true })` every refused write ends the transaction, as on postgres**: later calls in it reject with the error of that write, and so does `transaction`. A service that catches a conflict and goes on then fails in its tests, not in production. A nested transaction with `join: false` confines the failure. `checkUniqueness` and `validateRelations` write nothing, so what they refuse ends nothing.
 - **Do not await the outer repository in the callback** when it needs a row the transaction locks: it waits forever, as a second connection to a database does.
 - `seed` and `clear` can not wait: they throw an `Error` when an open transaction locks what they need.
 
@@ -294,7 +301,7 @@ await this.comments.withTransaction(this).removeManyBy({ articleId: article.id }
 
 - **Nothing is persisted, and nothing is evicted.** The rows are held until you remove them or the process ends.
 - **`load` matters for `removeById` and `removeManyBy` with an override of `beforeRemove` only**, see [Hooks](#hooks). For `updateById` it has no effect: there is no hook for an update and no subscriber, and `save` does nothing for an entity that a write by id leaves out. An override of `save` or `remove` in a subclass is not run by `updateById` or `removeById`.
-- **Every read scans the rows**, there is no index. A write scans them too, to check the keys.
+- **Every read scans the rows**, also the one by id. A write finds its row, its unique keys and its references by an index.
 - **A store has the locks of a database, not its isolation levels.** It is always read committed. A transaction the callback never ends keeps its locks: there is no timeout.
 - **`findMany` ignores fields and relations.** It applies the filters, sorts and pagination of the query, and answers whole rows. A query with groups or aggregates throws an `AdapterError`, as with `@repoly/typeorm`. Null sorts and text collates as rapiq orders it in memory, which differs per database.
 - **Conditions run on the rows, not on columns.** `findOneBy` and `findManyBy` evaluate them with [@rapiq/adapter-memory](https://github.com/tada5hi/rapiq). Text is compared with regard to case, where a mysql collation ignores it by default (as does `LIKE` on sqlite). A field the rows do not have reads as null, a malformed uuid in a column other than the primary one misses, and a relation is filtered as far as the rows carry it, also with a `lock`: `@repoly/typeorm` refuses each of these. A row value that is an array matches when one of its elements does.
@@ -309,6 +316,7 @@ await this.comments.withTransaction(this).removeManyBy({ articleId: article.id }
 | `MemoryEntityRepository` | class | The repository, also as a base class for one with methods of its own. |
 | `MemoryEntityRepositoryOptions` | type | See [Options](#options). |
 | `MemoryStore` | class | The rows of several repositories, see [Shared store](#shared-store). `clear()` removes all of them; `connect` is for the repository. |
+| `MemoryStoreOptions` | type | The options of `MemoryStore`. |
 | `MemoryEntityReference` | type | A reference of the option `references`. |
 | `MemoryEntityDefinition` | type | What the store knows of an entity. |
 | `MemoryEntityRepositoryRelationsHandler` | type | The handler of `onValidateRelations`, sync or async. |

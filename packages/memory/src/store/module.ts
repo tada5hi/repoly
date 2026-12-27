@@ -9,7 +9,7 @@ import type { ObjectLiteral } from 'repoly';
 import type { IMemoryRows } from '../rows';
 import { StoreRows } from './rows';
 import { StoreState } from './state';
-import type { MemoryEntityDefinition } from './types';
+import type { MemoryEntityDefinition, MemoryStoreOptions } from './types';
 
 /**
  * The rows of several repositories, which refer to each other, lock and
@@ -17,7 +17,11 @@ import type { MemoryEntityDefinition } from './types';
  * each of them.
  */
 export class MemoryStore {
-    private readonly state = new StoreState();
+    private readonly state: StoreState;
+
+    constructor(options: MemoryStoreOptions = {}) {
+        this.state = new StoreState(options);
+    }
 
     /**
      * Remove every row of every repository, whatever refers to it, e.g.
