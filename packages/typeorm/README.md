@@ -327,7 +327,12 @@ await runInTransaction(dataSource.manager, async (manager) => {
 });
 ```
 
-`{ join: false }` as the third argument nests a savepoint in an open transaction instead of joining it. On better-sqlite3 `runInTransaction` throws, unlike `transaction`, since the driver can not isolate one. With `{ strict: false }` it opens none there: the callback runs on the manager as it is, and a throw undoes nothing unless a transaction is open on the shared connection.
+`{ join: false }` as the third argument nests a savepoint in an open transaction instead of joining it. Two more options of it:
+
+- **`abortOnFailure: true`** rejects and rolls back after any failed statement, also when the callback caught the error, on every database. Without it a caught failure is handled as described in [Failures](#failures). For a failure you want to survive, nest a transaction with `join: false`.
+- **`serialized: true`** opens a transaction on better-sqlite3, where `runInTransaction` throws otherwise, unlike `transaction`. It is your promise that nothing else runs on the data source meanwhile. Pass it to joined and nested calls of `runInTransaction` too. With `{ strict: false }` instead, none is opened there: the callback runs on the manager as it is, and a throw undoes nothing unless a transaction is open on the shared connection.
+
+`abortOnFailure` belongs to the call that opens the transaction or the savepoint: a joined one can not change it. The callback also gets `{ abort }` as its second argument: `abort(error)` refuses further statements and rejects with a `DriverError` whose `cause` is `error`.
 
 ### Locks
 
@@ -389,7 +394,7 @@ await runInTransaction(dataSource, async (manager) => {
 A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'read'`, `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read.
 
 - **`runInTransaction` checks for a [caught failure](#failures)**, as `transaction` of a repository does. `dataSource.transaction` of TypeORM and a runner of your own work too, but without the check: they report success for writes that were not stored.
-- **On better-sqlite3 use `dataSource.transaction`.** `runInTransaction` throws there, and with `{ strict: false }` it opens no transaction. The connection is shared, so [serialize your transactions](#failures).
+- **On better-sqlite3 pass `{ serialized: true }`**, without which `runInTransaction` throws there. The connection is shared, so [serialize your transactions](#failures).
 
 ### Repositories with dependencies
 
