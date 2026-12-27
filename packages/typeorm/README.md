@@ -344,7 +344,7 @@ await runInTransaction(dataSource.manager, async (manager) => {
 
 ### Failures
 
-- **On postgres a failed statement aborts the transaction**, a conflict of `save` or `insert` included. When the callback catches the error and returns, nothing is stored and `transaction` rejects at the commit with a `DriverError` of typeorm-extension, whose `cause` is the error of the failed statement. On mysql and mariadb a deadlock does the same, and every later statement of the callback is refused. This check covers transactions repoly opened, not one you opened with TypeORM and joined.
+- **On postgres a failed statement aborts the transaction**, a conflict of `save` or `insert` included. When the callback catches the error and returns, nothing is stored and `transaction` rejects at the commit with a `DriverError` of typeorm-extension, whose `cause` is the error of the failed statement. On mysql and mariadb a deadlock does the same, and every later statement of the callback is refused. This check covers transactions a repository or `runInTransaction` opened, not one you opened with TypeORM and joined.
 - **A failure you want to survive belongs in a nested transaction** with `join: false`, which runs as a savepoint:
 
 ```typescript
@@ -372,10 +372,12 @@ await articles.transaction(async (outer) => {
 
 ### A transaction opened elsewhere
 
-`transaction` covers one repository. To write the rows of several in one transaction, open it yourself (`dataSource.transaction`, or a runner of your own) and bind each repository to its manager with `withManager(manager, lock?)`:
+`transaction` covers one repository. To write the rows of several in one transaction, open it yourself with `runInTransaction` and bind each repository to its manager with `withManager(manager, lock?)`:
 
 ```typescript
-await dataSource.transaction(async (manager) => {
+import { runInTransaction } from '@repoly/typeorm';
+
+await runInTransaction(dataSource, async (manager) => {
     const boundOrders = orders.withManager(manager);
     const boundItems = items.withManager(manager);
 
@@ -384,7 +386,10 @@ await dataSource.transaction(async (manager) => {
 });
 ```
 
-A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'read'`, `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read. The check for a [caught failure on postgres](#failures) covers transactions repoly opened, not this one.
+A throw undoes the writes of both. `lock` is the one of the options by default (`'none'`); pass `'read'`, `'write'` or `'write-non-key'` to lock the rows `findOneBy` and `findOneById` read.
+
+- **`runInTransaction` checks for a [caught failure](#failures)**, as `transaction` of a repository does. `dataSource.transaction` of TypeORM and a runner of your own work too, but without the check: they report success for writes that were not stored.
+- **On better-sqlite3 use `dataSource.transaction`.** `runInTransaction` throws there, and with `{ strict: false }` it opens no transaction. The connection is shared, so [serialize your transactions](#failures).
 
 ### Repositories with dependencies
 
