@@ -1,6 +1,6 @@
 {
     "name": "@repoly/typeorm",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "type": "module",
     "description": "A TypeORM implementation of the repoly repository contract, with transactions and attribute stores.",
     "author": {
