@@ -33,6 +33,10 @@ export class OwnRows<T extends ObjectLiteral = ObjectLiteral> implements IMemory
         return this.table.find(properties, encodeValues(values, properties)).values().toArray();
     }
 
+    isExact(properties: string[]): boolean {
+        return this.table.isExact(properties);
+    }
+
     lock(): void {
         // nothing to lock
     }

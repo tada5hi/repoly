@@ -63,6 +63,19 @@ export function encodeValues(row: ObjectLiteral, properties: string[], isReferen
     return JSON.stringify(properties.map((property) => encodeValue(read(row, property) ?? null)));
 }
 
+/**
+ * Whether the values are all unset, text, a finite number or a boolean: a
+ * condition finds such a value only by an equal one, where it also finds a
+ * list by an element, or a date and a bigint by their text.
+ */
+export function isScalar(row: ObjectLiteral, properties: string[]): boolean {
+    return properties.every((property) => {
+        const value = readKey(row, property) ?? null;
+
+        return value === null || ['string', 'boolean'].includes(typeof value) || Number.isFinite(value);
+    });
+}
+
 /** `encodeValues`, undefined when a value is unset: such a key equals none, as in SQL. */
 export function encodeKey(row: ObjectLiteral, properties: string[], isReference: boolean = false): string | undefined {
     const read = isReference ? readReference : readKey;

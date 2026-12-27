@@ -53,7 +53,7 @@ import {
 import { clone, isEqual } from 'smob';
 import type { IMemoryRows } from '../rows';
 import { readReference } from '../table';
-import { createRows } from './helpers';
+import { createRows, pickRequiredValues } from './helpers';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 
 /** The operators that compare the primary property with an id. */
@@ -117,6 +117,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
             sorts,
             pagination,
         } = input;
+        // every row: it compares text without regard to case, which no index does
         const output = applyQuery<T>(new Query({
             filters,
             sorts,
@@ -170,16 +171,20 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
     }
 
     async findManyBy(where: FiltersBuildInput<T> | ICondition): Promise<T[]> {
-        return this.rows.all()
-            .filter(this.compileWhere(where))
+        const filters = defineEntityFilters<T>(where);
+
+        return this.selectRows(filters)
+            .filter(this.compileFilters(filters))
             .map(cloneRow);
     }
 
     async findOneBy(where: FiltersBuildInput<T> | ICondition): Promise<T | null> {
-        const matches = this.compileWhere(where);
+        const filters = defineEntityFilters<T>(where);
+        const matches = this.compileFilters(filters);
 
-        return this.runStatement(({ rows }) => {
-            const row = rows.all().find(matches);
+        return this.runStatement((repository) => {
+            const { rows } = repository;
+            const row = repository.selectRows(filters).find(matches);
 
             if (!row) {
                 return null;
@@ -360,13 +365,14 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         where: FiltersBuildInput<T> | ICondition,
         options: EntityRepositoryRemoveManyByOptions = {},
     ): Promise<number> {
-        const matches = this.compileFilters(defineEntityRemovalFilters<T>(where));
+        const filters = defineEntityRemovalFilters<T>(where);
+        const matches = this.compileFilters(filters);
 
         if (options.load === false || !this.isRemovalHooked) {
-            return this.runStatement(({ rows }) => {
-                const removed = rows.all().filter(matches);
+            return this.runStatement((repository) => {
+                const removed = repository.selectRows(filters).filter(matches);
 
-                rows.remove(removed);
+                repository.rows.remove(removed);
 
                 return removed.length;
             });
@@ -374,11 +380,11 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
 
         return this.runBatch(async (repository) => {
             // locked at once: no other writer changes one while the hook runs for those before it
-            const matching = await repository.runStatement(({ rows }) => rows.all().filter((row) => {
+            const matching = await repository.runStatement((el) => el.selectRows(filters).filter((row) => {
                 const isMatch = matches(row);
 
                 if (isMatch) {
-                    rows.lock(row, 'write');
+                    el.rows.lock(row, 'write');
                 }
 
                 return isMatch;
@@ -747,11 +753,19 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
         return new EntityConflictError({ entity: this.options.entity });
     }
 
-    /** Text is compared exactly, as a column without a case-insensitive collation is. */
-    private compileWhere(where: FiltersBuildInput<T> | ICondition): (row: T) => boolean {
-        return this.compileFilters(defineEntityFilters<T>(where));
+    /** The rows the filters can match: the ones of a key they require in full, by its index, else every one. Only for an exact comparison of text. */
+    private selectRows(filters: ICondition): T[] {
+        const values = pickRequiredValues(filters);
+        const key = [this.primaryProperties, ...this.uniqueProperties].find((properties) => (
+            properties.length > 0 &&
+            properties.every((property) => Object.hasOwn(values, property)) &&
+            this.rows.isExact(properties)
+        ));
+
+        return key ? this.rows.find(key, values) : this.rows.all();
     }
 
+    /** Text is compared exactly, as a column without a case-insensitive collation is. */
     private compileFilters(input: IFilters): (row: T) => boolean {
         const filters = dropUnmatchableIds(input, this.primaryProperty, this.isId);
 

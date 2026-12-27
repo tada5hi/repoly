@@ -6,13 +6,15 @@
  */
 
 import type { ObjectLiteral } from 'repoly';
-import { encodeValues } from './helpers';
+import { encodeValues, isScalar } from './helpers';
 
 type TableIndex<K, T> = {
     properties: string[],
     isReference: boolean,
     /** The rows by the values of the properties. */
     rows: Map<string, Map<K, T>>,
+    /** The rows a condition may find by another value than their own, see `isScalar`. */
+    loose: Set<K>,
 };
 
 /**
@@ -39,23 +41,18 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
 
     /** The rows whose properties hold the values `encodeValues` made a string of. */
     find(properties: string[], values: string, isReference: boolean = false): ReadonlyMap<K, T> {
-        const name = JSON.stringify([isReference, ...properties]);
-        let index = this.indexes.get(name);
+        return this.getIndex(properties, isReference).rows.get(values) ?? new Map();
+    }
 
-        if (!index) {
-            index = {
-                properties, 
-                isReference, 
-                rows: new Map(), 
-            };
-            this.indexes.set(name, index);
-
-            for (const [key, row] of this.rows) {
-                this.addTo(index, key, row);
+    /** Whether `find` answers all a condition on the properties can match, among the rows of other keys than the excluded. */
+    isExact(properties: string[], excluded?: { has(key: K): boolean }): boolean {
+        for (const key of this.getIndex(properties).loose) {
+            if (!excluded?.has(key)) {
+                return false;
             }
         }
 
-        return index.rows.get(values) ?? new Map();
+        return true;
     }
 
     /** Add a row at the end, or replace the one of the key in its place. */
@@ -75,6 +72,27 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
         this.indexes.clear();
     }
 
+    private getIndex(properties: string[], isReference: boolean = false): TableIndex<K, T> {
+        const name = JSON.stringify([isReference, ...properties]);
+        let index = this.indexes.get(name);
+
+        if (!index) {
+            index = {
+                properties, 
+                isReference, 
+                rows: new Map(), 
+                loose: new Set(), 
+            };
+            this.indexes.set(name, index);
+
+            for (const [key, row] of this.rows) {
+                this.addTo(index, key, row);
+            }
+        }
+
+        return index;
+    }
+
     private addTo(index: TableIndex<K, T>, key: K, row: T): void {
         const values = encodeValues(row, index.properties, index.isReference);
         const rows = index.rows.get(values);
@@ -83,6 +101,10 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
             rows.set(key, row);
         } else {
             index.rows.set(values, new Map([[key, row]]));
+        }
+
+        if (!isScalar(row, index.properties)) {
+            index.loose.add(key);
         }
     }
 
@@ -97,11 +119,13 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
             properties, 
             isReference, 
             rows, 
+            loose, 
         } of this.indexes.values()) {
             const values = encodeValues(row, properties, isReference);
             const found = rows.get(values);
 
             found?.delete(key);
+            loose.delete(key);
 
             if (found?.size === 0) {
                 rows.delete(values);
