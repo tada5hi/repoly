@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/tada5hi/repoly/compare/memory-v0.5.0...memory-v0.5.1) (2026-12-27)
+
+
+### Performance Improvements
+
+* **memory:** find a row by its primary or a unique key without a scan ([#62](https://github.com/tada5hi/repoly/issues/62)) ([61f554a](https://github.com/tada5hi/repoly/commit/61f554aee2724a6f3fb0182db6a5240e88e9ce2c))
+
 ## [0.5.0](https://github.com/tada5hi/repoly/compare/memory-v0.4.0...memory-v0.5.0) (2026-12-27)
 
 
