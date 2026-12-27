@@ -22,6 +22,10 @@ function encodeValue(value: unknown): unknown {
         return { [typeof value]: String(value) };
     }
 
+    if (value instanceof RegExp) {
+        return { regexp: String(value) };
+    }
+
     if (Array.isArray(value)) {
         return value.map(encodeValue);
     }
@@ -35,8 +39,8 @@ function encodeValue(value: unknown): unknown {
     return value;
 }
 
-/** The value of a property, or of a path into a nested one (`source.runId`). */
-export function readProperty(row: ObjectLiteral, property: string): unknown {
+/** The value a reference holds in a property, or at a path into a nested one (`source.runId`). */
+export function readReference(row: ObjectLiteral, property: string): unknown {
     if (property in row || !property.includes('.')) {
         return row[property];
     }
@@ -44,14 +48,25 @@ export function readProperty(row: ObjectLiteral, property: string): unknown {
     return property.split('.').reduce<any>((value, name) => value?.[name], row);
 }
 
-/** The values of some properties as one string, equal for equal values. An unset one equals an unset one. */
-export function encodeValues(row: ObjectLiteral, properties: string[]): string {
-    return JSON.stringify(properties.map((property) => encodeValue(readProperty(row, property) ?? null)));
+/** The value of a property by its exact name, as a key names it. */
+function readKey(row: ObjectLiteral, property: string): unknown {
+    return row[property];
+}
+
+/**
+ * The values of some properties as one string, equal for equal values. An
+ * unset one equals an unset one. `isReference` reads paths.
+ */
+export function encodeValues(row: ObjectLiteral, properties: string[], isReference: boolean = false): string {
+    const read = isReference ? readReference : readKey;
+
+    return JSON.stringify(properties.map((property) => encodeValue(read(row, property) ?? null)));
 }
 
 /** `encodeValues`, undefined when a value is unset: such a key equals none, as in SQL. */
-export function encodeKey(row: ObjectLiteral, properties: string[]): string | undefined {
-    const isUnset = properties.some((property) => (readProperty(row, property) ?? null) === null);
+export function encodeKey(row: ObjectLiteral, properties: string[], isReference: boolean = false): string | undefined {
+    const read = isReference ? readReference : readKey;
+    const isUnset = properties.some((property) => (read(row, property) ?? null) === null);
 
-    return isUnset ? undefined : encodeValues(row, properties);
+    return isUnset ? undefined : encodeValues(row, properties, isReference);
 }

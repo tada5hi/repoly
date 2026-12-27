@@ -10,6 +10,7 @@ import { encodeValues } from './helpers';
 
 type TableIndex<K, T> = {
     properties: string[],
+    isReference: boolean,
     /** The rows by the values of the properties. */
     rows: Map<string, Map<K, T>>,
 };
@@ -37,12 +38,16 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
     }
 
     /** The rows whose properties hold the values `encodeValues` made a string of. */
-    find(properties: string[], values: string): ReadonlyMap<K, T> {
-        const name = JSON.stringify(properties);
+    find(properties: string[], values: string, isReference: boolean = false): ReadonlyMap<K, T> {
+        const name = JSON.stringify([isReference, ...properties]);
         let index = this.indexes.get(name);
 
         if (!index) {
-            index = { properties, rows: new Map() };
+            index = {
+                properties, 
+                isReference, 
+                rows: new Map(), 
+            };
             this.indexes.set(name, index);
 
             for (const [key, row] of this.rows) {
@@ -71,7 +76,7 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
     }
 
     private addTo(index: TableIndex<K, T>, key: K, row: T): void {
-        const values = encodeValues(row, index.properties);
+        const values = encodeValues(row, index.properties, index.isReference);
         const rows = index.rows.get(values);
 
         if (rows) {
@@ -88,8 +93,12 @@ export class Table<K, T extends ObjectLiteral = ObjectLiteral> {
             return;
         }
 
-        for (const { properties, rows } of this.indexes.values()) {
-            const values = encodeValues(row, properties);
+        for (const {
+            properties, 
+            isReference, 
+            rows, 
+        } of this.indexes.values()) {
+            const values = encodeValues(row, properties, isReference);
             const found = rows.get(values);
 
             found?.delete(key);

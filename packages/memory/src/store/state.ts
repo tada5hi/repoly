@@ -107,8 +107,9 @@ export class StoreState {
         properties: string[],
         values: string,
         transaction?: MemoryTransaction,
+        isReference: boolean = false,
     ): ObjectLiteral[] {
-        const stored = this.tables.get(entity)!.find(properties, values);
+        const stored = this.tables.get(entity)!.find(properties, values, isReference);
         const writes = transaction?.writes.get(entity);
 
         if (!writes) {
@@ -117,7 +118,7 @@ export class StoreState {
 
         return [
             ...[...stored].filter(([key]) => !writes.byKey.has(key)).map(([, row]) => row),
-            ...writes.rows.find(properties, values).values(),
+            ...writes.rows.find(properties, values, isReference).values(),
         ];
     }
 

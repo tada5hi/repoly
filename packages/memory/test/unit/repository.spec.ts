@@ -749,6 +749,20 @@ describe('src/repository', () => {
         await expect(repository.insert({ a: 'x' })).rejects.toMatchObject({ code: 'ENTITY_VALIDATION', property: 'b' });
     });
 
+    it('should tell the values of a unique key apart, and read its name as it is', async () => {
+        const patterns = new MemoryEntityRepository<{ id: string, key: RegExp }>({ isId: () => true, uniqueProperties: [['key']] });
+
+        await patterns.insert({ id: 'a', key: /a/ });
+        await patterns.insert({ id: 'b', key: /b/ });
+        await expect(patterns.insert({ id: 'c', key: /a/ })).rejects.toBeInstanceOf(EntityConflictError);
+
+        const dotted = new MemoryEntityRepository<Record<string, any>>({ isId: () => true, uniqueProperties: [['a.b']] });
+
+        await dotted.insert({ id: 'nested', a: { b: 1 } });
+        await dotted.upsert({ id: 'literal', 'a.b': 1 }, { by: ['a.b'] });
+        expect(dotted.getAll()).toHaveLength(2);
+    });
+
     // takes minutes when a write reads every row
     it.each([false, true])('should write many rows by their keys (store: %s)', async (isShared) => {
         type Item = {

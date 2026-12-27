@@ -52,7 +52,7 @@ import {
 } from 'repoly';
 import { clone, isEqual } from 'smob';
 import type { IMemoryRows } from '../rows';
-import { readProperty } from '../table';
+import { readReference } from '../table';
 import { createRows } from './helpers';
 import type { MemoryEntityRepositoryOptions, MemoryEntityRepositoryRelationsHandler } from './types';
 
@@ -399,7 +399,7 @@ export class MemoryEntityRepository<T extends ObjectLiteral = ObjectLiteral> imp
      */
     async validateRelations(data: Partial<T>): Promise<void> {
         for (const { relation, properties } of this.options.references ?? []) {
-            const isUnresolved = Object.keys(properties).some((property) => isUnset(readProperty(data, property)));
+            const isUnresolved = Object.keys(properties).some((property) => isUnset(readReference(data, property)));
 
             if (isUnresolved) {
                 continue;

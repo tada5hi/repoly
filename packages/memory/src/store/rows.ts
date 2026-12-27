@@ -114,7 +114,7 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
 
     findReferenced(relation: string, data: ObjectLiteral): ObjectLiteral | undefined {
         const reference = this.definition.references.find((el) => el.relation === relation)!;
-        const key = encodeKey(data, Object.keys(reference.properties));
+        const key = encodeKey(data, Object.keys(reference.properties), true);
 
         return key ? this.findTarget(reference, key) : undefined;
     }
@@ -152,10 +152,14 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
             return output;
         } catch (e) {
             if (e instanceof LockBlocked) {
-                throw new Error(
+                const error = new Error(
                     `The rows of the ${this.definition.entity} are locked by an open transaction, and a synchronous write can not wait for it.`,
                     { cause: e },
                 );
+
+                rows.fail(error);
+
+                throw error;
             }
 
             throw e;
@@ -323,13 +327,21 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
         } catch (e) {
             transaction.undo(mark);
 
-            if (this.state.options.abortOnFailure && !(e instanceof LockBlocked)) {
-                this.binding.scope!.failure ??= { reason: e };
+            // that one is no failure yet: the statement may wait and run again
+            if (!(e instanceof LockBlocked)) {
+                this.fail(e);
             }
 
             throw e;
         } finally {
             this.checks = undefined;
+        }
+    }
+
+    /** With `abortOnFailure` a refused statement ends the transaction, or the savepoint. */
+    private fail(reason: unknown): void {
+        if (this.state.options.abortOnFailure) {
+            this.binding.scope!.failure ??= { reason };
         }
     }
 
@@ -343,12 +355,12 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
 
         for (const reference of references) {
             const properties = Object.keys(reference.properties);
-            const value = encodeKey(row, properties);
+            const value = encodeKey(row, properties, true);
 
             // the object of a relation is no property of the row
             delete (row as ObjectLiteral)[reference.relation];
 
-            if (value && (!stored || value !== encodeKey(stored, properties))) {
+            if (value && (!stored || value !== encodeKey(stored, properties, true))) {
                 this.checks!.push({ key, reference });
             }
         }
@@ -370,7 +382,7 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
     private verifyReference(rowKey: string, reference: MemoryEntityReference): void {
         const { entity } = this.definition;
         const row = this.state.getRow(entity, rowKey, this.getTransaction());
-        const key = row && encodeKey(row, Object.keys(reference.properties));
+        const key = row && encodeKey(row, Object.keys(reference.properties), true);
 
         if (!key) {
             return;
@@ -400,7 +412,7 @@ export class StoreRows<T extends ObjectLiteral = ObjectLiteral> implements IMemo
                 continue;
             }
 
-            const [referring] = this.state.findRows(owner, Object.keys(reference.properties), key, this.getTransaction());
+            const [referring] = this.state.findRows(owner, Object.keys(reference.properties), key, this.getTransaction(), true);
 
             if (referring) {
                 // one that is being removed as well is waited for

@@ -44,7 +44,7 @@ export function createRows<T extends ObjectLiteral>(options: MemoryEntityReposit
         .flatMap((reference) => Object.keys(reference.properties))
         .find((property) => properties && !properties.includes(property) && !properties.includes(property.split('.')[0]!));
 
-    if (unknown) {
+    if (typeof unknown !== 'undefined') {
         throw new TypeError(`A reference of the ${entity} names ${unknown}, which is no property of it.`);
     }
 

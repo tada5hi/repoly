@@ -501,20 +501,44 @@ describe('src/store (transactions)', () => {
         it.each(failures)('should refuse later calls and the commit after %s the callback caught', async (_name, fail) => {
             const { jobs, runs } = aborting;
             let error: unknown;
+            let isResolved = false;
 
             const transaction = jobs.transaction(async (tx) => {
+                const boundRuns = runs.withTransaction(tx);
+
                 await tx.insert({ id: 'c', name: 'c' });
 
                 error = await fail(tx).then(() => undefined, (e) => e);
 
                 await expect(tx.insert({ id: 'd', name: 'd' })).rejects.toBe(error);
                 await expect(tx.findOneById('a')).rejects.toBe(error);
-                await expect(runs.withTransaction(tx).insert({ id: 'r', name: 'r' })).rejects.toBe(error);
+                await expect(boundRuns.insert({ id: 'r', name: 'r' })).rejects.toBe(error);
+
+                isResolved = true;
             });
 
             await expect(transaction).rejects.toSatisfy((e) => !!e && e === error);
+            // the commit was refused, not the callback
+            expect(isResolved).toBe(true);
             expect(jobs.getAll().map(({ id }) => id)).toEqual(['a', 'b']);
             expect(runs.getAll()).toEqual([]);
+        });
+
+        it('should count a synchronous write that can not wait for a lock', async () => {
+            const { jobs } = aborting;
+            const { promise, resolve } = Promise.withResolvers<void>();
+            const holder = jobs.transaction(async (tx) => {
+                await tx.insert({ id: 'h', name: 'held' });
+                await promise;
+            });
+
+            await expect(jobs.transaction(async (tx) => {
+                expect(() => tx.seed({ id: 'x', name: 'held' })).toThrow('can not wait');
+            })).rejects.toThrow('can not wait');
+
+            resolve();
+            await holder;
+            expect(jobs.getAll().map(({ id }) => id)).toEqual(['a', 'b', 'h']);
         });
 
         it('should confine the failure to a nested transaction', async () => {
