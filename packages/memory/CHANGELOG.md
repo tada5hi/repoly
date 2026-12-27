@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/tada5hi/repoly/compare/memory-v0.4.0...memory-v0.5.0) (2026-12-27)
+
+
+### Features
+
+* **memory:** abort a transaction on a failure the callback caught, with abortOnFailure of the store ([#57](https://github.com/tada5hi/repoly/issues/57)) ([e5de72e](https://github.com/tada5hi/repoly/commit/e5de72e6965b44ff69aee5ad9fc8903f7067511b))
+* **memory:** enforce references held in a nested property ([#59](https://github.com/tada5hi/repoly/issues/59)) ([e5de72e](https://github.com/tada5hi/repoly/commit/e5de72e6965b44ff69aee5ad9fc8903f7067511b))
+
+
+### Performance Improvements
+
+* **memory:** index the primary key, the unique keys and the references ([#58](https://github.com/tada5hi/repoly/issues/58)) ([e5de72e](https://github.com/tada5hi/repoly/commit/e5de72e6965b44ff69aee5ad9fc8903f7067511b))
+
 ## [0.4.0](https://github.com/tada5hi/repoly/compare/memory-v0.3.0...memory-v0.4.0) (2026-12-27)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/tada5hi/repoly/compare/typeorm-v0.4.0...typeorm-v0.4.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **typeorm:** bump typeorm-extension to ^4.10.0 ([#55](https://github.com/tada5hi/repoly/issues/55)) ([b93db6d](https://github.com/tada5hi/repoly/commit/b93db6db01b23ebfacae39cf698a78d67e8b9a1d))
+
 ## [0.4.0](https://github.com/tada5hi/repoly/compare/typeorm-v0.3.0...typeorm-v0.4.0) (2026-12-27)
 
 
