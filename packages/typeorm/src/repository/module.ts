@@ -664,7 +664,7 @@ export abstract class TypeormEntityRepository<
      * This repository on another manager, whose single-row reads take the
      * lock: the instance a transaction hands its callback. Call it to bind
      * the repository to a transaction opened elsewhere (`manager` of
-     * `dataSource.transaction`), next to the other repositories that write
+     * `runInTransaction`), next to the other repositories that write
      * in it. `lock` is the one of the options by default.
      *
      * The default calls the constructor with the typeorm repository alone and
