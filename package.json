@@ -41,6 +41,11 @@
             "version": "^24.11.0 || >=26.0.0"
         }
     },
+    "overrides": {
+        "nx": {
+            "minimatch": "11.0.10"
+        }
+    },
     "devDependencies": {
         "@tada5hi/commitlint-config": "^1.3.2",
         "@tada5hi/eslint-config": "^3.3.1",
